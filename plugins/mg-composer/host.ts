@@ -4,9 +4,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
+import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 import type { MemoryProjectModel, PluginHostContext } from "@chatcut/plugin";
+import { z } from "zod";
 
-export const inject = ["project", "assets", "typert"];
+export const inject = ["project", "assets", "storageDomain", "typert"];
+
+const templateKindEnum = z.enum(["lower-third", "quote-card", "section-title"]);
+
+const savedTemplateSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(40),
+  templateId: templateKindEnum,
+  title: z.string().max(120),
+  subtitle: z.string().max(160),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  durationSec: z.number().min(1).max(20),
+  createdAt: z.number(),
+});
+
+const templatesTableSchema = z.object({
+  items: z.array(savedTemplateSchema).max(100),
+});
+
+const spec = defineDomain({
+  name: "chatcut_mg_composer",
+  version: 1,
+  tables: { library: domainTable(templatesTableSchema) },
+});
 
 function escapeHtml(value: string): string {
   return value
@@ -93,17 +118,114 @@ function buildTemplateHtml(input: {
 }
 
 export class MgComposer extends TypertRemoteService {
-  static inject = ["project", "assets", "typert"];
+  static inject = ["project", "assets", "storageDomain", "typert"];
   private readonly project: NonNullable<PluginHostContext["project"]>;
   private readonly assets: NonNullable<PluginHostContext["assets"]>;
 
-  constructor(ctx: Context) {
-    super(ctx, "mgComposer");
-    const host = ctx as PluginHostContext;
-    if (!host.project) throw new Error("MgComposer requires project access");
-    if (!host.assets) throw new Error("MgComposer requires assets access");
-    this.project = host.project;
-    this.assets = host.assets;
+  constructor(private host: Context) {
+    super(host, "mgComposer");
+    const hostCtx = host as PluginHostContext;
+    if (!hostCtx.project) throw new Error("MgComposer requires project access");
+    if (!hostCtx.assets) throw new Error("MgComposer requires assets access");
+    this.project = hostCtx.project;
+    this.assets = hostCtx.assets;
+  }
+
+  private async readLibrary() {
+    const db = await this.host.storageDomain.open(spec);
+    try {
+      return db.table("library").get("templates")?.items ?? [];
+    } finally {
+      await db.close();
+    }
+  }
+
+  private async writeLibrary(items: z.infer<typeof savedTemplateSchema>[]) {
+    const parsed = templatesTableSchema.parse({ items });
+    const db = await this.host.storageDomain.open(spec);
+    try {
+      await db.table("library").put("templates", parsed);
+      return parsed.items;
+    } finally {
+      await db.close();
+    }
+  }
+
+  @Remote async listTemplates(): Promise<{
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const items = await this.readLibrary();
+    return {
+      templates: [...items].sort((a, b) => b.createdAt - a.createdAt),
+    };
+  }
+
+  @Remote async saveTemplate(input: {
+    name: string;
+    templateId: "lower-third" | "quote-card" | "section-title";
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    durationSec: number;
+  }): Promise<{
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const entry = savedTemplateSchema.parse({
+      id: randomUUID(),
+      name: input.name.trim(),
+      templateId: input.templateId,
+      title: input.title,
+      subtitle: input.subtitle,
+      accentColor: /^#[0-9a-fA-F]{6}$/.test(input.accentColor)
+        ? input.accentColor
+        : "#f59e0b",
+      durationSec: Math.max(1, Math.min(20, input.durationSec)),
+      createdAt: Date.now(),
+    });
+    const prev = await this.readLibrary();
+    const next = await this.writeLibrary([entry, ...prev].slice(0, 100));
+    return {
+      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
+    };
+  }
+
+  @Remote async deleteTemplate(input: { id: string }): Promise<{
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const prev = await this.readLibrary();
+    const next = await this.writeLibrary(
+      prev.filter((item) => item.id !== input.id),
+    );
+    return {
+      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
+    };
   }
 
   @Remote async importTemplate(input: {
@@ -120,10 +242,7 @@ export class MgComposer extends TypertRemoteService {
       .slice(0, 24)
       .replace(/[^\w\u4e00-\u9fa5-]+/g, "-");
     const name = `MG-${safeTitle || input.templateId}`;
-    const filePath = join(
-      tmpdir(),
-      `chatcut-mg-${randomUUID()}.html`,
-    );
+    const filePath = join(tmpdir(), `chatcut-mg-${randomUUID()}.html`);
     await writeFile(filePath, html, "utf8");
     const { assetId } = await this.assets.import({
       source: { type: "file", path: filePath },

@@ -71,14 +71,21 @@
 
 ## 4. `mg-composer`（MG 字卡模板库）
 
-- **状态**：已编码 & 通过 `plugin:author check/build`，待真机交互验收
+- **状态**：已升级到 `0.2.0`（实时 WYSIWYG 舞台预览 + `storageDomain` 模板保存复用）并完成 `plugin:author check/build`
 - **覆盖契约**：
-  - Host：`assets.import`、`project.read` / `project.update`、`TypertRemoteService`
-  - Client：`workspace.panels`、`ctx.playback.Player`、`ctx.drag`、`ctx.history`、`project`
+  - Host：`assets.import`、`project.read` / `project.update`、`storageDomain`、`TypertRemoteService`
+  - Client：`workspace.panels`、`ctx.drag`、`ctx.history`、`project`（初版曾用 `ctx.playback.Player`）
 
-### 实测发现
+### 真机实测与契约发现
 
-1. **未入库草稿无法直接用 `ctx.drag` 拖拽或 `Player` 预览**
+1. **【真实宿主时序 Bug】`assets.import` 返回后立刻用 `ctx.playback.Player` 渲染会黑屏报错**
+   - **现象**：Host 调用 `assets.import({ type: "motion-graphic", ... })` 返回 `assetId` 后，Client 紧接着把包含该 `assetId` 的内存 `MemoryProjectModel` 传给 `<ctx.playback.Player />`，桌面端主进程持续报错并导致独立预览框黑屏：
+     `Error occurred in handler for 'file:read-code-asset-source': Error: Code asset ... is not registered in Project ...`
+   - **根因**：`assets.import` 返回时主进程本地资产索引 `findLocalAssetPath` 尚未完成登记（或与 `Player` 独立挂载读源码存在竞态），导致原生 `Player` 读取 HTML MG 源码失败。
+   - **绕路（`0.2.0`）**：将面板预览改为纯前端 React 16:9 所见即所得舞台渲染 + 动画时间轴拖拽，并加了 `storageDomain` 自定义模板保存复用；只在用户点「插入播放头 / 准备拖拽」时才真正调 `assets.import` 入库。
+   - **判断**：**建议宿主修掉 `assets.import` 与 `file:read-code-asset-source` 的登记竞态**——否则所有需要在 `assets.import` 后立刻用 `ctx.playback.Player` 预览新生成 MG/代码资产的插件都会黑屏。
+
+2. **未入库草稿无法直接用 `ctx.drag` 拖拽或 `Player` 预览**
    - **现象**：`ctx.drag` 仅支持 `file` 和已存在项目中的 `assetId`；`Player` 的 MG 渲染同样要求资产先写入 `project.assets`。
    - **绕路**：必须由 Host 先写临时 HTML 文件并调用 `assets.import` 生成 `assetId` 后，才能触发 `Player` 预览和 `PreparedDrag` 拖拽落轨；且每次改字重新生成会新入库一个资产。
    - **判断**：对于重模板库这是合理安全边界（避免未登记资产直接落轨），但对于“高频改参数预览后再决定是否入库”的体验略重。
