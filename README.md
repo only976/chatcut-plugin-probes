@@ -8,10 +8,10 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1. 音频波形与时间线批处理 | AutoPod / AutoCut / TimeBolt | [cut-fade-review](plugins/cut-fade-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `assets.readAudio`, `project.update`, `playback.editor` |
 | 2. 审片批注与画布叠层 | Frame.io 面板 | [frame-review](plugins/frame-review) | 中 | 已构建 | `viewer.overlay`, `timeline.ruler.overlay`, `workspace.panels`, `storageDomain`, `playback.editor` |
-| 3. 快捷效率与右键宏 | Excalibur / Quick Menu | `quick-actions` | 低～中 | 待做 | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts` |
-| 4. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | `mg-composer` | 中～高 | 待做 | `ctx.playback.Player`, `ctx.drag`, `ctx.history`, `assets.import`, 原生 MG |
-| 5. 本地素材管理与项目组织 | Watchtower | `watchtower` | 中 | 待做 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.*` |
-| 6. 分轨多版本一键导出 | Stems Exporter | `stems-export` | 低～中 | 待做 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
+| 3. 快捷效率与右键宏 | Excalibur / Quick Menu | [quick-actions](plugins/quick-actions) | 低～中 | 已构建 | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts` |
+| 4. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | [mg-composer](plugins/mg-composer) | 中～高 | 已构建 | `ctx.playback.Player`, `ctx.drag`, `ctx.history`, `assets.import`, 原生 MG |
+| 5. 本地素材管理与项目组织 | Watchtower | [watchtower](plugins/watchtower) | 中 | 已构建 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.*` |
+| 6. 分轨多版本一键导出 | Stems Exporter | [stems-export](plugins/stems-export) | 低～中 | 已构建 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
 
 ## 6 个探针插件简介
 
@@ -41,17 +41,17 @@
 
 ## 11 个 UI Slot 覆盖追踪
 
-- [x] `workspace.panels` (`cut-fade-review`, `frame-review`)
+- [x] `workspace.panels` (`cut-fade-review`, `frame-review`, `quick-actions`, `mg-composer`, `watchtower`, `stems-export`)
 - [x] `timeline.item.overlay` (`cut-fade-review`)
 - [x] `viewer.overlay` (`frame-review`)
 - [x] `timeline.ruler.overlay` (`frame-review`)
-- [ ] `timeline.track.overlay`
-- [ ] `timeline.toolbar.actions`
-- [ ] `editor.header.actions`
-- [ ] `contextMenu.icon` (+ `ctx.contextMenus`)
-- [ ] `projects.toolbar.actions`
-- [ ] `projects.item.badges`
-- [ ] `projects.item.actions`
+- [x] `timeline.track.overlay` (`stems-export`)
+- [x] `timeline.toolbar.actions` (`quick-actions`)
+- [x] `editor.header.actions` (`quick-actions`)
+- [x] `contextMenu.icon` (+ `ctx.contextMenus`) (`quick-actions`)
+- [x] `projects.toolbar.actions` (`watchtower`)
+- [x] `projects.item.badges` (`watchtower`)
+- [x] `projects.item.actions` (`watchtower`)
 
 ## 构建与安装
 

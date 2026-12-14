@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.stems-export",
+  "name": "分轨批量导出",
+  "description": "给时间线音轨标记人声/BGM/音效角色，不改当前时间线直接按内存草稿排队导出多个版本。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.watchtower",
+  "name": "素材目录同步",
+  "description": "绑定本地目录到项目素材库，监听新增音视频图片并自动导入，并在项目页显示同步状态。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

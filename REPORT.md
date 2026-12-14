@@ -40,3 +40,75 @@
 2. **`viewer.overlay` 与原生画布交互冲突（待真机核查）**
    - **现象**：插件只能在开启“画面打标模式”时切换 `pointerEvents: "auto"` 拦截点击，平时必须设为 `"none"`，否则会挡住宿主原生的画布拖拽/缩放/选中交互；且同一 `viewer.overlay` 无法直接获知当前是“选区工具”还是“画布缩放状态”。
    - **判断**：真机实测时需要重点验证气泡按钮本身是否会误挡画布控件、以及 `timeline.ruler.overlay` 在缩放时间线时 `frameToX` 是否完全对齐。
+
+---
+
+## 3. `quick-actions`（选中片段快捷工具箱 & 右键宏）
+
+- **状态**：已编码 & 通过 `plugin:author check/build`，待真机交互验收
+- **覆盖契约**：
+  - Host：`project.read` / `project.update`、`storageDomain`、`TypertRemoteService`
+  - Client：`editor.header.actions`、`timeline.toolbar.actions`、`contextMenu.icon`、`ctx.contextMenus`、`ctx.selection`、`ctx.shortcuts`、`workspace.panels`
+
+### 实测发现
+
+1. **缺少全局 Spotlight 浮层 Slot（契约能力评估）**
+   - **现象**：Pr 的 Excalibur 最大卖点是按快捷键直接在屏幕中央弹出命令搜索框；ChatCut 目前仅有停靠面板、顶栏/工具栏按钮与播放器叠层，无法注册不依赖停靠面板的全局命令弹层。
+   - **绕路**：只能把操作拆到右键菜单、顶栏/时间线工具栏按钮和快捷键，或在面板内集中操作。
+   - **判断**：待评估——如果要支撑 Excalibur / 命令面板类高效插件，可考虑未来开放一个受宿主管理的 `modal / command-palette` 或 `overlay` 入口。
+2. **TypeScript 作者体验细节（文档/Skill 可补齐）**
+   - `TypertRemoteService` 基类已占用 `ctx` 字段，子类构造函数不能写 `private ctx`。
+   - `contextMenu.icon` 属于 `kind: "keyed"` Slot，注册对象只接受 `{ key, name }`，不能传 `id`（与 `list` Slot 不同）。
+   - `ShortcutCommandId` 为品牌类型，TS 代码中需显式断言 `as ShortcutCommandId`。
+
+---
+
+## 4. `mg-composer`（MG 字卡模板库）
+
+- **状态**：已编码 & 通过 `plugin:author check/build`，待真机交互验收
+- **覆盖契约**：
+  - Host：`assets.import`、`project.read` / `project.update`、`TypertRemoteService`
+  - Client：`workspace.panels`、`ctx.playback.Player`、`ctx.drag`、`ctx.history`、`project`
+
+### 实测发现
+
+1. **未入库草稿无法直接用 `ctx.drag` 拖拽或 `Player` 预览**
+   - **现象**：`ctx.drag` 仅支持 `file` 和已存在项目中的 `assetId`；`Player` 的 MG 渲染同样要求资产先写入 `project.assets`。
+   - **绕路**：必须由 Host 先写临时 HTML 文件并调用 `assets.import` 生成 `assetId` 后，才能触发 `Player` 预览和 `PreparedDrag` 拖拽落轨；且每次改字重新生成会新入库一个资产。
+   - **判断**：对于重模板库这是合理安全边界（避免未登记资产直接落轨），但对于“高频改参数预览后再决定是否入库”的体验略重。
+2. **`MemoryMotionGraphicItemModel` 不含 `trackId`**
+   - 与 `Render` 模型不同，内存模型是通过 `track.items.push(itemId)` 表达轨道归属，`items[itemId]` 内不能写 `trackId`。
+
+---
+
+## 5. `watchtower`（本地素材目录自动同步）
+
+- **状态**：已编码 & 通过 `plugin:author check/build`，待真机交互验收
+- **覆盖契约**：
+  - Host：`node:fs` (`watch`)、`assets.import`、`storageDomain`、`ctx.inject(["project"], ...)`
+  - Client：`projects.toolbar.actions`、`projects.item.badges`、`projects.item.actions`、`workspace.panels`、`ctx.fileActions`
+
+### 实测发现
+
+1. **首页与项目窗口的 Cordis 分层注入非常有效**
+   - **现象**：项目列表页没有 `project` 服务，如果顶层 `inject` 写了 `project` 会导致首页全部 Slot 不挂载；把核心服务留在顶层、编辑器面板包进 `ctx.inject(["project", "fileActions"], ...)` 后即可一包双端运行。
+2. **后台监听事件只能靠 Client 轮询同步**
+   - `fs.watch` 在 Host 后台导入文件后无法主动推送通知给 Client，必须靠面板定时 `setInterval` 拉取状态。
+3. **缺少 Media Pool 文件夹管理契约**
+   - `assets.import` 接受 `folderId`，但契约未开放“列出/创建项目素材文件夹”，无法把本地子目录树同步重建到 Media Pool 中。
+
+---
+
+## 6. `stems-export`（多版本分轨一键导出）
+
+- **状态**：已编码 & 通过 `plugin:author check/build`，待真机交互验收
+- **覆盖契约**：
+  - Host：`ctx.export.video` / `ctx.export.audio`（显式传入内存克隆修改后的 `model`）、`storageDomain`、`TypertRemoteService`
+  - Client：`workspace.panels`、`timeline.track.overlay`、`ctx.fileActions`、`project`
+
+### 实测发现
+
+1. **`ctx.export` 的显式草稿 `model` 参数体验极佳**
+   - 在内存中 `structuredClone(project)` 并修改各 `audioTracks` 的 `muted` 状态后直接传给 `export.video/audio`，**完全不触碰真实时间线、不产生 Undo 记录**，天然适合做多版本/分轨批量导出。
+2. **同样存在长任务进度轮询**
+   - 批量导出开始后，需 Client 每秒调用 `pollJobs()` 轮询 `ExportTask.getState()` 更新百分比。
