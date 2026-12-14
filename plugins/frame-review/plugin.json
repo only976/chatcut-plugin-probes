@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.frame-review",
+  "name": "审片批注",
+  "description": "在播放器画面点选打标批注，在时间线标尺显示气泡并支持跳转与解决状态管理。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

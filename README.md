@@ -4,21 +4,47 @@
 
 ## 插件矩阵与覆盖进度
 
-| 类别 | Pr 参照 | 探针插件 | 状态 | 覆盖的 UI Slots & 核心服务 |
-| :--- | :--- | :--- | :--- | :--- |
-| 1. 音频波形与时间线批处理 | AutoPod / AutoCut / TimeBolt | [cut-fade-review](plugins/cut-fade-review) | 已构建 | `workspace.panels`, `timeline.item.overlay`, `assets.readAudio`, `project.update`, `playback.editor` |
-| 2. 审片批注与画布叠层 | Frame.io 面板 | `frame-review` | 待做 | `viewer.overlay`, `timeline.ruler.overlay`, `storageDomain`, `playback.editor` |
-| 3. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | `mg-composer` | 待做 | `ctx.drag`, `ctx.playback.Player`, `assets.import`, 原生 MG |
-| 4. 快捷效率与右键菜单 | Excalibur / Quick Menu | `quick-actions` | 待做 | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts` |
-| 5. 本地素材管理与项目组织 | Watchtower | `watchtower` | 待做 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.item.actions` |
-| 6. 轨道状态与 AI 批量导出 | Track Presets / Social Clip Creator | `mix-batch-export` | 待做 | `timeline.track.overlay`, `ctx.sessions`, `ctx.export`, `ctx.generation` |
+| 类别 | Pr 参照 | 探针插件 | 难度 | 状态 | 核心能力范围 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1. 音频波形与时间线批处理 | AutoPod / AutoCut / TimeBolt | [cut-fade-review](plugins/cut-fade-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `assets.readAudio`, `project.update`, `playback.editor` |
+| 2. 审片批注与画布叠层 | Frame.io 面板 | [frame-review](plugins/frame-review) | 中 | 已构建 | `viewer.overlay`, `timeline.ruler.overlay`, `workspace.panels`, `storageDomain`, `playback.editor` |
+| 3. 快捷效率与右键宏 | Excalibur / Quick Menu | `quick-actions` | 低～中 | 待做 | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts` |
+| 4. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | `mg-composer` | 中～高 | 待做 | `ctx.playback.Player`, `ctx.drag`, `ctx.history`, `assets.import`, 原生 MG |
+| 5. 本地素材管理与项目组织 | Watchtower | `watchtower` | 中 | 待做 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.*` |
+| 6. 分轨多版本一键导出 | Stems Exporter | `stems-export` | 低～中 | 待做 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
+
+## 6 个探针插件简介
+
+### 1. `cut-fade-review` — 切口爆音审核
+* **用户故事**：把口播长视频剪掉口癖和停顿后，时间线上多了几十个音频硬切口，播放经常“啪”地爆音。我想一键扫描所有音频入/出点电平跳变，在时间线上标出风险并一键批量加 2 帧短淡入淡出，支持一次 `Cmd+Z` 撤销。
+* **能力范围**：`workspace.panels`、`timeline.item.overlay`、`assets.readAudio`、`project.read/update`、`playback.editor`
+
+### 2. `frame-review` — 本地审片批注
+* **用户故事**：审片时停在某一帧，直接在播放器画面上点选打标写批注（如“字太小/人物穿帮”），并在时间线标尺上看到所有批注气泡；点气泡秒跳对应帧，改完点“已解决”。
+* **能力范围**：`viewer.overlay`、`timeline.ruler.overlay`、`workspace.panels`、`storageDomain`、`playback.editor`
+
+### 3. `quick-actions` — 选中片段快捷工具箱 & 右键宏
+* **用户故事**：经常需要对选中片段批量执行静音、重置淡变、压低音量 -12dB 当背景音或对齐到播放头等高频动作，希望直接从右键菜单、工具栏或快捷键一键触发。
+* **能力范围**：`editor.header.actions`、`timeline.toolbar.actions`、`ctx.contextMenus`、`contextMenu.icon`、`ctx.selection`、`ctx.shortcuts`、`project.update`、`storageDomain`
+
+### 4. `mg-composer` — MG 字卡模板预览与拖拽库
+* **用户故事**：在面板里浏览标题字卡/角标模板，改文案和配色并用独立原生播放器实时预览动画，满意后直接拖进时间线落成原生可编辑 MG。
+* **能力范围**：`workspace.panels`、`ctx.playback.Player`、`ctx.drag`、`ctx.history`、`assets.import`、`project.update`
+
+### 5. `watchtower` — 本地素材目录自动同步
+* **用户故事**：绑定本机文件夹和项目素材目录，硬盘放入新录屏/拍摄素材后自动导入 Media Pool，并在项目列表页标出已启用同步的项目。
+* **能力范围**：`workspace.panels`、`projects.toolbar.actions`、`projects.item.badges`、`projects.item.actions`、`ctx.fileActions`、Host `fs.watch`、`assets.import`、`storageDomain`
+
+### 6. `stems-export` — 多版本分轨一键导出
+* **用户故事**：给每条音轨标上「人声 / BGM / 音效」角色，一次排队导出完整版、纯人声无 BGM 版、纯 BGM 分轨，不修改当前编辑中的时间线。
+* **能力范围**：`workspace.panels`、`timeline.track.overlay`、`ctx.export`（内存显式草稿模型）、`storageDomain`
 
 ## 11 个 UI Slot 覆盖追踪
 
-- [x] `workspace.panels` (`cut-fade-review`)
+- [x] `workspace.panels` (`cut-fade-review`, `frame-review`)
 - [x] `timeline.item.overlay` (`cut-fade-review`)
-- [ ] `viewer.overlay`
-- [ ] `timeline.ruler.overlay`
+- [x] `viewer.overlay` (`frame-review`)
+- [x] `timeline.ruler.overlay` (`frame-review`)
 - [ ] `timeline.track.overlay`
 - [ ] `timeline.toolbar.actions`
 - [ ] `editor.header.actions`
