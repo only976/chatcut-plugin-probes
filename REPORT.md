@@ -125,3 +125,33 @@
    - 在内存中 `structuredClone(project)` 并修改各 `audioTracks` 的 `muted` 状态后直接传给 `export.video/audio`，**完全不触碰真实时间线、不产生 Undo 记录**，天然适合做多版本/分轨批量导出。
 2. **同样存在长任务进度轮询**
    - 批量导出开始后，需 Client 每秒调用 `pollJobs()` 轮询 `ExportTask.getState()` 更新百分比。
+
+---
+
+## 7. Agent 与插件互操作局限（`beta` 现状与 PR #11749 评估）
+
+- **结论**：在当前 `beta` 版本下，ChatCut 内置 Agent / ACP **不能直接操作插件内部的内容、私有存储或界面状态**；如果插件需要被 Agent 联动控制（例如让 Agent 读取并套用 `mg-composer` 模板，或查询/解决 `frame-review` 批注），目前只能等待契约补齐。
+
+### 当前 `beta` 能力边界
+
+1. **Agent 目前能对插件做的事**：
+   - **生命周期管理与契约查看**：通过内置工具 `manage_project_plugins` 安装、启用/停用、卸载、监听开发插件，通过 `read_plugin_authoring` 读取作者规约。
+   - **接收 `@插件` 只读元信息**：聊天输入框 `@` 运行中的插件时，仅把 `id / name / version / description` 传给 Agent，不包含插件内部数据与工具清单。
+   - **操作插件已写入原生项目的结果**：插件通过 `project.update` 或 `assets.import` 写入 `MemoryProjectModel` 的片段与素材后，Agent 可以用原生剪辑工具继续修改。
+   - **反向触发（插件 → Agent）**：插件 Client 可通过 `ctx.sessions` 主动给 Agent 发消息或新建会话，但属于单向触发。
+2. **Agent 目前做不到的事**：
+   - **无法调用插件内部逻辑或读写插件 `storageDomain`**：插件在当前 `beta` 中没有暴露自定义 Tool 的能力；同时 `ctx.skills` 与 `read_plugin_skill` 也已在 `7e7d922be00` 中从 `beta` 正式移除。
+   - **无法操作插件 React UI 状态**：插件面板与 Slot 归属独立渲染节点，Agent 无法切换面板视图、填表单或触发纯前端状态更新。
+
+### PR #11749（`codex/plugin-tools`）方向与合入缺口
+
+- **已给出的思路**：PR #11749 提供了 `ctx.tools.register(defineTool(...))`（Host 侧 `@deepseek-ai/dsh-tools` 子集），允许插件向绑定当前项目的内置 Agent 和 ACP 会话暴露 JSON 参数校验工具（同时有意保持不开放 `ctx.systemPrompt`、guidance 注入或直接 UI 操控）。
+- **无法直接合入当前 `beta` 的架构缺口**：
+  1. `beta` 已合入 PR #12079（`codex/plugin-host-process`），将插件 Host 从 Electron 主进程隔离到独立的 `utilityProcess` 子进程（`host-process.ts` / `host-broker.ts` / `host-entry.ts`）。
+  2. PR #11749 仍基于旧的单进程 Host runtime 编写，其 `projectPluginTools` 默认 Host 与主进程 `tool-dispatcher.ts` 同进程共享；若要合入 `beta`，必须在宿主与 `utilityProcess` 之间新增跨进程 Tool 列表同步、`tool-call` 与 `tool-cancel` 的 IPC 转发通道，并剥离其中已废弃的 `ctx.skills` 残留代码。
+
+### 待与团队讨论的问题
+
+1. **工具暴露粒度与确认边界**：哪些写操作插件 Tool（如修改插件自身模板库、批量导入/导出、自动修改时间线）需要接入统一的审批/确认机制，避免 Agent 误操作插件私有状态？
+2. **Tool 执行后 Client 面板如何刷新**：即便插件通过 `ctx.tools` 修改了 Host 内存状态或 `storageDomain`，目前 Typert 仍不支持 Host → Client 主动推送，已打开的插件面板该如何及时感知并刷新（是否补事件通道，或统一走 `project` 更新 + 轮询/手动刷新）？
+3. **跨进程协议定位**：Tool 注册与调用在 `utilityProcess` 隔离模型下的性能开销与超时/取消语义是否需要额外规范？
