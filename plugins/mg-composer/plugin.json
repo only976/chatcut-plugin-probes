@@ -2,7 +2,7 @@
   "id": "chatcut.mg-composer",
   "name": "MG 字卡模板库",
   "description": "参数化预览 HTML Motion Graphic 字卡模板，支持面板内撤销、拖拽落轨或一键插入播放头。",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

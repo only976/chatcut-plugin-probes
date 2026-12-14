@@ -1,6 +1,8 @@
 import "@chatcut/plugin/remote";
 import type {
   MemoryProjectModel,
+  PlaybackController,
+  PlayerController,
   PluginClientContext,
   PreparedDrag,
 } from "@chatcut/plugin";
@@ -152,6 +154,7 @@ export function apply(ctx: PluginClientContext) {
     } | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const preparedDragRef = useRef<PreparedDrag | null>(null);
+    const playerRef = useRef<PlayerController | PlaybackController | null>(null);
 
     function commitParams(next: DraftParams) {
       setPast((prev) => [...prev.slice(-24), params]);
@@ -209,6 +212,14 @@ export function apply(ctx: PluginClientContext) {
       if (!asset?.assetId || !snap.assets[asset.assetId]) return null;
       return buildPreviewModel(snap, asset.assetId, asset.durationSec);
     }, [snap, asset]);
+
+    useEffect(() => {
+      if (!previewModel) return;
+      const timer = setTimeout(() => {
+        void playerRef.current?.seek(20).catch(() => {});
+      }, 150);
+      return () => clearTimeout(timer);
+    }, [previewModel]);
 
     async function handleGenerate() {
       if (busy) return;
@@ -379,13 +390,41 @@ export function apply(ctx: PluginClientContext) {
         )}
 
         {previewModel && (
-          <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2">
-            <div className="text-text-tertiary text-ui-caption">
-              独立原生预览（ctx.playback.Player）
+          <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-text-tertiary text-ui-caption">
+                独立原生预览（ctx.playback.Player）
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  onClick={() => {
+                    void playerRef.current?.seek(0).then(() => playerRef.current?.play());
+                  }}
+                  size="compact"
+                  variant="secondary"
+                >
+                  从头播放
+                </Button>
+                <Button
+                  onClick={() => void playerRef.current?.pause()}
+                  size="compact"
+                  variant="outline"
+                >
+                  暂停
+                </Button>
+                <Button
+                  onClick={() => void playerRef.current?.seek(20)}
+                  size="compact"
+                  variant="ghost"
+                >
+                  看第 20 帧
+                </Button>
+              </div>
             </div>
             <div className="aspect-video w-full overflow-hidden rounded bg-black">
               <Player
                 model={previewModel}
+                ref={playerRef}
                 style={{ width: "100%", height: "100%" }}
               />
             </div>
