@@ -99,15 +99,18 @@ export class QuickActions extends TypertRemoteService {
         for (const item of items) {
           if (item.type !== "audio") continue;
           if (input.action === "mute-toggle") {
-            const currentEnabled = item.volume?.enabled ?? true;
-            const currentLevel = item.volume?.level ?? 0;
-            item.volume = { enabled: !currentEnabled, level: currentLevel };
+            item.enabled = item.enabled === false ? true : false;
             updatedCount++;
           } else if (input.action === "duck-bg") {
+            item.enabled = true;
             item.volume = { enabled: true, level: prefs.duckDb };
             updatedCount++;
           } else if (input.action === "reset-volume") {
+            item.enabled = true;
             item.volume = { enabled: true, level: 0 };
+            if (item.animation?.tracks?.decibelAdjustment) {
+              delete item.animation.tracks.decibelAdjustment;
+            }
             updatedCount++;
           } else if (input.action === "short-fades") {
             const fade = Math.min(

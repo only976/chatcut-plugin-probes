@@ -2,7 +2,7 @@
   "id": "chatcut.quick-actions",
   "name": "快捷工具箱",
   "description": "选中片段批量快捷动作，覆盖右键菜单、顶栏、时间线工具栏与快捷键。",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },
