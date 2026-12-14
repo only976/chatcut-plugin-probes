@@ -125,6 +125,9 @@
    - 在内存中 `structuredClone(project)` 并修改各 `audioTracks` 的 `muted` 状态后直接传给 `export.video/audio`，**完全不触碰真实时间线、不产生 Undo 记录**，天然适合做多版本/分轨批量导出。
 2. **同样存在长任务进度轮询**
    - 批量导出开始后，需 Client 每秒调用 `pollJobs()` 轮询 `ExportTask.getState()` 更新百分比。
+3. **【真实宿主 Bug】`ctx.export` 传入显式草稿 `model` 时主进程报错并卡死在 `queued 0%`**
+   - **现象**：真机点击开始分轨导出后，3 个任务全部停在 `queued 0%`，桌面端主进程持续报错：`Error sending from webFrameMain: Error: Failed to serialize arguments`（在 `export-host.ts` → `createHeadlessExportRuntime` → `renderer-native-client.ts` `webContents.send`）。
+   - **根因**：`draftModel` 在走 headless 渲染管线发往 Electron 渲染进程时携带了不可结构化克隆的参数；且发送失败后任务状态未置为 `failed`，导致前端无限轮询 `queued 0%`。
 
 ---
 
@@ -155,3 +158,36 @@
 1. **工具暴露粒度与确认边界**：哪些写操作插件 Tool（如修改插件自身模板库、批量导入/导出、自动修改时间线）需要接入统一的审批/确认机制，避免 Agent 误操作插件私有状态？
 2. **Tool 执行后 Client 面板如何刷新**：即便插件通过 `ctx.tools` 修改了 Host 内存状态或 `storageDomain`，目前 Typert 仍不支持 Host → Client 主动推送，已打开的插件面板该如何及时感知并刷新（是否补事件通道，或统一走 `project` 更新 + 轮询/手动刷新）？
 3. **跨进程协议定位**：Tool 注册与调用在 `utilityProcess` 隔离模型下的性能开销与超时/取消语义是否需要额外规范？
+
+---
+
+## 8. 补齐其余 `beta` 契约的 2 个新探针（`qc-dispatch` & `delivery-kit`）
+
+为在公开讨论前完成对当前 `beta` 已开放契约的 100% 正向覆盖，新增以下两个探针插件：
+
+1. **`qc-dispatch`（成片质检与派单）**
+   - **补测契约**：`assets.resolve`、`assets.readFrames`、`ctx.capture.readFrames`、`ctx.capture.readAudio`、`ctx.sessions`（`list` / `create` / `using` / `session.prompt`）。
+   - **编码与编译发现**：
+     - `MemoryProjectModel.frameRate` 为纯数值 `number`（如 `30`），不同于 `playback` 快照里的 `{ numerator, denominator }`；
+     - `ChatSummary` 字段为 `chatId` 与 `label`（非 `id` / `title`）；
+     - 同样受到 `Typert` 单次请求约束，`capture.readFrames` 返回 PNG 二进制只能转成 `base64` 传回前端展示，样本较多时存在序列化与延迟开销。
+2. **`delivery-kit`（AI 封面与交付台）**
+   - **补测契约**：`ctx.generation`（`image.create` / `music.create` / `GenerationTask.getState`）、`assets.import({ source: { type: "url" } })`、`ctx.export.check` / `image` / `subtitles` / `project`、`ctx.fileActions.openDirectory()`、独立 `<ctx.playback.Player />`（直接传入已就绪项目工程，避开新导入 code asset 竞态）。
+   - **编码发现**：
+     - `FileActions` 目录选择方法名为 `openDirectory()`；
+     - `@chatcut/ui/button` 最小尺寸为 `compact`（不支持 `xs`）；
+     - `ctx.export.image` 同步完成时 `ExportTask.id` 为 `undefined`，插件作者需兼容即时完成与异步任务轮询两种形态。
+
+---
+
+## 9. 高风险契约与安全边界评估（上线插件市场前的关键红线）
+
+按“能力越大风险越高 / 一旦放开收不回来”的原则，评估当前或拟议契约中的 **5 类高风险接口**：
+
+| 风险类别 | 具体表现 / 代表能力 | 核心风险 | 团队决策建议 |
+| --- | --- | --- | --- |
+| **1. 动态 Skill / Prompt / 规则注入** | `ctx.skills`（已于 `7e7d922be00` 从 `beta` 移除）、`ctx.systemPrompt`、全局 tool-policy hooks | **Prompt Injection & 跨会话污染**：第三方插件可劫持内置 Agent 或用户自有 Claude/Codex ACP 的指令权重、诱导误删工程、越权调用工具或绕过内置安全规则；且 Claude Agent SDK / ACP 架构无法像 DeepSeek 内部 harness 那样安全热拔插系统级 Skill。 | **保持冻结，不开放**；若需让 Agent 协作，优先走可声明、带 Schema 校验、可单独审批的 `ctx.tools.register` 子集（PR `#11749` 路线）。 |
+| **2. 未受限的 Host 进程 Node.js 权限** | `plugin-host-modules.ts` / `utilityProcess` 直接使用 `node:fs`、`node:child_process`、任意网络请求（`fetch`） | **沙箱缺失**：`utilityProcess` 只是进程崩溃隔离，并非权限沙箱；恶意或有 bug 的插件可直接读写宿主机 `~/.ssh`、系统配置或发起内网探测。 | 对外开放市场前，需补齐 **Manifest 显式权限声明 + 目录作用域限制**（如仅允许访问项目目录及用户显式 `fileActions` 授权的路径）。 |
+| **3. 同进程 Client 完整 DOM / Electron Renderer 权限** | React 组件直接挂载在桌面端同一渲染窗口 | **UI 伪装与状态窃取**：同进程代码可直接操作宿主 DOM、`localStorage`、伪造充值/授权弹窗或监听其他面板输入。 | 内部/受信任 `[dev]` 阶段可接受；面向第三方市场时，高风险插件需评估 iframe / 受控组件边界或代码签名审核机制。 |
+| **4. 静默发起计费/外部副作用能力** | `ctx.generation.*`（AI 生图/视频/音乐/配音消耗积分）、`ctx.sessions.prompt`（代发 Agent 对话触发工具执行与算力消耗） | **资金/积分被后台刷空**：只要插件在后台周期调用 `generation.image.create` 或向 `sessions` 排队，用户可能在不知情下产生积分扣费或改坏时间线。 | 需要 **显式用户交互门控（User Activation）或消费配额/确认弹窗**，并清晰展示归属某个插件的扣费/调用来源。 |
+| **5. 原始内部模型 Schema 强耦合与无确认直接写工程** | `project.read()` / `project.update(draft => ...)` 暴露完整 `MemoryProjectModel`；`ctx.export` 传草稿 `model` | **契约锁死宿主重构空间**：底层工程模型一旦微调（如加必需字段、改 `clipColor`/`frameRate` 结构），第三方插件就会大面积破坏工程完整性或报错；同时 `stems-export` 传草稿模型已触发主进程 IPC 序列化崩溃。 | 将直写 `MemoryProjectModel` 限制在高权限插件或逐步收敛为受控领域命令（Command），同时补齐跨版迁移兼容测试与严格校验提示。 |

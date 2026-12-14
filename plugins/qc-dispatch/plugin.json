@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.qc-dispatch",
+  "name": "成片质检与派单",
+  "description": "检查素材就绪状态、抽取时间线合成帧与混音检测静音/黑场，并将问题清单一键派单给 ChatCut AI 处理。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

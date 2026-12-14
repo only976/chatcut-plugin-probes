@@ -12,8 +12,10 @@
 | 4. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | [mg-composer](plugins/mg-composer) | 中～高 | 已构建 | `ctx.playback.Player`, `ctx.drag`, `ctx.history`, `assets.import`, 原生 MG |
 | 5. 本地素材管理与项目组织 | Watchtower | [watchtower](plugins/watchtower) | 中 | 已构建 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.*` |
 | 6. 分轨多版本一键导出 | Stems Exporter | [stems-export](plugins/stems-export) | 低～中 | 已构建 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
+| 7. 成片质检与 AI 派单 | QC / 审校自动化 | [qc-dispatch](plugins/qc-dispatch) | 中 | 已构建 | `assets.resolve`, `assets.readFrames`, `ctx.capture`（合成帧与混音）, `ctx.sessions` |
+| 8. AI 封面与多平台交付 | 交付打包 / AIGC 工作台 | [delivery-kit](plugins/delivery-kit) | 中 | 已构建 | `ctx.generation`（生图/配乐）, `assets.import(url)`, `export.check/image/subtitles/project`, `ctx.playback.Player` |
 
-## 6 个探针插件简介
+## 8 个探针插件简介
 
 ### 1. `cut-fade-review` — 切口爆音审核
 * **用户故事**：把口播长视频剪掉口癖和停顿后，时间线上多了几十个音频硬切口，播放经常“啪”地爆音。我想一键扫描所有音频入/出点电平跳变，在时间线上标出风险并一键批量加 2 帧短淡入淡出，支持一次 `Cmd+Z` 撤销。
@@ -38,6 +40,14 @@
 ### 6. `stems-export` — 多版本分轨一键导出
 * **用户故事**：给每条音轨标上「人声 / BGM / 音效」角色，一次排队导出完整版、纯人声无 BGM 版、纯 BGM 分轨，不修改当前编辑中的时间线。
 * **能力范围**：`workspace.panels`、`timeline.track.overlay`、`ctx.export`（内存显式草稿模型）、`storageDomain`
+
+### 7. `qc-dispatch` — 成片质检与派单
+* **用户故事**：导出前一键核查项目内所有素材是否脱机，从时间线抽取合成帧和混音电平检测黑场与长静音段，并把质检问题单直接发送给 ChatCut AI 对话进行自动修改。
+* **能力范围**：`workspace.panels`、`assets.resolve`、`assets.readFrames`、`ctx.capture.readFrames`、`ctx.capture.readAudio`、`ctx.sessions`、`playback.editor`
+
+### 8. `delivery-kit` — AI 封面与交付台
+* **用户故事**：在面板里独立预览当前工程、通过 AI 生成横版封面或纯音乐 BGM、抓公开 URL 素材入库，并一站式预检权限、导出当前帧 PNG、SRT 字幕与剪映/Pr/达芬奇工程包。
+* **能力范围**：`workspace.panels`、`ctx.playback.Player`、`ctx.generation`、`assets.import(url)`、`ctx.export.check/image/subtitles/project`、`ctx.fileActions`
 
 ## 11 个 UI Slot 覆盖追踪
 
