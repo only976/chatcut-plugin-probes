@@ -60,25 +60,33 @@ function buildTemplateHtml(input: {
 </style>
 </head>
 <body>
-${bodyByTemplate}
-<script>
-  const card = document.getElementById("card");
-  function render(t) {
-    const enter = Math.min(1, Math.max(0, t / 0.45));
-    const exit = Math.min(1, Math.max(0, (${dur} - t) / 0.35));
-    const ease = 1 - Math.pow(1 - Math.min(enter, exit), 3);
-    if (card) {
-      card.style.opacity = String(ease);
-      card.style.transform = "translateY(" + ((1 - ease) * 28).toFixed(2) + "px) scale(" + (0.96 + ease * 0.04).toFixed(4) + ")";
-    }
+<div id="stage" style="position:relative;width:1920px;height:1080px;overflow:hidden;"></div>
+<script type="module">
+  const markup = ${JSON.stringify(bodyByTemplate)};
+  export default function mount({ root }) {
+    root.innerHTML = markup;
+    const card = root.querySelector("#card");
+    return {
+      render({ timeSeconds }) {
+        const t = typeof timeSeconds === "number" ? timeSeconds : 0;
+        const enter = Math.min(1, Math.max(0, t / 0.45));
+        const exit = Math.min(1, Math.max(0, (${dur} - t) / 0.35));
+        const ease = 1 - Math.pow(1 - Math.min(enter, exit), 3);
+        if (card) {
+          card.style.opacity = String(ease);
+          card.style.transform =
+            "translateY(" +
+            ((1 - ease) * 28).toFixed(2) +
+            "px) scale(" +
+            (0.96 + ease * 0.04).toFixed(4) +
+            ")";
+        }
+      },
+      dispose() {
+        root.innerHTML = "";
+      },
+    };
   }
-  function tick() {
-    const t = typeof window.timeSeconds === "number" ? window.timeSeconds : 0;
-    render(t);
-    requestAnimationFrame(tick);
-  }
-  render(typeof window.timeSeconds === "number" ? window.timeSeconds : 0.6);
-  requestAnimationFrame(tick);
 </script>
 </body>
 </html>`;
