@@ -151,97 +151,21 @@ export class MgComposer extends TypertRemoteService {
     }
   }
 
-  @Remote async listTemplates(): Promise<{
-    templates: {
-      id: string;
-      name: string;
-      templateId: "lower-third" | "quote-card" | "section-title";
-      title: string;
-      subtitle: string;
-      accentColor: string;
-      durationSec: number;
-      createdAt: number;
-    }[];
-  }> {
-    const items = await this.readLibrary();
-    return {
-      templates: [...items].sort((a, b) => b.createdAt - a.createdAt),
-    };
-  }
-
-  @Remote async saveTemplate(input: {
-    name: string;
+  private async createMgAsset(input: {
     templateId: "lower-third" | "quote-card" | "section-title";
     title: string;
     subtitle: string;
     accentColor: string;
     durationSec: number;
-  }): Promise<{
-    templates: {
-      id: string;
-      name: string;
-      templateId: "lower-third" | "quote-card" | "section-title";
-      title: string;
-      subtitle: string;
-      accentColor: string;
-      durationSec: number;
-      createdAt: number;
-    }[];
-  }> {
-    const entry = savedTemplateSchema.parse({
-      id: randomUUID(),
-      name: input.name.trim(),
-      templateId: input.templateId,
-      title: input.title,
-      subtitle: input.subtitle,
-      accentColor: /^#[0-9a-fA-F]{6}$/.test(input.accentColor)
-        ? input.accentColor
-        : "#f59e0b",
-      durationSec: Math.max(1, Math.min(20, input.durationSec)),
-      createdAt: Date.now(),
-    });
-    const prev = await this.readLibrary();
-    const next = await this.writeLibrary([entry, ...prev].slice(0, 100));
-    return {
-      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
-    };
-  }
-
-  @Remote async deleteTemplate(input: { id: string }): Promise<{
-    templates: {
-      id: string;
-      name: string;
-      templateId: "lower-third" | "quote-card" | "section-title";
-      title: string;
-      subtitle: string;
-      accentColor: string;
-      durationSec: number;
-      createdAt: number;
-    }[];
-  }> {
-    const prev = await this.readLibrary();
-    const next = await this.writeLibrary(
-      prev.filter((item) => item.id !== input.id),
-    );
-    return {
-      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
-    };
-  }
-
-  @Remote async importTemplate(input: {
-    templateId: "lower-third" | "quote-card" | "section-title";
-    title: string;
-    subtitle: string;
-    accentColor: string;
-    durationSec: number;
-  }): Promise<{ assetId: string; name: string }> {
+    label?: string;
+  }): Promise<{ assetId: string; name: string; durationSec: number }> {
     const durationSec = Math.max(1, Math.min(20, input.durationSec));
     const html = buildTemplateHtml({ ...input, durationSec });
-    const safeTitle = (input.title || input.templateId)
+    const rawLabel = (input.label || input.title || input.templateId)
       .trim()
       .slice(0, 24)
       .replace(/[^\w\u4e00-\u9fa5-]+/g, "-");
-    const name = `MG-${safeTitle || input.templateId}`;
+    const name = `MG-${rawLabel || input.templateId}`;
     const filePath = join(tmpdir(), `chatcut-mg-${randomUUID()}.html`);
     await writeFile(filePath, html, "utf8");
     const { assetId } = await this.assets.import({
@@ -252,10 +176,10 @@ export class MgComposer extends TypertRemoteService {
       height: 1080,
       duration: durationSec,
     });
-    return { assetId, name };
+    return { assetId, name, durationSec };
   }
 
-  @Remote async insertAtPlayhead(input: {
+  private async insertAssetIntoTimeline(input: {
     timelineId: string;
     assetId: string;
     frame: number;
@@ -330,6 +254,169 @@ export class MgComposer extends TypertRemoteService {
     );
 
     return { itemId };
+  }
+
+  @Remote async listTemplates(): Promise<{
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const items = await this.readLibrary();
+    return {
+      templates: [...items].sort((a, b) => b.createdAt - a.createdAt),
+    };
+  }
+
+  @Remote async saveTemplate(input: {
+    name: string;
+    templateId: "lower-third" | "quote-card" | "section-title";
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    durationSec: number;
+  }): Promise<{
+    savedId: string;
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const entry = savedTemplateSchema.parse({
+      id: randomUUID(),
+      name: input.name.trim(),
+      templateId: input.templateId,
+      title: input.title,
+      subtitle: input.subtitle,
+      accentColor: /^#[0-9a-fA-F]{6}$/.test(input.accentColor)
+        ? input.accentColor
+        : "#f59e0b",
+      durationSec: Math.max(1, Math.min(20, input.durationSec)),
+      createdAt: Date.now(),
+    });
+    const prev = await this.readLibrary();
+    const next = await this.writeLibrary([entry, ...prev].slice(0, 100));
+    return {
+      savedId: entry.id,
+      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
+    };
+  }
+
+  @Remote async updateTemplate(input: {
+    id: string;
+    name: string;
+    templateId: "lower-third" | "quote-card" | "section-title";
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    durationSec: number;
+  }): Promise<{
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const prev = await this.readLibrary();
+    const existing = prev.find((item) => item.id === input.id);
+    if (!existing) throw new Error("模板不存在或已被删除");
+    const updated = savedTemplateSchema.parse({
+      id: existing.id,
+      name: input.name.trim(),
+      templateId: input.templateId,
+      title: input.title,
+      subtitle: input.subtitle,
+      accentColor: /^#[0-9a-fA-F]{6}$/.test(input.accentColor)
+        ? input.accentColor
+        : "#f59e0b",
+      durationSec: Math.max(1, Math.min(20, input.durationSec)),
+      createdAt: existing.createdAt,
+    });
+    const next = await this.writeLibrary(
+      prev.map((item) => (item.id === input.id ? updated : item)),
+    );
+    return {
+      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
+    };
+  }
+
+  @Remote async deleteTemplate(input: { id: string }): Promise<{
+    templates: {
+      id: string;
+      name: string;
+      templateId: "lower-third" | "quote-card" | "section-title";
+      title: string;
+      subtitle: string;
+      accentColor: string;
+      durationSec: number;
+      createdAt: number;
+    }[];
+  }> {
+    const prev = await this.readLibrary();
+    const next = await this.writeLibrary(
+      prev.filter((item) => item.id !== input.id),
+    );
+    return {
+      templates: [...next].sort((a, b) => b.createdAt - a.createdAt),
+    };
+  }
+
+  @Remote async importTemplate(input: {
+    templateId: "lower-third" | "quote-card" | "section-title";
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    durationSec: number;
+    label?: string;
+  }): Promise<{ assetId: string; name: string }> {
+    const created = await this.createMgAsset(input);
+    return { assetId: created.assetId, name: created.name };
+  }
+
+  @Remote async insertAtPlayhead(input: {
+    timelineId: string;
+    assetId: string;
+    frame: number;
+    durationSec: number;
+  }): Promise<{ itemId: string }> {
+    return this.insertAssetIntoTimeline(input);
+  }
+
+  @Remote async applyToTimeline(input: {
+    timelineId: string;
+    frame: number;
+    templateId: "lower-third" | "quote-card" | "section-title";
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    durationSec: number;
+    label?: string;
+  }): Promise<{ assetId: string; itemId: string; name: string }> {
+    const created = await this.createMgAsset(input);
+    const { itemId } = await this.insertAssetIntoTimeline({
+      timelineId: input.timelineId,
+      assetId: created.assetId,
+      frame: input.frame,
+      durationSec: created.durationSec,
+    });
+    return { assetId: created.assetId, itemId, name: created.name };
   }
 }
 

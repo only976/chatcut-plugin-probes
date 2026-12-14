@@ -17,6 +17,7 @@ export const inject = [
 type TemplateId = "lower-third" | "quote-card" | "section-title";
 
 type DraftParams = {
+  name: string;
   templateId: TemplateId;
   title: string;
   subtitle: string;
@@ -26,27 +27,61 @@ type DraftParams = {
 
 type SavedTemplate = DraftParams & {
   id: string;
-  name: string;
   createdAt: number;
 };
 
-const DEFAULT_PARAMS: DraftParams = {
-  templateId: "lower-third",
-  title: "主讲人 · 张三",
-  subtitle: "ChatCut 插件架构分享",
-  accentColor: "#f59e0b",
-  durationSec: 4,
+type BuiltinPreset = DraftParams & {
+  builtinId: string;
 };
+
+const TEMPLATE_TYPE_LABELS: Record<TemplateId, string> = {
+  "lower-third": "人物条",
+  "quote-card": "金句卡",
+  "section-title": "章节标题",
+};
+
+const BUILTIN_PRESETS: BuiltinPreset[] = [
+  {
+    builtinId: "builtin:lower-third",
+    name: "访谈人物条",
+    templateId: "lower-third",
+    title: "主讲人 · 张三",
+    subtitle: "ChatCut 插件架构分享",
+    accentColor: "#f59e0b",
+    durationSec: 4,
+  },
+  {
+    builtinId: "builtin:quote-card",
+    name: "重点金句卡",
+    templateId: "quote-card",
+    title: "把定制需求交给插件，核心保持极简可靠。",
+    subtitle: "产品设计备忘",
+    accentColor: "#38bdf8",
+    durationSec: 5,
+  },
+  {
+    builtinId: "builtin:section-title",
+    name: "章节开场大字",
+    templateId: "section-title",
+    title: "第一部分 · 架构拆解",
+    subtitle: "CHAPTER 01",
+    accentColor: "#a855f7",
+    durationSec: 3,
+  },
+];
 
 function LiveStagePreview({
   params,
   timeSec,
 }: {
-  params: DraftParams;
+  params: Pick<
+    DraftParams,
+    "templateId" | "title" | "subtitle" | "accentColor" | "durationSec"
+  >;
   timeSec: number;
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const [scale, setScale] = useState(0.22);
+  const [scale, setScale] = useState(0.2);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -256,10 +291,7 @@ export function apply(ctx: PluginClientContext) {
 
   const zh = {
     标题: "MG 字卡模板库",
-    副标题: "实时所见即所得调样式（支持面板 Cmd+Z），可存为个人模板复用，一键插入时间线或拖拽落轨。",
-    加入素材库: "生成素材并准备拖拽",
-    插入播放头: "一键插入播放头",
-    拖入时间线: "按住拖入时间线",
+    副标题: "从模板库挑选样式，点进去自由编辑保存，或一键丝滑应用到当前时间线播放头。",
   };
   locale.register("chatcut.mg-composer", { en: zh, zh });
   const t = locale.bind("chatcut.mg-composer");
@@ -271,22 +303,19 @@ export function apply(ctx: PluginClientContext) {
       project!.getSnapshot,
     );
 
+    const [view, setView] = useState<"list" | "edit">("list");
+    const [editingId, setEditingId] = useState<string | null>(null);
     const [past, setPast] = useState<DraftParams[]>([]);
-    const [params, setParams] = useState<DraftParams>(DEFAULT_PARAMS);
+    const [params, setParams] = useState<DraftParams>(BUILTIN_PRESETS[0]);
     const [future, setFuture] = useState<DraftParams[]>([]);
     const [previewTime, setPreviewTime] = useState<number>(1.0);
     const [playing, setPlaying] = useState(false);
 
     const [templates, setTemplates] = useState<SavedTemplate[]>([]);
-    const [templateName, setTemplateName] = useState("");
-    const [busy, setBusy] = useState(false);
+    const [busyKey, setBusyKey] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
-    const [asset, setAsset] = useState<{
-      assetId: string;
-      name: string;
-      durationSec: number;
-    } | null>(null);
+    const [dragAssetId, setDragAssetId] = useState<string | null>(null);
     const preparedDragRef = useRef<PreparedDrag | null>(null);
 
     useEffect(() => {
@@ -298,7 +327,7 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       if (!playing) return;
       let raf = 0;
-      let start = performance.now();
+      const start = performance.now();
       const step = (now: number) => {
         const elapsed = (now - start) / 1000;
         if (elapsed >= params.durationSec) {
@@ -318,19 +347,19 @@ export function apply(ctx: PluginClientContext) {
       setPast((prev) => [...prev.slice(-24), params]);
       setParams(next);
       setFuture([]);
-      setAsset(null);
+      setDragAssetId(null);
     }
 
     history!.useHandlers({
-      canUndo: past.length > 0,
-      canRedo: future.length > 0,
+      canUndo: view === "edit" && past.length > 0,
+      canRedo: view === "edit" && future.length > 0,
       undo() {
         const previous = past[past.length - 1];
         if (!previous) return;
         setPast((p) => p.slice(0, -1));
         setFuture((f) => [params, ...f]);
         setParams(previous);
-        setAsset(null);
+        setDragAssetId(null);
       },
       redo() {
         const next = future[0];
@@ -338,19 +367,19 @@ export function apply(ctx: PluginClientContext) {
         setFuture((f) => f.slice(1));
         setPast((p) => [...p, params]);
         setParams(next);
-        setAsset(null);
+        setDragAssetId(null);
       },
     });
 
     useEffect(() => {
-      if (!asset?.assetId) {
+      if (!dragAssetId) {
         preparedDragRef.current?.release();
         preparedDragRef.current = null;
         return;
       }
       const ac = new AbortController();
       void drag!.actions
-        .prepare([{ kind: "asset", assetId: asset.assetId }], ac.signal)
+        .prepare([{ kind: "asset", assetId: dragAssetId }], ac.signal)
         .then((prepared) => {
           if (ac.signal.aborted) {
             prepared.release();
@@ -365,96 +394,320 @@ export function apply(ctx: PluginClientContext) {
         preparedDragRef.current?.release();
         preparedDragRef.current = null;
       };
-    }, [asset?.assetId]);
+    }, [dragAssetId]);
 
-    async function ensureImported() {
-      if (asset) return asset;
-      const res = await remote.mgComposer.importTemplate(params);
-      if (!res.ok) throw res.error;
-      const created = {
-        assetId: res.value.assetId,
-        name: res.value.name,
-        durationSec: params.durationSec,
-      };
-      setAsset(created);
-      return created;
+    function openEditor(source: DraftParams, savedId: string | null) {
+      setEditingId(savedId);
+      setParams({ ...source });
+      setPast([]);
+      setFuture([]);
+      setPreviewTime(1.0);
+      setPlaying(false);
+      setDragAssetId(null);
+      setError(null);
+      setNote(null);
+      setView("edit");
     }
 
-    async function handleInsertAtPlayhead() {
-      if (busy) return;
-      setBusy(true);
+    async function handleApplyOneClick(
+      target: DraftParams,
+      key: string,
+    ) {
+      if (busyKey) return;
+      setBusyKey(key);
       setError(null);
       try {
-        const created = await ensureImported();
         const frame = playback!.editor.getSnapshot().frame;
-        const res = await remote.mgComposer.insertAtPlayhead({
+        const res = await remote.mgComposer.applyToTimeline({
           timelineId: snap.state.timelineId,
-          assetId: created.assetId,
           frame,
-          durationSec: created.durationSec,
+          templateId: target.templateId,
+          title: target.title,
+          subtitle: target.subtitle,
+          accentColor: target.accentColor,
+          durationSec: target.durationSec,
+          label: target.name,
         });
         if (!res.ok) throw res.error;
-        setNote(`已将「${created.name}」插入时间线 @${frame}f（可在 Viewer 查看画面）`);
+        setNote(`已将「${target.name}」应用到时间线第 ${frame} 帧`);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setBusy(false);
+        setBusyKey(null);
+      }
+    }
+
+    async function handleSaveOrUpdate(asNew: boolean) {
+      const name = (params.name || params.title || "未命名模板").trim();
+      if (!name || busyKey) return;
+      setBusyKey("save");
+      setError(null);
+      try {
+        if (!asNew && editingId) {
+          const res = await remote.mgComposer.updateTemplate({
+            id: editingId,
+            name,
+            templateId: params.templateId,
+            title: params.title,
+            subtitle: params.subtitle,
+            accentColor: params.accentColor,
+            durationSec: params.durationSec,
+          });
+          if (!res.ok) throw res.error;
+          setTemplates(res.value.templates);
+          setParams((p) => ({ ...p, name }));
+          setNote(`已保存对「${name}」的修改`);
+        } else {
+          const saveName = asNew && editingId ? `${name} 副本` : name;
+          const res = await remote.mgComposer.saveTemplate({
+            name: saveName,
+            templateId: params.templateId,
+            title: params.title,
+            subtitle: params.subtitle,
+            accentColor: params.accentColor,
+            durationSec: params.durationSec,
+          });
+          if (!res.ok) throw res.error;
+          setTemplates(res.value.templates);
+          setEditingId(res.value.savedId);
+          setParams((p) => ({ ...p, name: saveName }));
+          setNote(`已存入我的模板「${saveName}」`);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusyKey(null);
+      }
+    }
+
+    async function handleDelete(id: string, name: string) {
+      if (busyKey) return;
+      setBusyKey(`del:${id}`);
+      setError(null);
+      try {
+        const res = await remote.mgComposer.deleteTemplate({ id });
+        if (!res.ok) throw res.error;
+        setTemplates(res.value.templates);
+        setNote(`已删除模板「${name}」`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusyKey(null);
       }
     }
 
     async function handlePrepareDrag() {
-      if (busy) return;
-      setBusy(true);
+      if (busyKey) return;
+      setBusyKey("drag");
       setError(null);
       try {
-        const created = await ensureImported();
-        setNote(`已生成素材「${created.name}」，现在可按住右侧虚线框拖入时间线`);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    }
-
-    async function handleSaveTemplate() {
-      const name = (templateName || params.title).trim();
-      if (!name || busy) return;
-      setBusy(true);
-      setError(null);
-      try {
-        const res = await remote.mgComposer.saveTemplate({
-          name,
-          ...params,
+        const res = await remote.mgComposer.importTemplate({
+          templateId: params.templateId,
+          title: params.title,
+          subtitle: params.subtitle,
+          accentColor: params.accentColor,
+          durationSec: params.durationSec,
+          label: params.name,
         });
         if (!res.ok) throw res.error;
-        setTemplates(res.value.templates);
-        setTemplateName("");
-        setNote(`已保存模板「${name}」`);
+        setDragAssetId(res.value.assetId);
+        setNote(`已生成拖拽素材「${res.value.name}」，可拖到时间线任意位置`);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setBusy(false);
+        setBusyKey(null);
       }
     }
 
-    async function handleDeleteTemplate(id: string) {
-      setError(null);
-      const res = await remote.mgComposer.deleteTemplate({ id });
-      if (!res.ok) {
-        setError(res.error.message);
-        return;
-      }
-      setTemplates(res.value.templates);
+    if (view === "list") {
+      return (
+        <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-1">
+              <h2 className="text-ui-body font-medium">{t("标题")}</h2>
+              <p className="text-text-secondary text-ui-caption">
+                {t("副标题")}
+              </p>
+            </div>
+            <Button
+              onClick={() =>
+                openEditor(
+                  {
+                    name: "新字卡模板",
+                    templateId: "lower-third",
+                    title: "主讲人 · 李四",
+                    subtitle: "自定义副标题",
+                    accentColor: "#f59e0b",
+                    durationSec: 4,
+                  },
+                  null,
+                )
+              }
+              size="compact"
+            >
+              + 新建模板
+            </Button>
+          </div>
+
+          {error && (
+            <div className="border-destructive/40 bg-destructive/10 text-destructive text-ui-caption rounded-md border p-2">
+              {error}
+            </div>
+          )}
+          {note && !error && (
+            <div className="border-divider bg-surface-overlay text-text-secondary text-ui-caption rounded-md border p-2">
+              {note}
+            </div>
+          )}
+
+          {templates.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-text-secondary text-ui-caption font-medium">
+                我的模板（{templates.length}）
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {templates.map((tpl) => (
+                  <div
+                    className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5"
+                    key={tpl.id}
+                  >
+                    <button
+                      className="cursor-pointer text-left"
+                      onClick={() => openEditor(tpl, tpl.id)}
+                      type="button"
+                    >
+                      <LiveStagePreview params={tpl} timeSec={1.0} />
+                    </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        className="min-w-0 flex-1 cursor-pointer text-left"
+                        onClick={() => openEditor(tpl, tpl.id)}
+                        type="button"
+                      >
+                        <div className="text-ui-body truncate font-medium">
+                          {tpl.name}
+                        </div>
+                        <div className="text-text-tertiary text-ui-caption truncate">
+                          {TEMPLATE_TYPE_LABELS[tpl.templateId]} ·{" "}
+                          {tpl.durationSec} 秒
+                        </div>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        disabled={Boolean(busyKey)}
+                        onClick={() =>
+                          void handleApplyOneClick(tpl, `apply:${tpl.id}`)
+                        }
+                        size="compact"
+                      >
+                        {busyKey === `apply:${tpl.id}`
+                          ? "应用中…"
+                          : "应用到时间线"}
+                      </Button>
+                      <Button
+                        disabled={Boolean(busyKey)}
+                        onClick={() => openEditor(tpl, tpl.id)}
+                        size="compact"
+                        variant="secondary"
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        disabled={Boolean(busyKey)}
+                        onClick={() => void handleDelete(tpl.id, tpl.name)}
+                        size="compact"
+                        variant="ghost"
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="text-text-secondary text-ui-caption font-medium">
+              内置预设模板（点击可预览编辑并保存为自己的模板）
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {BUILTIN_PRESETS.map((preset) => (
+                <div
+                  className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5"
+                  key={preset.builtinId}
+                >
+                  <button
+                    className="cursor-pointer text-left"
+                    onClick={() => openEditor(preset, null)}
+                    type="button"
+                  >
+                    <LiveStagePreview params={preset} timeSec={1.0} />
+                  </button>
+                  <button
+                    className="cursor-pointer text-left"
+                    onClick={() => openEditor(preset, null)}
+                    type="button"
+                  >
+                    <div className="text-ui-body truncate font-medium">
+                      {preset.name}
+                    </div>
+                    <div className="text-text-tertiary text-ui-caption truncate">
+                      {TEMPLATE_TYPE_LABELS[preset.templateId]} ·{" "}
+                      {preset.durationSec} 秒 · 内置预设
+                    </div>
+                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      disabled={Boolean(busyKey)}
+                      onClick={() =>
+                        void handleApplyOneClick(
+                          preset,
+                          `apply:${preset.builtinId}`,
+                        )
+                      }
+                      size="compact"
+                    >
+                      {busyKey === `apply:${preset.builtinId}`
+                        ? "应用中…"
+                        : "应用到时间线"}
+                    </Button>
+                    <Button
+                      disabled={Boolean(busyKey)}
+                      onClick={() => openEditor(preset, null)}
+                      size="compact"
+                      variant="secondary"
+                    >
+                      编辑并另存
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
     }
 
     return (
       <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
-        <div className="space-y-1">
-          <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-          <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            onClick={() => {
+              setView("list");
+              setError(null);
+            }}
+            size="compact"
+            variant="ghost"
+          >
+            ← 返回模板库
+          </Button>
+          <span className="text-text-tertiary text-ui-caption">
+            {editingId ? "正在编辑已保存模板" : "正在创建/定制新模板"}
+          </span>
         </div>
 
-        {/* Live WYSIWYG preview right at the top */}
         <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
           <LiveStagePreview params={params} timeSec={previewTime} />
           <div className="flex items-center gap-2 text-xs">
@@ -478,13 +731,23 @@ export function apply(ctx: PluginClientContext) {
               value={Math.min(previewTime, params.durationSec)}
             />
             <span className="text-text-secondary w-12 text-right tabular-nums">
-              {previewTime.toFixed(2)}s
+              {previewTime.toFixed(2)}秒
             </span>
           </div>
         </div>
 
-        {/* Parameter editor */}
         <div className="border-divider bg-surface-overlay space-y-2.5 rounded-lg border p-3 text-xs">
+          <div className="space-y-1">
+            <label className="text-text-secondary block">模板名称</label>
+            <Input
+              onChange={(e) =>
+                commitParams({ ...params, name: e.target.value })
+              }
+              placeholder="输入模板名称..."
+              value={params.name}
+            />
+          </div>
+
           <div className="flex flex-wrap gap-1.5">
             {(
               [
@@ -556,22 +819,40 @@ export function apply(ctx: PluginClientContext) {
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+          <div className="border-divider flex flex-wrap items-center gap-2 border-t pt-2.5">
             <Button
-              disabled={busy}
-              onClick={() => void handleInsertAtPlayhead()}
+              disabled={Boolean(busyKey)}
+              onClick={() => void handleApplyOneClick(params, "apply-editor")}
               size="compact"
             >
-              {busy ? "处理中…" : t("插入播放头")}
+              {busyKey === "apply-editor" ? "应用中…" : "应用到时间线"}
             </Button>
-            {!asset ? (
+            <Button
+              disabled={Boolean(busyKey)}
+              onClick={() => void handleSaveOrUpdate(false)}
+              size="compact"
+              variant="secondary"
+            >
+              {editingId ? "保存修改" : "存为模板"}
+            </Button>
+            {editingId && (
               <Button
-                disabled={busy}
-                onClick={() => void handlePrepareDrag()}
+                disabled={Boolean(busyKey)}
+                onClick={() => void handleSaveOrUpdate(true)}
                 size="compact"
                 variant="outline"
               >
-                {t("加入素材库")}
+                另存为新模板
+              </Button>
+            )}
+            {!dragAssetId ? (
+              <Button
+                disabled={Boolean(busyKey)}
+                onClick={() => void handlePrepareDrag()}
+                size="compact"
+                variant="ghost"
+              >
+                准备拖拽
               </Button>
             ) : (
               <div
@@ -588,91 +869,10 @@ export function apply(ctx: PluginClientContext) {
                   }
                 }}
               >
-                {t("拖入时间线")}
+                按住拖入时间线
               </div>
             )}
           </div>
-        </div>
-
-        {/* Save & reuse templates */}
-        <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-3 text-xs">
-          <div className="text-text-secondary font-medium">
-            模板库（存为可复用预设）
-          </div>
-          <div className="flex items-center gap-2">
-            <Input
-              onChange={(e) => setTemplateName(e.target.value)}
-              placeholder="输入模板名称（默认用主标题）..."
-              value={templateName}
-            />
-            <Button
-              disabled={busy || !(templateName || params.title).trim()}
-              onClick={() => void handleSaveTemplate()}
-              size="compact"
-              variant="secondary"
-            >
-              存为模板
-            </Button>
-          </div>
-
-          {templates.length === 0 ? (
-            <div className="text-text-tertiary py-1">
-              还没有保存的模板，调好样式后点「存为模板」即可复用。
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {templates.map((tpl) => (
-                <div
-                  className="border-divider bg-background flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5"
-                  key={tpl.id}
-                >
-                  <button
-                    className="min-w-0 flex-1 cursor-pointer text-left"
-                    onClick={() => {
-                      commitParams({
-                        templateId: tpl.templateId,
-                        title: tpl.title,
-                        subtitle: tpl.subtitle,
-                        accentColor: tpl.accentColor,
-                        durationSec: tpl.durationSec,
-                      });
-                      setNote(`已加载模板「${tpl.name}」`);
-                    }}
-                    type="button"
-                  >
-                    <div className="text-text-primary flex items-center gap-1.5 truncate font-medium">
-                      <span
-                        style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: 999,
-                          backgroundColor: tpl.accentColor,
-                          display: "inline-block",
-                          flexShrink: 0,
-                        }}
-                      />
-                      <span className="truncate">{tpl.name}</span>
-                    </div>
-                    <div className="text-text-tertiary truncate">
-                      {tpl.templateId === "lower-third"
-                        ? "人物条"
-                        : tpl.templateId === "quote-card"
-                          ? "金句卡"
-                          : "章节标题"}{" "}
-                      · {tpl.durationSec} 秒 · {tpl.title}
-                    </div>
-                  </button>
-                  <Button
-                    onClick={() => void handleDeleteTemplate(tpl.id)}
-                    size="compact"
-                    variant="ghost"
-                  >
-                    删除
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         {error && (
