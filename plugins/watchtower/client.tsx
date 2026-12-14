@@ -20,34 +20,20 @@ export function apply(ctx: PluginClientContext) {
   const { locale, remote, slots } = ctx;
   if (!slots || !locale) return;
 
-  locale.register("chatcut.watchtower", {
-    en: {
-      标题: "Watchtower",
-      副标题: "Bind a local directory and auto-import newly added media into the project.",
-      仅看同步项目: "Watchtower only",
-      已同步: "Auto-sync",
-      已暂停: "Sync paused",
-      开启同步: "Resume sync",
-      暂停同步: "Pause sync",
-      选择目录: "Choose folder",
-      立即扫描: "Scan now",
-      解除绑定: "Unbind",
-      未绑定: "No local folder bound for this project yet.",
-    },
-    zh: {
-      标题: "素材目录同步",
-      副标题: "绑定本机文件夹后，新增音视频/图片会自动导入项目素材库（Client 每 3 秒轮询 Host 状态）。",
-      仅看同步项目: "只看开启自动同步",
-      已同步: "自动同步中",
-      已暂停: "同步已暂停",
-      开启同步: "开启同步",
-      暂停同步: "暂停同步",
-      选择目录: "选择本地目录",
-      立即扫描: "立即扫描导入",
-      解除绑定: "解除绑定",
-      未绑定: "当前项目尚未绑定本地监听目录。",
-    },
-  });
+  const zh = {
+    标题: "素材目录同步",
+    副标题: "绑定本机文件夹后，新增音视频/图片会自动导入项目素材库（面板每 3 秒刷新状态）。",
+    仅看同步项目: "只看开启自动同步",
+    已同步: "自动同步中",
+    已暂停: "同步已暂停",
+    开启同步: "开启同步",
+    暂停同步: "暂停同步",
+    选择目录: "选择本地目录",
+    立即扫描: "立即扫描导入",
+    解除绑定: "解除绑定",
+    未绑定: "当前项目尚未绑定本地监听目录。",
+  };
+  locale.register("chatcut.watchtower", { en: zh, zh });
   const t = locale.bind("chatcut.watchtower");
 
   const listeners = new Set<() => void>();

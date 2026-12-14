@@ -28,26 +28,29 @@ const ROLE_LABELS: Record<TrackRole, { zh: string; color: string }> = {
   other: { zh: "未标记", color: "#64748b" },
 };
 
+const STATUS_LABELS: Record<string, string> = {
+  queued: "排队中",
+  rendering: "导出中",
+  paused: "已暂停",
+  cancelling: "取消中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  unavailable: "不可用",
+};
+
 export function apply(ctx: PluginClientContext) {
   const { fileActions, locale, project, remote, slots } = ctx;
   if (!project || !slots || !fileActions || !locale) return;
 
-  locale.register("chatcut.stems-export", {
-    en: {
-      标题: "Stems Batch Export",
-      副标题: "Tag audio track roles and queue multiple stems exports without editing the live timeline.",
-      选择目录: "Output folder",
-      开始导出: "Start batch export",
-      无音轨: "No audio tracks on the active timeline.",
-    },
-    zh: {
-      标题: "分轨批量导出",
-      副标题: "给音轨标好「人声 / BGM / 音效」角色，不改动原时间线直接按内存草稿排队导出多个版本。",
-      选择目录: "选择导出目录",
-      开始导出: "开始批量导出",
-      无音轨: "当前时间线还没有音轨。",
-    },
-  });
+  const zh = {
+    标题: "分轨批量导出",
+    副标题: "给音轨标好「人声 / BGM / 音效」角色，不改动原时间线直接按内存草稿排队导出多个版本。",
+    选择目录: "选择导出目录",
+    开始导出: "开始批量导出",
+    无音轨: "当前时间线还没有音轨。",
+  };
+  locale.register("chatcut.stems-export", { en: zh, zh });
   const t = locale.bind("chatcut.stems-export");
 
   const listeners = new Set<() => void>();
@@ -284,7 +287,7 @@ export function apply(ctx: PluginClientContext) {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium">{job.label}</span>
                   <span className="text-text-secondary tabular-nums">
-                    {job.status}
+                    {STATUS_LABELS[job.status] ?? job.status}
                     {typeof job.progress === "number"
                       ? ` ${Math.round(job.progress * 100)}%`
                       : ""}

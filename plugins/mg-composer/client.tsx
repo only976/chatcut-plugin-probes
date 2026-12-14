@@ -254,22 +254,14 @@ export function apply(ctx: PluginClientContext) {
   const { drag, history, locale, playback, project, remote, slots } = ctx;
   if (!project || !slots || !playback || !drag || !history || !locale) return;
 
-  locale.register("chatcut.mg-composer", {
-    en: {
-      标题: "MG Composer",
-      副标题: "Live WYSIWYG Motion Graphic designer: preview styles instantly, save reusable templates, and insert or drag to timeline.",
-      加入素材库: "Import to Media Pool",
-      插入播放头: "Insert at Playhead",
-      拖入时间线: "Drag MG to Timeline",
-    },
-    zh: {
-      标题: "MG 字卡模板库",
-      副标题: "实时所见即所得调样式（支持面板 Cmd+Z），可存为个人模板复用，一键插入时间线或拖拽落轨。",
-      加入素材库: "生成素材并准备拖拽",
-      插入播放头: "一键插入播放头",
-      拖入时间线: "按住拖入时间线",
-    },
-  });
+  const zh = {
+    标题: "MG 字卡模板库",
+    副标题: "实时所见即所得调样式（支持面板 Cmd+Z），可存为个人模板复用，一键插入时间线或拖拽落轨。",
+    加入素材库: "生成素材并准备拖拽",
+    插入播放头: "一键插入播放头",
+    拖入时间线: "按住拖入时间线",
+  };
+  locale.register("chatcut.mg-composer", { en: zh, zh });
   const t = locale.bind("chatcut.mg-composer");
 
   function MgComposerPanel() {
@@ -557,7 +549,7 @@ export function apply(ctx: PluginClientContext) {
               >
                 {[2, 3, 4, 6, 8].map((s) => (
                   <option key={s} value={s}>
-                    {s}s
+                    {s} 秒
                   </option>
                 ))}
               </select>
@@ -662,7 +654,12 @@ export function apply(ctx: PluginClientContext) {
                       <span className="truncate">{tpl.name}</span>
                     </div>
                     <div className="text-text-tertiary truncate">
-                      {tpl.templateId} · {tpl.durationSec}s · {tpl.title}
+                      {tpl.templateId === "lower-third"
+                        ? "人物条"
+                        : tpl.templateId === "quote-card"
+                          ? "金句卡"
+                          : "章节标题"}{" "}
+                      · {tpl.durationSec} 秒 · {tpl.title}
                     </div>
                   </button>
                   <Button

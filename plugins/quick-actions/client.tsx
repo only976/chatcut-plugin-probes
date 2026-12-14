@@ -49,32 +49,19 @@ export function apply(ctx: PluginClientContext) {
     return;
   }
 
-  locale.register("chatcut.quick-actions", {
-    en: {
-      标题: "Quick Actions",
-      副标题: "Batch-edit selected clips via panel, toolbars, shortcuts, or context menu.",
-      选中片段: "Selected clips",
-      无选中: "Select clips on the timeline to trigger batch actions.",
-      压低背景音: "Duck BG",
-      切换静音: "Toggle Mute",
-      恢复音量: "Reset 0 dB",
-      短淡入淡出: "Short Fades",
-      对齐播放头: "Align to Playhead",
-      失败提示: "Quick action failed",
-    },
-    zh: {
-      标题: "快捷工具箱",
-      副标题: "通过顶栏、时间线工具栏、右键菜单或快捷键对选中片段批量执行高频操作。",
-      选中片段: "当前选中片段",
-      无选中: "请先在时间线上选中一个或多个片段。",
-      压低背景音: "压低背景音",
-      切换静音: "切换静音",
-      恢复音量: "音量归零",
-      短淡入淡出: "加短淡入淡出",
-      对齐播放头: "对齐播放头",
-      失败提示: "快捷动作执行失败",
-    },
-  });
+  const zh = {
+    标题: "快捷工具箱",
+    副标题: "通过顶栏、时间线工具栏、右键菜单或快捷键对选中片段批量执行高频操作。",
+    选中片段: "当前选中片段",
+    无选中: "请先在时间线上选中一个或多个片段。",
+    压低背景音: "压低背景音",
+    切换静音: "切换静音",
+    恢复音量: "音量归零",
+    短淡入淡出: "加短淡入淡出",
+    对齐播放头: "对齐播放头",
+    失败提示: "快捷动作执行失败",
+  };
+  locale.register("chatcut.quick-actions", { en: zh, zh });
   const t = locale.bind("chatcut.quick-actions");
 
   const listeners = new Set<() => void>();
@@ -444,7 +431,7 @@ export function apply(ctx: PluginClientContext) {
             >
               {[1, 2, 3, 5].map((v) => (
                 <option key={v} value={v}>
-                  {v} f
+                  {v} 帧
                 </option>
               ))}
             </select>

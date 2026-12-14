@@ -40,46 +40,26 @@ export function apply(ctx: PluginClientContext) {
   const { locale, playback, project, remote, slots } = ctx;
   if (!project || !slots || !playback || !locale) return;
 
-  locale.register("chatcut.frame-review", {
-    en: {
-      标题: "Frame Review",
-      副标题: "Click on the Viewer to pin frame-accurate review comments.",
-      开启画面打标: "Pin on Viewer",
-      退出画面打标: "Exit Pin Mode",
-      当前帧打标: "Add at Playhead",
-      画面打标提示: "Pin mode on: click anywhere in Viewer to add a note.",
-      输入批注: "Enter review note...",
-      保存: "Save",
-      取消: "Cancel",
-      全部: "All",
-      未解决: "Open",
-      已解决: "Resolved",
-      标记已解决: "Resolve",
-      重新打开: "Reopen",
-      删除: "Delete",
-      跳转: "Seek",
-      暂无批注: "No review notes on this timeline yet.",
-    },
-    zh: {
-      标题: "审片批注",
-      副标题: "开启打标后直接在播放器画面点击画框位置，时间线标尺同步显示气泡。",
-      开启画面打标: "开启画面打标",
-      退出画面打标: "退出打标模式",
-      当前帧打标: "当前帧加批注",
-      画面打标提示: "打标模式已开启：请在播放器画面上点击要批注的位置。",
-      输入批注: "输入修改意见（例如：标题字号偏小）...",
-      保存: "保存批注",
-      取消: "取消",
-      全部: "全部",
-      未解决: "未解决",
-      已解决: "已解决",
-      标记已解决: "已解决",
-      重新打开: "重开",
-      删除: "删除",
-      跳转: "跳转",
-      暂无批注: "当前时间线还没有审片批注。",
-    },
-  });
+  const zh = {
+    标题: "审片批注",
+    副标题: "开启打标后直接在播放器画面点击位置，时间线标尺同步显示气泡。",
+    开启画面打标: "开启画面打标",
+    退出画面打标: "退出打标模式",
+    当前帧打标: "当前帧加批注",
+    画面打标提示: "打标模式已开启：请在播放器画面上点击要批注的位置。",
+    输入批注: "输入修改意见（例如：标题字号偏小）...",
+    保存: "保存批注",
+    取消: "取消",
+    全部: "全部",
+    未解决: "未解决",
+    已解决: "已解决",
+    标记已解决: "已解决",
+    重新打开: "重开",
+    删除: "删除",
+    跳转: "跳转",
+    暂无批注: "当前时间线还没有审片批注。",
+  };
+  locale.register("chatcut.frame-review", { en: zh, zh });
   const t = locale.bind("chatcut.frame-review");
 
   const listeners = new Set<() => void>();
@@ -234,7 +214,7 @@ export function apply(ctx: PluginClientContext) {
             size="compact"
             variant="outline"
           >
-            {t("当前帧打标")} (@{playSnap.frame}f)
+            {t("当前帧打标")} (第 {playSnap.frame} 帧)
           </Button>
         </div>
 

@@ -28,46 +28,26 @@ export function apply(ctx: PluginClientContext) {
   const { locale, playback, project, remote, slots } = ctx;
   if (!project || !slots || !playback || !locale) return;
 
-  locale.register("chatcut.cut-fade-review", {
-    en: {
-      标题: "Cut Pop Reviewer",
-      副标题: "Scan audio cut edges for non-zero clicks and apply short fades.",
-      扫描切口: "Scan cuts",
-      扫描中: "Scanning...",
-      应用淡入淡出: "Apply fades",
-      全部加短淡入淡出: "Fade all",
-      修复风险切口: "Fix risky cuts",
-      清除淡入淡出: "Clear fades",
-      淡入淡出帧数: "Fade frames",
-      无音频片段: "No audio clips on the active timeline.",
-      尚未扫描: "Click Scan cuts to inspect audio clip edges.",
-      风险切口: "Pop risk",
-      已保护: "Protected",
-      读取失败: "Read error",
-      入点: "In",
-      出点: "Out",
-      修复: "Fix",
-    },
-    zh: {
-      标题: "切口爆音审核",
-      副标题: "检测时间线音频片段入/出点电平跳变，批量加短淡入淡出防爆音。",
-      扫描切口: "扫描切口",
-      扫描中: "扫描中…",
-      应用淡入淡出: "应用淡入淡出",
-      全部加短淡入淡出: "全部加淡入淡出",
-      修复风险切口: "一键修复风险",
-      清除淡入淡出: "清除淡入淡出",
-      淡入淡出帧数: "淡变帧数",
-      无音频片段: "当前时间线没有音频片段。",
-      尚未扫描: "点击「扫描切口」读取各音频片段首尾 10ms 波形峰值。",
-      风险切口: "有爆音风险",
-      已保护: "已有淡变/安全",
-      读取失败: "读取失败",
-      入点: "定位入点",
-      出点: "定位出点",
-      修复: "修复",
-    },
-  });
+  const zh = {
+    标题: "切口爆音审核",
+    副标题: "检测时间线音频片段入/出点电平跳变，批量加短淡入淡出防爆音。",
+    扫描切口: "扫描切口",
+    扫描中: "扫描中…",
+    应用淡入淡出: "应用淡入淡出",
+    全部加短淡入淡出: "全部加淡入淡出",
+    修复风险切口: "一键修复风险",
+    清除淡入淡出: "清除淡入淡出",
+    淡入淡出帧数: "淡变帧数",
+    无音频片段: "当前时间线没有音频片段。",
+    尚未扫描: "点击「扫描切口」读取各音频片段首尾 10 毫秒波形峰值。",
+    风险切口: "有爆音风险",
+    已保护: "已有淡变/安全",
+    读取失败: "读取失败",
+    入点: "定位入点",
+    出点: "定位出点",
+    修复: "修复",
+  };
+  locale.register("chatcut.cut-fade-review", { en: zh, zh });
   const t = locale.bind("chatcut.cut-fade-review");
 
   const listeners = new Set<() => void>();
@@ -210,7 +190,7 @@ export function apply(ctx: PluginClientContext) {
             >
               {[1, 2, 3, 5].map((n) => (
                 <option key={n} value={n}>
-                  {n} f
+                  {n} 帧
                 </option>
               ))}
             </select>
@@ -280,9 +260,9 @@ export function apply(ctx: PluginClientContext) {
                         {item.assetName}
                       </div>
                       <div className="text-text-tertiary text-ui-caption tabular-nums">
-                        {item.trackName} · @{item.startFrame}f (
-                        {item.durationFrames}f) · fade {item.fadeInFrames}f /{" "}
-                        {item.fadeOutFrames}f
+                        {item.trackName} · 第 {item.startFrame} 帧 (共{" "}
+                        {item.durationFrames} 帧) · 淡变 {item.fadeInFrames}帧 /{" "}
+                        {item.fadeOutFrames}帧
                       </div>
                     </div>
                     <span
