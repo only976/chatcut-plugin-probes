@@ -177,6 +177,10 @@
      - `FileActions` 目录选择方法名为 `openDirectory()`；
      - `@chatcut/ui/button` 最小尺寸为 `compact`（不支持 `xs`）；
      - `ctx.export.image` 同步完成时 `ExportTask.id` 为 `undefined`，插件作者需兼容即时完成与异步任务轮询两种形态。
+   - **真机实测新发现（已录入讨论清单）**：
+     1. **`ctx.sessions.create()` 不会自动切到新对话**：新建对话派单给 AI 后，用户仍停在旧对话里，且 `Sessions` 未提供 `focus/open(sessionId)` 跳转入口，容易误以为没触发。
+     2. **`ctx.generation.music.create` 契约漏标最短时长 `>= 120`**：`plugin-generation.ts` 声明为 `z.number().int().positive().optional()`，但传 `20s` 时运行时抛原始 Zod JSON 错误 `Too small: expected number to be >=120`。已在 `delivery-kit` `0.1.1` 改为默认 `120s`。
+     3. **`<ctx.playback.Player />` 默认不保持画幅比例**：`plugin-player.tsx` 直接将 `<flux-surface>` 的 `100% × 100%` 外框尺寸传给 `bridge.setSize(w, h)`，若容器比例与时间线 `compositionWidth / compositionHeight` 不一致会直接拉伸变形（已在 `delivery-kit` `0.1.1` 按实际画幅自适应 `aspectRatio` 绕过）。
 
 ---
 

@@ -2,7 +2,7 @@
   "id": "chatcut.delivery-kit",
   "name": "AI 封面与交付台",
   "description": "验证 ctx.generation 生图/配乐、URL 素材导入、export.check/image/subtitles/project 交付与独立 Player 组件预览。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

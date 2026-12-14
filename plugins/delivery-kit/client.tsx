@@ -42,7 +42,7 @@ export function apply(ctx: PluginClientContext) {
     打开独立预览: "开启独立 Player 预览",
     关闭独立预览: "收起独立 Player",
     生成封面: "生成 AI 封面 (16:9)",
-    生成配乐: "生成 AI 配乐 (20s)",
+    生成配乐: "生成 AI 配乐 (120s)",
     导入链接: "抓取 URL 入库",
     选择目录: "选择导出目录",
     导出预检: "预检权限",
@@ -76,9 +76,15 @@ export function apply(ctx: PluginClientContext) {
       "轻松温暖的钢琴与原声吉他背景纯音乐，适合对话视频衬底",
     );
     const [genTaskId, setGenTaskId] = useState<string | null>(null);
+    const [genKind, setGenKind] = useState<"cover" | "music" | null>(null);
     const [genTerminal, setGenTerminal] = useState(true);
     const [genJobs, setGenJobs] = useState<GenJobView[]>([]);
     const [genBusy, setGenBusy] = useState(false);
+    const [coverPreview, setCoverPreview] = useState<{
+      assetId: string;
+      base64Png: string;
+    } | null>(null);
+    const [coverNotice, setCoverNotice] = useState<string | null>(null);
 
     const [urlInput, setUrlInput] = useState("");
     const [urlBusy, setUrlBusy] = useState(false);
@@ -123,9 +129,19 @@ export function apply(ctx: PluginClientContext) {
       return () => clearInterval(timer);
     }, [deliverable]);
 
+    useEffect(() => {
+      if (genKind !== "cover" || !genTerminal) return;
+      const assetId = genJobs.find((j) => j.assetIds.length > 0)?.assetIds[0];
+      if (!assetId || coverPreview?.assetId === assetId) return;
+      void remote.deliveryKit.previewAsset({ assetId }).then((res) => {
+        if (res.ok) setCoverPreview({ assetId, base64Png: res.value.base64Png });
+      });
+    }, [coverPreview?.assetId, genJobs, genKind, genTerminal]);
+
     async function handleGenerate(kind: "cover" | "music") {
       setGenBusy(true);
       setError(null);
+      setCoverNotice(null);
       try {
         const res =
           kind === "cover"
@@ -135,9 +151,10 @@ export function apply(ctx: PluginClientContext) {
               })
             : await remote.deliveryKit.generateMusic({
                 prompt: musicPrompt,
-                durationSeconds: 20,
+                durationSeconds: 120,
               });
         if (!res.ok) throw res.error;
+        setGenKind(kind);
         setGenTaskId(res.value.taskId);
         setGenJobs(res.value.jobs);
         setGenTerminal(res.value.terminal);
@@ -145,6 +162,24 @@ export function apply(ctx: PluginClientContext) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setGenBusy(false);
+      }
+    }
+
+    async function handleInsertCover(assetId: string, startFrame: number) {
+      setError(null);
+      setCoverNotice(null);
+      try {
+        const res = await remote.deliveryKit.insertCoverToTimeline({
+          timelineId: snap.state.timelineId,
+          assetId,
+          startFrame,
+        });
+        if (!res.ok) throw res.error;
+        setCoverNotice(
+          `已将 AI 封面插入时间线 @${res.value.startFrame}f（时长 ${res.value.durationFrames} 帧）`,
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
       }
     }
 
@@ -258,38 +293,60 @@ export function apply(ctx: PluginClientContext) {
               {showPlayer ? t("关闭独立预览") : t("打开独立预览")}
             </Button>
           </div>
-          {showPlayer && (
-            <>
-              <Player
-                ref={playerRef}
-                className="aspect-video w-full overflow-hidden rounded bg-black"
-                model={snap}
-              />
-              <div className="flex gap-1.5">
-                <Button
-                  onClick={() => void playerRef.current?.play()}
-                  size="compact"
-                  variant="outline"
-                >
-                  播放
-                </Button>
-                <Button
-                  onClick={() => void playerRef.current?.pause()}
-                  size="compact"
-                  variant="outline"
-                >
-                  暂停
-                </Button>
-                <Button
-                  onClick={() => void playerRef.current?.seek(editorPlay.frame)}
-                  size="compact"
-                  variant="outline"
-                >
-                  同步到播放头 ({editorPlay.frame}f)
-                </Button>
-              </div>
-            </>
-          )}
+          {showPlayer && (() => {
+            const tl = snap.timelines[snap.state.timelineId];
+            const compW = tl?.compositionWidth || 1920;
+            const compH = tl?.compositionHeight || 1080;
+            return (
+              <>
+                <div className="flex w-full justify-center overflow-hidden rounded bg-black">
+                  <div
+                    className="h-full max-w-full"
+                    style={{
+                      aspectRatio: `${compW} / ${compH}`,
+                      maxHeight: 240,
+                      width: compW >= compH ? "100%" : "auto",
+                      height: compW < compH ? 240 : "auto",
+                    }}
+                  >
+                    <Player
+                      ref={playerRef}
+                      className="h-full w-full"
+                      model={snap}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                  <span>
+                    画幅 {compW}×{compH}（已按原比例自适应）
+                  </span>
+                </div>
+                <div className="flex gap-1.5">
+                  <Button
+                    onClick={() => void playerRef.current?.play()}
+                    size="compact"
+                    variant="outline"
+                  >
+                    播放
+                  </Button>
+                  <Button
+                    onClick={() => void playerRef.current?.pause()}
+                    size="compact"
+                    variant="outline"
+                  >
+                    暂停
+                  </Button>
+                  <Button
+                    onClick={() => void playerRef.current?.seek(editorPlay.frame)}
+                    size="compact"
+                    variant="outline"
+                  >
+                    同步到播放头 ({editorPlay.frame}f)
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
         </div>
 
         <div className="border-border flex flex-col gap-2 rounded border p-2.5">
@@ -347,6 +404,71 @@ export function apply(ctx: PluginClientContext) {
               ))}
             </div>
           )}
+          {(() => {
+            const projectImages = Object.values(snap.assets)
+              .filter((a) => a.type === "image")
+              .reverse();
+            const activeCoverId =
+              coverPreview?.assetId ?? projectImages[0]?.id ?? null;
+            if (!activeCoverId) return null;
+            return (
+              <div className="border-border flex flex-col gap-2 rounded border p-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium">AI 封面预览与应用</span>
+                  {coverPreview?.assetId !== activeCoverId && (
+                    <Button
+                      onClick={() =>
+                        void remote.deliveryKit
+                          .previewAsset({ assetId: activeCoverId })
+                          .then((res) => {
+                            if (res.ok) {
+                              setCoverPreview({
+                                assetId: activeCoverId,
+                                base64Png: res.value.base64Png,
+                              });
+                            }
+                          })
+                      }
+                      size="compact"
+                      variant="ghost"
+                    >
+                      加载封面预览
+                    </Button>
+                  )}
+                </div>
+                {coverPreview?.assetId === activeCoverId && (
+                  <img
+                    alt="AI 生成封面"
+                    className="max-h-36 w-full rounded bg-black object-contain"
+                    src={`data:image/png;base64,${coverPreview.base64Png}`}
+                  />
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    onClick={() => void handleInsertCover(activeCoverId, 0)}
+                    size="compact"
+                    variant="outline"
+                  >
+                    设为片头封面 (0f · 3s)
+                  </Button>
+                  <Button
+                    onClick={() =>
+                      void handleInsertCover(activeCoverId, editorPlay.frame)
+                    }
+                    size="compact"
+                    variant="default"
+                  >
+                    插入播放头 ({editorPlay.frame}f)
+                  </Button>
+                </div>
+                {coverNotice && (
+                  <div className="text-[11px] text-emerald-600">
+                    {coverNotice}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="border-border flex flex-col gap-2 rounded border p-2.5">

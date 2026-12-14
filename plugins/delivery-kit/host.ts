@@ -5,6 +5,7 @@ import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import type {
   ExportTask,
   GenerationTask,
+  MemoryProjectModel,
   PluginHostContext,
 } from "@chatcut/plugin";
 
@@ -93,7 +94,10 @@ export class DeliveryKitService extends TypertRemoteService {
     const task = await this.generation.music.create({
       prompt: input.prompt.trim(),
       vocals: false,
-      durationSeconds: Math.max(5, Math.min(60, Math.round(input.durationSeconds ?? 20))),
+      durationSeconds: Math.max(
+        120,
+        Math.min(300, Math.round(input.durationSeconds ?? 120)),
+      ),
       name: input.name?.trim() || "AI生成配乐",
     });
     const taskId = randomUUID();
@@ -278,6 +282,112 @@ export class DeliveryKitService extends TypertRemoteService {
       outputPath: state.outputPath ?? outputPath,
       error: state.error,
     };
+  }
+
+  @Remote async previewAsset(input: {
+    assetId: string;
+  }): Promise<{ base64Png: string }> {
+    const frames = await this.assets.readFrames({
+      assetId: input.assetId,
+      timestamps: [0],
+    });
+    const first = frames[0];
+    if (!first) throw new Error("未读取到图片预览");
+    return { base64Png: Buffer.from(first.data).toString("base64") };
+  }
+
+  @Remote async insertCoverToTimeline(input: {
+    timelineId: string;
+    assetId: string;
+    startFrame?: number;
+    durationFrames?: number;
+  }): Promise<{ itemId: string; startFrame: number; durationFrames: number }> {
+    const snapshot = await this.project.read();
+    const timeline = snapshot.project.timelines[input.timelineId];
+    if (!timeline) throw new Error("时间线不存在");
+    const asset = snapshot.project.assets[input.assetId];
+    if (!asset || asset.type !== "image") {
+      throw new Error("未找到对应的图片素材");
+    }
+
+    const fps =
+      snapshot.project.frameRate > 0 ? snapshot.project.frameRate : 30;
+    const durationFrames = Math.max(
+      1,
+      Math.round(input.durationFrames ?? fps * 3),
+    );
+    const startFrame = Math.max(0, Math.round(input.startFrame ?? 0));
+    const itemId = randomUUID();
+
+    const compW = timeline.compositionWidth || 1920;
+    const compH = timeline.compositionHeight || 1080;
+    const imgW = "width" in asset && asset.width > 0 ? asset.width : compW;
+    const imgH = "height" in asset && asset.height > 0 ? asset.height : compH;
+    const scale = Math.max(compW / imgW, compH / imgH);
+    const width = Math.round(imgW * scale);
+    const height = Math.round(imgH * scale);
+    const left = Math.round((compW - width) / 2);
+    const top = Math.round((compH - height) / 2);
+
+    await this.project.update(
+      { expectedRevision: snapshot.revision },
+      (draft: MemoryProjectModel) => {
+        const draftTimeline = draft.timelines[input.timelineId];
+        if (!draftTimeline) throw new Error("时间线不存在");
+
+        const hasConflict = (trackItems: readonly string[]) =>
+          trackItems.some((id) => {
+            const existing = draftTimeline.items[id];
+            if (!existing) return false;
+            const exStart = Number(existing.startFrame);
+            const exEnd = exStart + Number(existing.durationFrames);
+            return startFrame < exEnd && exStart < startFrame + durationFrames;
+          });
+
+        let targetTrack = [...draftTimeline.videoTracks]
+          .reverse()
+          .find((t) => !t.locked && !hasConflict(t.items));
+        if (!targetTrack) {
+          targetTrack = {
+            id: randomUUID(),
+            type: "video",
+            name: "AI封面",
+            items: [],
+            locked: false,
+            muted: false,
+            hidden: false,
+          };
+          draftTimeline.videoTracks.push(targetTrack);
+        }
+
+        type ImageItem = Extract<
+          MemoryProjectModel["timelines"][string]["items"][string],
+          { type: "image" }
+        >;
+        const imageItem: ImageItem = {
+          id: itemId,
+          type: "image",
+          assetId: input.assetId,
+          startFrame: startFrame as ImageItem["startFrame"],
+          durationFrames: durationFrames as ImageItem["durationFrames"],
+          fadeInDurationFrames: 0 as ImageItem["fadeInDurationFrames"],
+          fadeOutDurationFrames: 0 as ImageItem["fadeOutDurationFrames"],
+          keepAspectRatio: true,
+          transform: {
+            enabled: true,
+            left,
+            top,
+            width,
+            height,
+            rotation: 0,
+          },
+        };
+        draftTimeline.items[itemId] = imageItem;
+        targetTrack.items.push(itemId);
+      },
+    );
+
+    return { itemId, startFrame, durationFrames };
   }
 
   @Remote async pollDeliverable(input: { jobId: string }): Promise<{
