@@ -139,7 +139,7 @@ export class FrameReview extends TypertRemoteService {
     return { notes };
   }
 
-  @Remote async remove(input: { timelineId: string; id: string }): Promise<{
+  @Remote async deleteNote(input: { timelineId: string; id: string }): Promise<{
     notes: {
       id: string;
       frame: number;

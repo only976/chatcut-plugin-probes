@@ -187,7 +187,7 @@ export function apply(ctx: PluginClientContext) {
 
     async function handleRemove(id: string) {
       setStore({ error: null });
-      const res = await remote.frameReview.remove({ timelineId, id });
+      const res = await remote.frameReview.deleteNote({ timelineId, id });
       if (!res.ok) {
         setStore({ error: res.error.message });
         return;

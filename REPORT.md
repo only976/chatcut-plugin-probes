@@ -27,14 +27,20 @@
 
 ## 2. `frame-review`（本地审片批注）
 
-- **状态**：已编码 & 通过 `plugin:author check/build`，待真机剪辑项目交互验收
+- **状态**：已编码 & 通过 `plugin:author check/build`，真机验证中发现 1 个构建/运行时不一致问题（已在 `0.1.1` 绕过）
 - **覆盖契约**：
   - Host：`storageDomain`（`chatcut_frame_review`）、`TypertRemoteService` + `@Remote`
   - Client：`workspace.panels`、`viewer.overlay`、`timeline.ruler.overlay`、`playback.editor`、`locale`、`@chatcut/ui/button`、`@chatcut/ui/input`
 
-### 初步契约观察（编码阶段）
+### 真机实测与编码发现
 
-1. **多 Slot 共享状态需自行管理订阅 Store**
+1. **【真实真机踩坑】`plugin:author check/build` 未拦截 `@Remote` 保留方法名，导致运行时加载崩溃**
+   - **现象**：`@Remote async remove(...)` 在 `plugin:author check` 和 `build` 时完全通过（`typecheck: "passed"`, `warnings: []`），但安装进 Desktop 后激活报错：`client api: method "frameReview/remove" conflicts with its namespace service`。
+   - **根因**：`@deepseek-ai/dsh-api-gateway` 的 `RemoteNamespaceService`（继承 Cordis `Service`）在运行时检查 `REMOTE_NAMESPACE_FIELDS`（`ctx`、`empty`、`invokeRemote`、`methods`、`name`、`namespace`）和 `RemoteNamespaceService.prototype`（含 `remove`、`has`、`start`、`stop`、`installDirect`、`installScoped` 等），冲突即抛错。而作者侧编译器/检查器没有做这层静态校验。
+   - **绕路**：在 `0.1.1` 中将方法改名为 `deleteNote`。
+   - **判断**：**建议加强作者工具校验（`plugin:author check`）与文档提示**——`remove` 是 CRUD 插件极其常见的方法名，在编译/检查阶段直接报错拒绝，比打包成功后再在桌面端运行崩溃体验好得多。
+
+2. **多 Slot 共享状态需自行管理订阅 Store**
    - **现象**：`workspace.panels`、`viewer.overlay`、`timeline.ruler.overlay` 各自作为独立 React 根节点挂载，插件需要用模块级 store + `useSyncExternalStore` 同步打标模式开关、选中批注和批注列表。
    - **判断**：符合 React + Cordis 设计；只需注意所有清理逻辑挂到 `ctx.effect` / `ctx.signal` 上，确保插件禁用时不会留存悬空引用。
 2. **`viewer.overlay` 与原生画布交互冲突（待真机核查）**
