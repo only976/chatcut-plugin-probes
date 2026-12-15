@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.composition-guides",
+  "name": "平台安全区参考台",
+  "description": "在 Viewer 上叠加目标平台的裁切范围、安全区、三分线与中心线参考，手动构图时实时确认标题/字幕/主体是否会被裁掉。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

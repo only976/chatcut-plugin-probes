@@ -195,3 +195,46 @@
 | **3. 同进程 Client 完整 DOM / Electron Renderer 权限** | React 组件直接挂载在桌面端同一渲染窗口 | **UI 伪装与状态窃取**：同进程代码可直接操作宿主 DOM、`localStorage`、伪造充值/授权弹窗或监听其他面板输入。 | 内部/受信任 `[dev]` 阶段可接受；面向第三方市场时，高风险插件需评估 iframe / 受控组件边界或代码签名审核机制。 |
 | **4. 静默发起计费/外部副作用能力** | `ctx.generation.*`（AI 生图/视频/音乐/配音消耗积分）、`ctx.sessions.prompt`（代发 Agent 对话触发工具执行与算力消耗） | **资金/积分被后台刷空**：只要插件在后台周期调用 `generation.image.create` 或向 `sessions` 排队，用户可能在不知情下产生积分扣费或改坏时间线。 | 需要 **显式用户交互门控（User Activation）或消费配额/确认弹窗**，并清晰展示归属某个插件的扣费/调用来源。 |
 | **5. 原始内部模型 Schema 强耦合与无确认直接写工程** | `project.read()` / `project.update(draft => ...)` 暴露完整 `MemoryProjectModel`；`ctx.export` 传草稿 `model` | **契约锁死宿主重构空间**：底层工程模型一旦微调（如加必需字段、改 `clipColor`/`frameRate` 结构），第三方插件就会大面积破坏工程完整性或报错；同时 `stems-export` 传草稿模型已触发主进程 IPC 序列化崩溃。 | 将直写 `MemoryProjectModel` 限制在高权限插件或逐步收敛为受控领域命令（Command），同时补齐跨版迁移兼容测试与严格校验提示。 |
+
+
+---
+
+## 10. 新增互补探针：`beat-sync` / `waveform-sync` / `loudness-kit`
+
+这三个插件针对梯队 1 中「核心算法原生已有」的三项，验证在当前插件公开契约下能否做成**人工可控的工作台**，而不是重复 Agent 工具：
+
+1. **`beat-sync`（节拍卡点工作台）**
+   - 契约：`workspace.panels`、`timeline.ruler.overlay`、`assets.readAudio`（16kHz mono PCM）、`project.update`、`ctx.selection`、`playback.editor`。
+   - 观察：插件侧拿不到原生 `detectBeats` / `mediaProcessing` 服务，只能在 Host 用 PCM 自行做 onset/log-energy flux + 自相关估计 BPM 与相位；对齐时只能直接改 `MemoryProjectModel` 的 `startFrame`，缺少稳定的“移动切点 + 保持 linked AV/ripple”领域命令（若只选链接对中的一个会只移动一边）。
+2. **`waveform-sync`（波形同步对齐）**
+   - 契约：`workspace.panels`、`assets.readAudio`（8kHz mono PCM 包络）、`project.update`、`playback.editor`。
+   - 观察：插件侧拿不到原生 `analyze_multicam_sync`，需要自行做包络互相关（20ms 步长、最多 180s 窗口）；长音频/多片段只能单次 unary RPC 等结果，没有进度事件；应用偏移同样依赖裸改 `startFrame`。
+3. **`loudness-kit`（响度合规台）**
+   - 契约：`workspace.panels`、`timeline.ruler.overlay`、`capture.readAudio`（按 20s 分块读混音 PCM）、`project.update`（改音频项 `volume.level`）、`fileActions.save`。
+   - 观察：原生 `normalize-loudness` / 响度测量不在插件服务清单，插件只能按 BS.1770 自己实现 K-weighting、400ms 门限分块与近似真峰值；长音频需要手动分块规避单次大小限制；应用修正走音频项 volume 而不是原生音频处理器，且没有 Host→Client 进度推送，Client 只能等待 unary 返回。
+
+**共同结论**：三个插件都通过 `plugin:author check/build`（静态类型检查与打包），尚未真机安装交互验收；能力缺口集中在「原生分析服务暴露 / 稳定编辑命令 / 长任务进度流」，与前面梯队 1 评估一致。
+
+
+---
+
+## 11. 全新工具型探针：`selects` / `project-doctor` / `live-logger` / `composition-guides` / `multicam-director`
+
+这一轮按「不用补宿主能力、用户 DIY 自己的常态化工作流、具备独立工具属性」筛选新增：
+
+1. **`selects`（素材选片台）**
+   - 契约：`workspace.panels`、`fileActions.open`、`assets.import/readFrames`、`playback.Player`（独立草稿预览）、`storageDomain`、`project.update`。
+   - 观察：用 `playback.Player` 加载克隆出来的单素材草稿模型可以正常做素材预览；读取缩略图需通过 Host 批量调用 `assets.readFrames` 再 base64 回传（无流式/批量二进制通道，素材多时需分批）。创建粗剪时间线需要手动拼 `MemoryTrackModel`/`MemoryVideoItemModel`/`MemoryAudioItemModel` 并根据 `asset.width/height/duration` 计算适合画布的 transform 与 sourceIn，缺少原生的“从精选片段创建时间线”领域命令。
+2. **`project-doctor`（工程体检）**
+   - 契约：`workspace.panels`、`assets.resolve`、`project.read`、Host `node:fs`（stat/copyFile/writeFile）、`fileActions.openDirectory`。
+   - 观察：工程快照可以扫描所有时间线 items/effects 的 `assetId` 引用关系；`assets.resolve` 能区分 missing/unavailable/failed/ready；外部磁盘依赖只能基于 `projectPath` 目录做路径相对判断；打包复制大文件是单个 unary 调用，没有进度推送，Client 只能显示“复制中…”。
+3. **`live-logger`（场记事件标记台）**
+   - 契约：`workspace.panels`、`playback.editor`、`storageDomain`、`fileActions.save`。
+   - 观察：通过 `playback.editor` 的 snapshot/subscribe 可以读取当前播放帧并实时记录事件；热键监听走面板内 window keydown，缺少宿主级快捷键作用域（切换焦点到其他面板后仍会响应，需要插件自行处理输入框等场景）；事件/标签持久化到 `storageDomain` 正常。
+4. **`composition-guides`（平台安全区参考台）**
+   - 契约：`workspace.panels`、`viewer.overlay`、`storageDomain`。
+   - 观察：`viewer.overlay` 提供合成像素坐标系 `{width,height,frame}`，可直接按百分比绘制目标画幅裁切框/安全区/三分线；overlay 仅在 Viewer 呈现帧后渲染；开关和预设存 `storageDomain`。无法从 overlay 直接拿到帧像素或字幕/元素包围盒，当前版本做纯参考线。
+5. **`multicam-director`（多机位手动导播台）**
+   - 契约：`workspace.panels`、多个 `playback.Player` + `playback.createClock()`、`storageDomain`、`project.update`。
+   - 观察：共享时钟允许同屏挂载多个独立 `Player` 预览不同机位草稿模型；`createClock()` 说明为 silent shared preview（多画面预览无音频），真实导播监听需要依赖宿主主播放器或后续契约；切换切点存 `storageDomain`，生成切换剪辑通过 `project.update` 克隆/切分各机位视频项并保留原音频轨，仍是裸改 `MemoryProjectModel`，缺少原生“按切点拆分机位”编辑命令。
+6. **未纳入本轮：`review`（审片意见台）** 与既有 `frame-review` 定位重复，按要求不做重复选题；其“审片意见台”思路作为两个 preset 合并到审校工作台骨架时再评估。

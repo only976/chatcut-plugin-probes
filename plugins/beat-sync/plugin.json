@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.beat-sync",
+  "name": "节拍卡点工作台",
+  "description": "读取音乐片段波形检测节拍/BPM，在时间线标尺标出拍点，并一键把选中片段起点或终点对齐到拍点（支持撤销）。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

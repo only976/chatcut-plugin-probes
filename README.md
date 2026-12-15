@@ -15,7 +15,7 @@
 | 7. 成片质检与 AI 派单 | QC / 审校自动化 | [qc-dispatch](plugins/qc-dispatch) | 中 | 已构建 | `assets.resolve`, `assets.readFrames`, `ctx.capture`（合成帧与混音）, `ctx.sessions` |
 | 8. AI 封面与多平台交付 | 交付打包 / AIGC 工作台 | [delivery-kit](plugins/delivery-kit) | 中 | 已构建 | `ctx.generation`（生图/配乐）, `assets.import(url)`, `export.check/image/subtitles/project`, `ctx.playback.Player` |
 
-## 8 个探针插件简介
+## 16 个探针插件简介
 
 ### 1. `cut-fade-review` — 切口爆音审核
 * **用户故事**：把口播长视频剪掉口癖和停顿后，时间线上多了几十个音频硬切口，播放经常“啪”地爆音。我想一键扫描所有音频入/出点电平跳变，在时间线上标出风险并一键批量加 2 帧短淡入淡出，支持一次 `Cmd+Z` 撤销。
@@ -49,7 +49,7 @@
 * **用户故事**：在面板里独立预览当前工程、通过 AI 生成横版封面或纯音乐 BGM、抓公开 URL 素材入库，并一站式预检权限、导出当前帧 PNG、SRT 字幕与剪映/Pr/达芬奇工程包。
 * **能力范围**：`workspace.panels`、`ctx.playback.Player`、`ctx.generation`、`assets.import(url)`、`ctx.export.check/image/subtitles/project`、`ctx.fileActions`
 
-## 11 个 UI Slot 覆盖追踪
+## UI Slot 覆盖追踪
 
 - [x] `workspace.panels` (`cut-fade-review`, `frame-review`, `quick-actions`, `mg-composer`, `watchtower`, `stems-export`)
 - [x] `timeline.item.overlay` (`cut-fade-review`)
@@ -77,3 +77,49 @@
   `https://github.com/only976/chatcut-plugin-probes/releases/latest/download/<plugin>.chatcutplugin`
 
 详见 [REPORT.md](REPORT.md) 中的契约边界与局限性记录。
+
+
+## 新增探针简述（与原生/AI 主能力互补）
+
+### 9. `beat-sync` — 节拍卡点工作台
+* **市场参照**：Mamoworld BeatEdit 2（$99.99）
+* **用户故事**：选择 BGM 片段自动检测 BPM/拍点，在标尺上画出拍点和小节重拍；把选中片段的起点或终点一键吸附到最近拍点，支持最大偏移限制和 Cmd+Z 撤销。
+* **能力范围**：`workspace.panels`、`timeline.ruler.overlay`、`assets.readAudio`、`project.update`、`ctx.selection`
+
+### 10. `waveform-sync` — 波形同步对齐
+* **市场参照**：PluralEyes（现代 NLE 已原生内置波形同步）
+* **用户故事**：多机位 + 外置录音，以一条片段为参考，插件输出每个片段的偏移毫秒/帧数和置信度；支持手动改偏移帧数、勾选要移动的片段，确认后一次性对齐。
+* **能力范围**：`workspace.panels`、`assets.readAudio`、`project.update`、`ctx.playback.editor`
+
+### 11. `loudness-kit` — 响度合规台
+* **市场参照**：iZotope RX Loudness Control / Auphonic / Youlean Loudness Meter
+* **用户故事**：按 YouTube/播客/广播标准测量整条混音的综合响度（BS.1770）、近似真峰值和短时响度，标尺上标出超限区间；一键应用推荐增益修正（可撤销）并导出 Markdown 报告。
+* **能力范围**：`workspace.panels`、`timeline.ruler.overlay`、`capture.readAudio`、`project.update`、`fileActions.save`
+
+
+### 12. `selects` — 素材选片台
+* **市场参照**：Lightroom 式选片工作流 / LosslessCut #89 批量看片需求
+* **用户故事**：把一批视频导入项目后逐条用快捷键过片：`I/O` 标入出点，`F` 精选，`X` 淘汰，方向键切换；底部缩略图胶卷条一眼看进度；选完一键把所有精选片段的采用区间按顺序拼成一条粗剪时间线。标记与范围自动保存，重开继续。
+* **能力范围**：`workspace.panels`、`fileActions.open`、`assets.import/readFrames`、`playback.Player`（草稿预览）、`storageDomain`、`project.update`
+
+### 13. `project-doctor` — 工程体检
+* **市场参照**：Premiere Project Manager / PlumePack / OpenShot #728 素材缺失引用提醒
+* **用户故事**：归档或交接前点「开始体检」：找出缺失素材、未被任何时间线引用的素材、工程目录外的磁盘依赖，并列出引用关系；选择目录后一键把使用中的本地素材复制打包，生成 `manifest.json` 和《工程体检报告.md》。
+* **能力范围**：`workspace.panels`、`assets.resolve`、`project.read`、Host `node:fs`（`stat/copyFile/writeFile`）、`fileActions.openDirectory`
+
+### 14. `live-logger` — 场记事件标记台
+* **市场参照**：体育/纪录片场记单、直播高光人工标记流程
+* **用户故事**：看长素材时按自定义数字热键（默认 1 好镜头 / 2 高光 / 3 待复盘 / 4 问题）给当前帧打标签，事件实时记入列表；点击事件跳回对应帧；标签名、颜色、热键可在面板内直接编辑并持久化；导出 CSV 场记单。
+* **能力范围**：`workspace.panels`、`playback.editor`、`storageDomain`、`fileActions.save`
+
+### 15. `composition-guides` — 平台安全区参考台
+* **市场参照**：多平台竖屏/横屏交付的安全区与构图参考线
+* **用户故事**：选择 16:9 / 9:16 / 1:1 / 4:5 目标平台预设，Viewer 上实时叠加裁切范围、安全区、三分线与中心线；手动摆标题、字幕、Logo 时确认不会被裁掉；参考线不透明度、显示项与开关持久化到项目设置，且不会出现在导出画面中。
+* **能力范围**：`workspace.panels`、`viewer.overlay`、`storageDomain`
+
+### 16. `multicam-director` — 多机位手动导播台
+* **市场参照**：播客/访谈/赛事多机位导播切换台
+* **用户故事**：把多机位素材放到不同视频轨道后打开面板，同屏共享时钟预览各个机位；播放时按 `1-4` 实时切换机位并记录切点（`Z` 撤销上一切点）；切完点「生成切换剪辑」按切点区间自动新建一条已被切换好的时间线（保留原音频轨），可继续精修。
+* **能力范围**：`workspace.panels`、多个 `playback.Player`（`playback.createClock()` 共享时钟）、`storageDomain`（切点持久化）、`project.update`
+
+> 说明：本仓库同时保留/新增完整可运行探针，但定位与既有 `frame-review` 审片批注重复的「审片意见台」未纳入本轮提交；新增插件均只使用公开插件契约，未修改 ChatCut 宿主代码。
