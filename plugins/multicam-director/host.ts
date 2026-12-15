@@ -20,6 +20,10 @@ const spec = defineDomain({
 
 type AnyTimelineItem = MemoryProjectModel["timelines"][string]["items"][string];
 
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 function toFps(frameRate: MemoryProjectModel["frameRate"]): number {
   const n = Number(frameRate);
   return Number.isFinite(n) && n > 0 ? n : 30;
@@ -181,7 +185,7 @@ export class MulticamDirectorService extends TypertRemoteService {
             const durationFrames = overlapEnd - overlapStart;
             const offsetFrames = overlapStart - itemStart;
             const cloned: any = {
-              ...structuredClone(item),
+              ...cloneJson(item),
               id: randomUUID(),
               startFrame: overlapStart,
               durationFrames,
@@ -204,13 +208,13 @@ export class MulticamDirectorService extends TypertRemoteService {
         const audioTracks: typeof source.audioTracks = [];
         for (const track of source.audioTracks) {
           const clonedTrack = {
-            ...structuredClone(track),
+            ...cloneJson(track),
             items: [...track.items],
           };
           for (const itemId of track.items) {
             const item = source.items[itemId];
             if (item && !items[itemId]) {
-              items[itemId] = structuredClone(item);
+              items[itemId] = cloneJson(item);
             }
           }
           audioTracks.push(clonedTrack);
