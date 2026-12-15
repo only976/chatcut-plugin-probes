@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "test-media"
+OUT = Path.home() / "Downloads" / "chatcut-plugin-test-media"
 FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 SR = 44100
 

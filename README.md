@@ -136,3 +136,12 @@
   - `qc-dispatch`（交付前成片质检/派单） vs `project-doctor`（归档交接前工程体检/打包）：前者看成片，后者看工程素材引用；
   - `watchtower`（文件夹监听自动入库） vs `selects`（导入后逐条过片选片与粗剪）；
   - `delivery-kit`（综合交付/AI 生成/工程导出） vs `stems-export`（多版本分轨音频导出）。
+
+
+## 测试素材
+
+分组合成测试素材（视频/节拍/多机位/响度/质检演示等）默认生成在 `~/Downloads/chatcut-plugin-test-media/`，使用说明见该目录 `README.md`；需要重新生成时运行：
+
+```bash
+python3 scripts/generate-test-media.py
+```
