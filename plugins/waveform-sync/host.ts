@@ -16,6 +16,7 @@ type Envelope = {
   stepSec: number;
   durationSec: number;
   energy: number;
+  onsetSec: number;
 };
 
 function toFps(frameRate: MemoryProjectModel["frameRate"]): number {
@@ -138,11 +139,20 @@ export class WaveformSyncService extends TypertRemoteService {
       throw new Error("音频能量过低或无音轨，无法做波形对齐");
     }
     const stepSec = step / sr;
+    const onsetThreshold = maxEnergy * 0.15;
+    let onsetIndex = 0;
+    for (let i = 0; i < count; i++) {
+      if (raw[i]! >= onsetThreshold) {
+        onsetIndex = i;
+        break;
+      }
+    }
     return {
       values: normalizeEnvelope(raw),
       stepSec,
       durationSec: (count * step) / sr,
       energy: maxEnergy,
+      onsetSec: onsetIndex * stepSec,
     };
   }
 
@@ -301,6 +311,243 @@ export class WaveformSyncService extends TypertRemoteService {
       fps,
       stepMs: Math.round(refEnvelope.stepSec * 1000),
       results,
+    };
+  }
+
+  @Remote async autoAlign(input: {
+    timelineId: string;
+    maxShiftSeconds?: number;
+  }): Promise<{
+    timelineId: string;
+    fps: number;
+    stepMs: number;
+    reference: {
+      itemId: string;
+      name: string;
+      startFrame: number;
+      durationFrames: number;
+      onsetSec: number;
+    };
+    liftFrames: number;
+    updatedCount: number;
+    revision: string;
+    results: {
+      itemId: string;
+      name: string;
+      type: string;
+      startFrame: number;
+      durationFrames: number;
+      shiftMs: number;
+      shiftFrames: number;
+      confidence: number;
+      error?: string;
+    }[];
+    moved: { itemId: string; fromFrame: number; toFrame: number }[];
+  }> {
+    const { project } = await this.project.read();
+    const timeline = project.timelines[input.timelineId];
+    if (!timeline) throw new Error("时间线不存在");
+    const fps = toFps(project.frameRate);
+    const maxShift = Math.max(
+      1,
+      Math.min(
+        120,
+        Math.round(Number(input.maxShiftSeconds) > 0 ? Number(input.maxShiftSeconds) : 30),
+      ),
+    );
+    const candidates = Object.values(timeline.items)
+      .filter((item): item is AudioBearingItem => isAudioBearing(item))
+      .sort(
+        (a, b) =>
+          Number(a.startFrame) - Number(b.startFrame) ||
+          a.id.localeCompare(b.id),
+      );
+    if (candidates.length < 2) {
+      throw new Error("至少需要两个带音频的片段才能自动对齐");
+    }
+
+    const envelopes = new Map<string, Envelope>();
+    const readErrors = new Map<string, string>();
+    for (const item of candidates) {
+      try {
+        envelopes.set(item.id, await this.readEnvelope(project, item, fps));
+      } catch (err) {
+        readErrors.set(
+          item.id,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+    if (envelopes.size < 2) {
+      throw new Error("至少需要两个可读取音频的片段才能自动对齐");
+    }
+
+    // Pick the clip whose waveform event starts latest on the timeline as the
+    // anchor. Every other clip then shifts forward (right), avoiding frame-0
+    // clamping without moving the anchor.
+    let referenceItem: AudioBearingItem | null = null;
+    let referenceEnvelope: Envelope | null = null;
+    let latestOnset = -Infinity;
+    for (const item of candidates) {
+      const env = envelopes.get(item.id);
+      if (!env) continue;
+      const onsetAt = Number(item.startFrame) / fps + env.onsetSec;
+      if (onsetAt > latestOnset) {
+        latestOnset = onsetAt;
+        referenceItem = item;
+        referenceEnvelope = env;
+      }
+    }
+    if (!referenceItem || !referenceEnvelope) {
+      throw new Error("找不到可用的参考片段");
+    }
+    const refItem = referenceItem;
+    const refEnv = referenceEnvelope;
+    const refStartFrame = Number(refItem.startFrame);
+    const stepSec = refEnv.stepSec;
+
+    const results: {
+      itemId: string;
+      name: string;
+      type: string;
+      startFrame: number;
+      durationFrames: number;
+      shiftMs: number;
+      shiftFrames: number;
+      confidence: number;
+      error?: string;
+    }[] = [];
+
+    for (const target of candidates) {
+      if (target.id === refItem.id) continue;
+      const base = {
+        itemId: target.id,
+        name: project.assets[target.assetId]?.name || target.id,
+        type: target.type,
+        startFrame: Number(target.startFrame),
+        durationFrames: Number(target.durationFrames),
+      };
+      const readErr = readErrors.get(target.id);
+      if (readErr) {
+        results.push({ ...base, shiftMs: 0, shiftFrames: 0, confidence: 0, error: readErr });
+        continue;
+      }
+      try {
+        const targetEnv = envelopes.get(target.id)!;
+        const relativeStartSec =
+          (Number(target.startFrame) - refStartFrame) / fps;
+        const maxShiftSteps = Math.floor(maxShift / stepSec);
+        const baseIndex = Math.round(relativeStartSec / stepSec);
+        const minOverlapSteps = Math.max(
+          25,
+          Math.floor(
+            Math.min(
+              MIN_OVERLAP_SECONDS / stepSec,
+              0.25 *
+                Math.min(refEnv.values.length, targetEnv.values.length),
+            ),
+          ),
+        );
+        let bestShiftSteps = 0;
+        let bestCorr = -Infinity;
+        let anyValid = false;
+        for (
+          let shiftSteps = -maxShiftSteps;
+          shiftSteps <= maxShiftSteps;
+          shiftSteps++
+        ) {
+          const startIndex = baseIndex + shiftSteps;
+          const c = correlation(
+            refEnv.values,
+            targetEnv.values,
+            startIndex,
+          );
+          if (c.overlap < minOverlapSteps) continue;
+          anyValid = true;
+          const score = c.corr - Math.abs(shiftSteps) * 1e-6;
+          if (score > bestCorr) {
+            bestCorr = score;
+            bestShiftSteps = shiftSteps;
+          }
+        }
+        if (!anyValid || bestCorr === -Infinity) {
+          throw new Error(
+            `重叠时长不足（至少需要约 ${MIN_OVERLAP_SECONDS} 秒重叠音频）`,
+          );
+        }
+        const shiftSec = bestShiftSteps * stepSec;
+        results.push({
+          ...base,
+          shiftMs: Math.round(shiftSec * 1000),
+          shiftFrames: Math.round(shiftSec * fps),
+          confidence:
+            Math.round(Math.max(0, Math.min(1, bestCorr)) * 100) / 100,
+        });
+      } catch (err) {
+        results.push({
+          ...base,
+          shiftMs: 0,
+          shiftFrames: 0,
+          confidence: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const validShifts = results
+      .filter((r) => !r.error && r.shiftFrames !== 0)
+      .map((r) => ({ itemId: r.itemId, shiftFrames: r.shiftFrames }));
+    const snapshot = await this.project.read();
+    const moved: { itemId: string; fromFrame: number; toFrame: number }[] = [];
+    let lifted = 0;
+    const res = await this.project.update(
+      { expectedRevision: snapshot.revision },
+      (draft) => {
+        const draftTimeline = draft.timelines[input.timelineId];
+        if (!draftTimeline) throw new Error("时间线不存在");
+        const targetIds = new Set(validShifts.map((s) => s.itemId));
+        let lift = 0;
+        for (const shift of validShifts) {
+          const item = draftTimeline.items[shift.itemId];
+          if (!item) continue;
+          const desired = Number(item.startFrame) + shift.shiftFrames;
+          if (desired < 0) lift = Math.max(lift, -desired);
+        }
+        lifted = lift;
+        const moveItem = (itemId: string, delta: number) => {
+          const item = draftTimeline.items[itemId];
+          if (!item) return;
+          const from = Number(item.startFrame);
+          const to = Math.max(0, from + delta);
+          if (to === from) return;
+          item.startFrame = to as typeof item.startFrame;
+          moved.push({ itemId, fromFrame: from, toFrame: to });
+        };
+        for (const shift of validShifts) {
+          moveItem(shift.itemId, shift.shiftFrames + lift);
+        }
+        if (lift > 0 && !targetIds.has(refItem.id)) {
+          moveItem(refItem.id, lift);
+        }
+      },
+    );
+
+    return {
+      timelineId: input.timelineId,
+      fps,
+      stepMs: Math.round(stepSec * 1000),
+      reference: {
+        itemId: refItem.id,
+        name: project.assets[refItem.assetId]?.name || refItem.id,
+        startFrame: refStartFrame,
+        durationFrames: Number(refItem.durationFrames),
+        onsetSec: Math.round(refEnv.onsetSec * 100) / 100,
+      },
+      liftFrames: lifted,
+      updatedCount: moved.length,
+      revision: res.revision,
+      results,
+      moved,
     };
   }
 
