@@ -14,6 +14,14 @@
 | 6. 分轨多版本一键导出 | Stems Exporter | [stems-export](plugins/stems-export) | 低～中 | 已构建 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
 | 7. 成片质检与 AI 派单 | QC / 审校自动化 | [qc-dispatch](plugins/qc-dispatch) | 中 | 已构建 | `assets.resolve`, `assets.readFrames`, `ctx.capture`（合成帧与混音）, `ctx.sessions` |
 | 8. AI 封面与多平台交付 | 交付打包 / AIGC 工作台 | [delivery-kit](plugins/delivery-kit) | 中 | 已构建 | `ctx.generation`（生图/配乐）, `assets.import(url)`, `export.check/image/subtitles/project`, `ctx.playback.Player` |
+| 9. 节拍卡点与对齐 | BeatEdit | [beat-sync](plugins/beat-sync) | 中 | 已构建 | `workspace.panels`, `timeline.ruler.overlay`, `assets.readAudio`, `project.update`, `ctx.selection` |
+| 10. 多机位波形同步 | PluralEyes | [waveform-sync](plugins/waveform-sync) | 中～高 | 已构建 | `workspace.panels`, `assets.readAudio`, `project.update`, `ctx.playback.editor` |
+| 11. 响度合规与报告 | iZotope RX / Auphonic / Youlean | [loudness-kit](plugins/loudness-kit) | 中 | 已构建 | `workspace.panels`, `timeline.ruler.overlay`, `capture.readAudio`, `project.update`, `fileActions.save` |
+| 12. 素材选片与粗剪 | Lightroom / Prelude | [selects](plugins/selects) | 中 | 已构建 | `workspace.panels`, `assets.readFrames/import`, `playback.Player`, `storageDomain`, `project.update` |
+| 13. 工程体检与交接打包 | Project Manager / PlumePack | [project-doctor](plugins/project-doctor) | 中 | 已构建 | `workspace.panels`, `assets.resolve`, `project.read`, Host `node:fs`, `fileActions` |
+| 14. 场记事件标记 | 场记单 / Live Logger | [live-logger](plugins/live-logger) | 低～中 | 已构建 | `workspace.panels`, `playback.editor`, `storageDomain`, `fileActions.save` |
+| 15. 平台安全区参考线 | Safe Areas / Guides | [composition-guides](plugins/composition-guides) | 低 | 已构建 | `workspace.panels`, `viewer.overlay`, `storageDomain` |
+| 16. 多机位手动导播 | Multicam / 导播台 | [multicam-director](plugins/multicam-director) | 中～高 | 已构建 | `workspace.panels`, 多个 `playback.Player` + `createClock()`, `storageDomain`, `project.update` |
 
 ## 16 个探针插件简介
 
