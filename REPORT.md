@@ -238,3 +238,12 @@
    - 契约：`workspace.panels`、多个 `playback.Player` + `playback.createClock()`、`storageDomain`、`project.update`。
    - 观察：共享时钟允许同屏挂载多个独立 `Player` 预览不同机位草稿模型；`createClock()` 说明为 silent shared preview（多画面预览无音频），真实导播监听需要依赖宿主主播放器或后续契约；切换切点存 `storageDomain`，生成切换剪辑通过 `project.update` 克隆/切分各机位视频项并保留原音频轨，仍是裸改 `MemoryProjectModel`，缺少原生“按切点拆分机位”编辑命令。
 6. **未纳入本轮：`review`（审片意见台）** 与既有 `frame-review` 定位重复，按要求不做重复选题；其“审片意见台”思路作为两个 preset 合并到审校工作台骨架时再评估。
+
+
+---
+
+## 12. 功能定位去重与合并记录
+
+- `loudness-kit` 与既有 `qc-dispatch` 都属于成片交付质检，已合并为 `qc-dispatch`（v0.2.0）：新增 `measureLoudness` / `applyGainCorrection` 远程方法与面板「响度合规检测」区，保留 `timeline.ruler.overlay` 越限区间叠层与 Markdown 报告导出；原独立 `loudness-kit` 插件移除。
+- 原 `review`（粘贴客户反馈清单）与既有 `frame-review` 的审片批注定位重复，已删除不提交；其反馈格式模板思路后续如要做，应作为 `frame-review` 的扩展模式或审校工作台共享骨架。
+- 其余相近插件按用户任务边界区分：`frame-review`（画面批注）vs `live-logger`（播放热键事件记录）；`waveform-sync`（多机位前置对齐）vs `multicam-director`（多机位实时切播与生成时间线）；`qc-dispatch`（成片交付质检）vs `project-doctor`（工程交接体检打包）。

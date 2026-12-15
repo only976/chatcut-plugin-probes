@@ -1,8 +1,8 @@
 {
   "id": "chatcut.qc-dispatch",
-  "name": "成片质检与派单",
-  "description": "检查素材就绪状态、抽取时间线合成帧与混音检测静音/黑场，并将问题清单一键派单给 ChatCut AI 处理。",
-  "version": "0.1.0",
+  "name": "成片质检、响度合规与派单",
+  "description": "检查素材就绪/黑场/长静音，测量 BS.1770 综合响度与近似真峰值并一键修正/导出报告，再把问题清单派单给 ChatCut AI。",
+  "version": "0.2.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },
