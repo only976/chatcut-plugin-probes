@@ -306,10 +306,12 @@ export class WaveformSyncService extends TypertRemoteService {
 
   @Remote async applyOffsets(input: {
     timelineId: string;
+    referenceItemId?: string;
     shifts: { itemId: string; shiftFrames: number }[];
   }): Promise<{
     updatedCount: number;
     revision: string;
+    liftFrames: number;
     moved: { itemId: string; fromFrame: number; toFrame: number }[];
   }> {
     const snapshot = await this.project.read();
@@ -320,20 +322,44 @@ export class WaveformSyncService extends TypertRemoteService {
         shiftFrames: Math.max(-36000, Math.min(36000, Math.round(s.shiftFrames))),
       }))
       .filter((s) => Number.isFinite(s.shiftFrames));
+    let lifted = 0;
 
     const res = await this.project.update(
       { expectedRevision: snapshot.revision },
       (draft) => {
         const timeline = draft.timelines[input.timelineId];
         if (!timeline) throw new Error("时间线不存在");
+        const targetIds = new Set(shifts.map((s) => s.itemId));
+        // If a selected target would start before timeline frame 0 (for example
+        // when the chosen reference starts later than every other device),
+        // lift the reference and every selected target by the same amount so
+        // relative alignment still succeeds instead of silently clamping.
+        let lift = 0;
         for (const shift of shifts) {
           const item = timeline.items[shift.itemId];
           if (!item) continue;
+          const desired = Number(item.startFrame) + shift.shiftFrames;
+          if (desired < 0) lift = Math.max(lift, -desired);
+        }
+        lifted = lift;
+        const moveItem = (itemId: string, delta: number) => {
+          const item = timeline.items[itemId];
+          if (!item) return;
           const from = Number(item.startFrame);
-          const to = Math.max(0, from + shift.shiftFrames);
-          if (to === from) continue;
+          const to = Math.max(0, from + delta);
+          if (to === from) return;
           item.startFrame = to as typeof item.startFrame;
           moved.push({ itemId: item.id, fromFrame: from, toFrame: to });
+        };
+        for (const shift of shifts) {
+          moveItem(shift.itemId, shift.shiftFrames + lift);
+        }
+        if (
+          lift > 0 &&
+          input.referenceItemId &&
+          !targetIds.has(input.referenceItemId)
+        ) {
+          moveItem(input.referenceItemId, lift);
         }
       },
     );
@@ -341,6 +367,7 @@ export class WaveformSyncService extends TypertRemoteService {
     return {
       updatedCount: moved.length,
       revision: res.revision,
+      liftFrames: lifted,
       moved,
     };
   }

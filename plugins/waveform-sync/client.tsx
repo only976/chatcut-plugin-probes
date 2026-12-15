@@ -147,11 +147,13 @@ export function apply(ctx: PluginClientContext) {
         }
         const res = await remote.waveformSync.applyOffsets({
           timelineId,
+          referenceItemId: referenceId,
           shifts,
         });
         if (!res.ok) throw res.error;
+        const lift = res.value.liftFrames ?? 0;
         setStatus(
-          `已移动 ${res.value.updatedCount} 个片段（支持 Cmd+Z 撤销）`,
+          `已移动 ${res.value.updatedCount} 个片段${lift > 0 ? `（其中参考片段与所选片段整体后移 ${lift} 帧以避免越过第 0 帧）` : ""}（支持 Cmd+Z 撤销）`,
         );
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -323,6 +325,12 @@ export function apply(ctx: PluginClientContext) {
                   {row.confidence < 0.35 && (
                     <div className="text-ui-caption text-amber-500">
                       {t("低置信")}
+                    </div>
+                  )}
+                  {row.startFrame + overrideNum < 0 && (
+                    <div className="text-text-tertiary text-[11px]">
+                      需要前移超过片段起点：应用时会连同参考片段整体右移{" "}
+                      {Math.abs(row.startFrame + overrideNum)} 帧
                     </div>
                   )}
 
