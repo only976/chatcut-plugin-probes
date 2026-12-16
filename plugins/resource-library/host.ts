@@ -1351,17 +1351,10 @@ export class ResourceLibraryService extends TypertRemoteService {
         await unlink(path).catch(() => {});
       }
     } else {
-      const type =
-        input.kind === "video"
-          ? "video"
-          : input.kind === "audio"
-            ? "audio"
-            : input.kind === "icon"
-              ? "svg"
-              : "image";
+      // URL imports detect downloaded media automatically; AssetImportInput
+      // rejects explicit `type` for URL sources (only file imports accept it).
       const imported = await this.assets.import({
         source: { type: "url", url },
-        type,
         name,
       });
       assetId = imported.assetId;

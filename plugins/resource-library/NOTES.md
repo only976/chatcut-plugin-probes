@@ -14,3 +14,10 @@
 - 各 API Key 在桌面端 Host `fetch` 环境下的实际连通性（Node fetch 对 Openverse/Iconify 已实测 200，其余需要真实 Key）。
 - `assets.import({ source: { type: "url" }, type })` 对 Pexels/Pixabay/Openverse 直链的下载兼容性（尤其 Pexels 视频 CDN、Pixabay 视频 CDN）。
 - `storageDomain` 以 `"global"` 为键保存跨项目提供商设置的持久性；如宿主按项目隔离，需要改用其他全局存储或提示用户每个项目配置。
+
+## 真机实测发现
+
+1. **`assets.import({ source: { type: "url" } })` 不能同时传 `type`（0.1.1 修复）**
+   - 现象：Openverse 图片导入报错 `URL imports detect downloaded media; source type and dimensions are only supported for file imports`。
+   - 原因：`AssetImportInput` 的 `type` / `width` / `height` / `duration` 仅适用于 `source.type === "file"`；URL 导入由宿主自动探测下载后的媒体类型。
+   - 修复：URL 导入只传 `{ source: { type: "url", url }, name }`；Iconify SVG 仍下载到临时文件后按 `{ source: { type: "file", path }, type: "svg", name }` 导入。
