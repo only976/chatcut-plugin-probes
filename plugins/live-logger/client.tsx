@@ -1,7 +1,10 @@
 import "@chatcut/plugin/remote";
-import type { PluginClientContext } from "@chatcut/plugin";
+import type {
+  PluginClientContext,
+  TimelineRulerOverlayProps,
+} from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 export const inject = [
   "project",
@@ -13,7 +16,13 @@ export const inject = [
 ];
 
 type LogTag = { id: string; label: string; color: string; hotkey: string };
-type LogEvent = { id: string; frame: number; tagId: string; createdAt: number };
+type LogEvent = {
+  id: string;
+  frame: number;
+  tagId: string;
+  note: string;
+  createdAt: number;
+};
 
 const COLORS = [
   "#10b981",
@@ -25,6 +34,12 @@ const COLORS = [
   "#06b6d4",
   "#64748b",
 ];
+
+type OverlayState = {
+  timelineId: string | null;
+  events: LogEvent[];
+  tags: LogTag[];
+};
 
 function toFps(value: unknown): number {
   const n = Number(value);
@@ -45,32 +60,108 @@ export function apply(ctx: PluginClientContext) {
 
   const zh = {
     标题: "场记事件标记台",
-    副标题: "边看边按热键给当前帧打标签；事件自动记录，点击可跳回。",
+    副标题:
+      "边看边按热键打点，给每个事件补一句备注；事件自动同步到时间线标记，可点击跳回或导出 CSV 场记单。",
     播放: "播放",
     暂停: "暂停",
     上一帧: "上一帧",
     下一帧: "下一帧",
-    记录标签: "按数字键或点击标签记录",
-    事件列表: "事件",
-    无事件: "播放素材，按数字键或点击上方标签给当前帧打标。",
+    记录标签: "记录当前帧",
+    事件列表: "事件列表",
+    无事件: "还没有事件。",
     步骤1: "点播放或拖动播放头",
-    步骤2: "按标签对应数字键记录当前帧",
-    步骤3: "点击事件跳回对应画面",
+    步骤2: "按数字键 1-4 给当前帧打标",
+    步骤3: "点击事件可跳回并补备注",
     导出CSV: "导出 CSV",
     编辑标签: "编辑标签",
     完成编辑: "完成",
     添加标签: "＋ 添加标签",
-    标签名: "标签名",
-    热键: "热键",
     删除: "删除",
     已记录: "已记录",
+    选中事件: "选中事件",
+    备注占位: "补充这一帧的备注：发生了什么、为什么标记…（Enter 保存，Shift+Enter 换行）",
+    备注已保存: "备注已保存",
+    无备注: "＋ 添加备注（或按 N）",
+    快捷键: "空格 播放/暂停 · 1-4 打标 · 点击事件跳转 · N 写备注",
     保存失败: "保存失败",
+    同步失败: "同步时间线标记失败",
     导出成功: "导出成功",
     取消保存: "已取消保存",
     无导出事件: "还没有可导出的事件",
+    加载失败: "读取场记数据失败",
+    热键N: "+ 备注 (N)",
+    标签备注: "备注",
   };
   locale.register("chatcut.live-logger", { en: zh, zh });
   const t = locale.bind("chatcut.live-logger");
+
+  let overlay: OverlayState = { timelineId: null, events: [], tags: [] };
+  const overlayListeners = new Set<() => void>();
+  const subscribeOverlay = (fn: () => void) => {
+    overlayListeners.add(fn);
+    return () => {
+      overlayListeners.delete(fn);
+    };
+  };
+  const setOverlay = (next: OverlayState) => {
+    overlay = next;
+    for (const fn of overlayListeners) fn();
+  };
+
+  function LoggerRulerOverlay(props: TimelineRulerOverlayProps) {
+    const state = useSyncExternalStore(subscribeOverlay, () => overlay);
+    if (state.timelineId !== props.timelineId || state.events.length === 0) {
+      return null;
+    }
+    return (
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          overflow: "hidden",
+        }}
+      >
+        {state.events.map((event, idx) => {
+          const x = props.frameToX(event.frame);
+          if (x < -10 || x > props.width + 10) return null;
+          const tag = state.tags.find((item) => item.id === event.tagId);
+          return (
+            <button
+              key={event.id}
+              onClick={(clickEvent) => {
+                clickEvent.stopPropagation();
+                void playback!.editor.seek(event.frame);
+              }}
+              style={{
+                position: "absolute",
+                left: x,
+                top: "50%",
+                transform: "translate(-50%, -50%)",
+                pointerEvents: "auto",
+                width: 16,
+                height: 16,
+                borderRadius: 999,
+                border: "1px solid rgba(255,255,255,0.75)",
+                padding: 0,
+                cursor: "pointer",
+                backgroundColor: tag?.color ?? "#f59e0b",
+                color: "#ffffff",
+                fontSize: 9,
+                fontWeight: 700,
+                lineHeight: "14px",
+                textAlign: "center",
+              }}
+              title={`${tag?.label ?? "事件"} ${formatTime(event.frame, 30)}${event.note ? ` · ${event.note}` : ""}`}
+              type="button"
+            >
+              {idx + 1}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   function LiveLoggerPanel() {
     useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
@@ -85,63 +176,137 @@ export function apply(ctx: PluginClientContext) {
     const [tags, setTags] = useState<LogTag[]>([]);
     const [events, setEvents] = useState<LogEvent[]>([]);
     const [loaded, setLoaded] = useState(false);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [noteDraft, setNoteDraft] = useState("");
     const [editingTags, setEditingTags] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [syncError, setSyncError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
+    const noteRef = useRef<HTMLTextAreaElement | null>(null);
 
     useEffect(() => {
       setLoaded(false);
-      setError(null);
-      setStatus(null);
+      setTags([]);
+      setEvents([]);
+      setSelectedId(null);
+      setNoteDraft("");
       setEditingTags(false);
+      setError(null);
+      setSyncError(null);
+      setStatus(null);
       void remote.liveLogger
         .loadState({ timelineId })
         .then((res) => {
           if (!res.ok) throw res.error;
+          const normalized = res.value.events.map((event) => ({
+            ...event,
+            note: event.note ?? "",
+          }));
           setTags(res.value.tags);
-          setEvents(res.value.events);
+          setEvents(normalized);
+          setSelectedId(normalized.length ? normalized[normalized.length - 1]!.id : null);
+          setNoteDraft(normalized.length ? normalized[normalized.length - 1]!.note : "");
           setLoaded(true);
         })
         .catch((err) => {
           setLoaded(true);
-          setError(err instanceof Error ? err.message : String(err));
+          setError(
+            `${t("加载失败")}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
     }, [timelineId]);
+
+    useEffect(() => {
+      setOverlay({ timelineId, events, tags });
+    }, [timelineId, events, tags]);
+
+    // Keep native timeline markers in sync with logger events (debounced).
+    useEffect(() => {
+      if (!loaded) return;
+      const timer = setTimeout(() => {
+        void remote.liveLogger
+          .syncMarkers({ timelineId, events, tags })
+          .then((res) => {
+            if (!res.ok) setSyncError(`${t("同步失败")}: ${res.error.message}`);
+            else setSyncError(null);
+          })
+          .catch((err) => {
+            setSyncError(
+              `${t("同步失败")}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+      }, 200);
+      return () => clearTimeout(timer);
+    }, [timelineId, events, tags, loaded]);
 
     function tagById(id: string): LogTag | undefined {
       return tags.find((tag) => tag.id === id);
     }
 
-    function recordEvent(tag: LogTag) {
-      if (!loaded) return;
-      const frame = Math.max(0, Math.round(playback!.editor.getSnapshot().frame));
-      const next: LogEvent[] = [
-        ...events,
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          frame,
-          tagId: tag.id,
-          createdAt: Date.now(),
-        },
-      ].sort((a, b) => a.frame - b.frame || a.createdAt - b.createdAt);
+    function persistEvents(next: LogEvent[]) {
       setEvents(next);
-      setStatus(`${t("已记录")} ${tag.label} @ ${formatTime(frame, fps)}`);
       setError(null);
       void remote.liveLogger
         .saveEvents({ timelineId, events: next })
         .then((res) => {
           if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
+        })
+        .catch((err) => {
+          setError(
+            `${t("保存失败")}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
+    }
+
+    function selectEvent(event: LogEvent, seek: boolean) {
+      setSelectedId(event.id);
+      setNoteDraft(event.note ?? "");
+      if (seek) void playback!.editor.seek(event.frame);
+    }
+
+    function addEvent(tag: LogTag) {
+      if (!loaded) return;
+      const frame = Math.max(0, Math.round(playback!.editor.getSnapshot().frame));
+      const created: LogEvent = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        frame,
+        tagId: tag.id,
+        note: "",
+        createdAt: Date.now(),
+      };
+      const next = [...events, created].sort(
+        (a, b) => a.frame - b.frame || a.createdAt - b.createdAt,
+      );
+      persistEvents(next);
+      setSelectedId(created.id);
+      setNoteDraft("");
+      setStatus(`${t("已记录")} ${tag.label} @ ${formatTime(frame, fps)}`);
     }
 
     function deleteEvent(id: string) {
       const next = events.filter((event) => event.id !== id);
-      setEvents(next);
-      void remote.liveLogger
-        .saveEvents({ timelineId, events: next })
-        .then((res) => {
-          if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
-        });
+      persistEvents(next);
+      if (selectedId === id) {
+        const fallback = next.length ? next[next.length - 1]! : null;
+        setSelectedId(fallback?.id ?? null);
+        setNoteDraft(fallback?.note ?? "");
+      }
+    }
+
+    function saveNote() {
+      if (!selectedId) return;
+      const current = events.find((event) => event.id === selectedId);
+      if (!current) return;
+      const note = noteDraft.trim();
+      if ((current.note ?? "") === note) {
+        setNoteDraft(current.note ?? "");
+        return;
+      }
+      const next = events.map((event) =>
+        event.id === selectedId ? { ...event, note } : event,
+      );
+      persistEvents(next);
+      setStatus(t("备注已保存"));
     }
 
     function updateTags(next: LogTag[]) {
@@ -151,10 +316,7 @@ export function apply(ctx: PluginClientContext) {
         .saveTags({ timelineId, tags: next })
         .then((res) => {
           if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
-          else {
-            setTags(res.value.tags);
-            setEvents(res.value.events);
-          }
+          else setTags(res.value.tags);
         });
     }
 
@@ -177,12 +339,23 @@ export function apply(ctx: PluginClientContext) {
           else void playback!.editor.play();
           return;
         }
+        if (event.key.toLowerCase() === "n") {
+          event.preventDefault();
+          if (!selectedId && events.length > 0) {
+            const latest = events[events.length - 1]!;
+            setSelectedId(latest.id);
+            setNoteDraft(latest.note ?? "");
+          }
+          if (editorSnap.playing) void playback!.editor.pause();
+          setTimeout(() => noteRef.current?.focus(), 0);
+          return;
+        }
         const matched = tags.find(
           (tag) => tag.hotkey.toLowerCase() === event.key.toLowerCase(),
         );
         if (matched) {
           event.preventDefault();
-          recordEvent(matched);
+          addEvent(matched);
         }
       }
       window.addEventListener("keydown", onKeyDown);
@@ -195,12 +368,13 @@ export function apply(ctx: PluginClientContext) {
         return;
       }
       const rows = [
-        ["序号", "时间码", "帧", "标签", "记录时间"],
+        ["序号", "时间码", "帧", "标签", "备注", "记录时间"],
         ...events.map((item, idx) => [
           String(idx + 1),
           formatTime(item.frame, fps),
           String(item.frame),
           tagById(item.tagId)?.label ?? item.tagId,
+          item.note ?? "",
           new Date(item.createdAt).toISOString(),
         ]),
       ];
@@ -228,6 +402,11 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    const selectedEvent = events.find((event) => event.id === selectedId) ?? null;
+    const selectedIndex = selectedEvent
+      ? events.findIndex((event) => event.id === selectedEvent.id) + 1
+      : 0;
+
     return (
       <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2.5 overflow-hidden p-3">
         <div className="flex items-start justify-between gap-2">
@@ -236,11 +415,7 @@ export function apply(ctx: PluginClientContext) {
             <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
           </div>
           <div className="flex shrink-0 gap-1.5">
-            <Button
-              onClick={() => void exportCsv()}
-              size="compact"
-              variant="outline"
-            >
+            <Button onClick={() => void exportCsv()} size="compact" variant="outline">
               {t("导出CSV")}
             </Button>
             <Button
@@ -253,15 +428,17 @@ export function apply(ctx: PluginClientContext) {
           </div>
         </div>
 
-        {(error || status) && (
+        {(error || status || syncError) && (
           <div
             className={
               error
                 ? "border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-2.5 py-1.5 text-xs"
-                : "border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-1.5 text-xs"
+                : syncError
+                  ? "border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-2.5 py-1.5 text-[11px]"
+                  : "border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-1.5 text-xs"
             }
           >
-            {error ?? status}
+            {error ?? syncError ?? status}
           </div>
         )}
 
@@ -304,7 +481,7 @@ export function apply(ctx: PluginClientContext) {
             {formatTime(Math.max(0, editorSnap.durationFrames - 1), fps)}
           </span>
           <span className="text-text-tertiary ml-auto text-[11px]">
-            {t("记录标签")}
+            {t("快捷键")}
           </span>
         </div>
 
@@ -313,32 +490,34 @@ export function apply(ctx: PluginClientContext) {
             {tags.map((tag, idx) => (
               <div className="flex items-center gap-1.5" key={tag.id}>
                 <input
-                  aria-label={t("标签名")}
+                  aria-label="标签名"
                   className="border-divider-strong bg-background text-text-primary rounded-control h-7 min-w-0 flex-1 border px-2 text-xs"
                   onChange={(event) => {
-                    const next = tags.map((item) =>
-                      item.id === tag.id
-                        ? { ...item, label: event.target.value }
-                        : item,
+                    setTags(
+                      tags.map((item) =>
+                        item.id === tag.id
+                          ? { ...item, label: event.target.value }
+                          : item,
+                      ),
                     );
-                    setTags(next);
                   }}
                   onBlur={(event) => {
-                    const next = tags.map((item) =>
-                      item.id === tag.id
-                        ? {
-                            ...item,
-                            label:
-                              event.target.value.trim() || `标签 ${idx + 1}`,
-                          }
-                        : item,
+                    updateTags(
+                      tags.map((item) =>
+                        item.id === tag.id
+                          ? {
+                              ...item,
+                              label:
+                                event.target.value.trim() || `标签 ${idx + 1}`,
+                            }
+                          : item,
+                      ),
                     );
-                    updateTags(next);
                   }}
                   value={tag.label}
                 />
                 <select
-                  aria-label={t("热键")}
+                  aria-label="热键"
                   className="border-divider-strong bg-background text-text-primary rounded-control h-7 w-16 border px-1.5 text-xs"
                   onChange={(event) =>
                     updateTags(
@@ -351,13 +530,11 @@ export function apply(ctx: PluginClientContext) {
                   }
                   value={tag.hotkey}
                 >
-                  {["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(
-                    (key) => (
-                      <option key={key} value={key}>
-                        {key}
-                      </option>
-                    ),
-                  )}
+                  {["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map((key) => (
+                    <option key={key} value={key}>
+                      {key}
+                    </option>
+                  ))}
                 </select>
                 <div className="flex gap-1">
                   {COLORS.map((color) => (
@@ -383,9 +560,7 @@ export function apply(ctx: PluginClientContext) {
                 </div>
                 <button
                   className="text-text-tertiary hover:text-destructive px-1 text-xs"
-                  onClick={() =>
-                    updateTags(tags.filter((item) => item.id !== tag.id))
-                  }
+                  onClick={() => updateTags(tags.filter((item) => item.id !== tag.id))}
                   title={t("删除")}
                   type="button"
                 >
@@ -402,7 +577,7 @@ export function apply(ctx: PluginClientContext) {
                       id: `tag-${Date.now()}`,
                       label: `标签 ${tags.length + 1}`,
                       color: COLORS[tags.length % COLORS.length]!,
-                      hotkey: String(tags.length + 1),
+                      hotkey: String((tags.length + 1) % 10),
                     },
                   ])
                 }
@@ -419,7 +594,7 @@ export function apply(ctx: PluginClientContext) {
               <button
                 className="border-divider bg-surface-overlay hover:bg-surface-elevated flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors"
                 key={tag.id}
-                onClick={() => recordEvent(tag)}
+                onClick={() => addEvent(tag)}
                 type="button"
               >
                 <span
@@ -435,6 +610,50 @@ export function apply(ctx: PluginClientContext) {
           </div>
         )}
 
+        {selectedEvent && !editingTags && (
+          <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5">
+            <div className="text-text-secondary flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="flex items-center gap-2">
+                <span className="text-text-tertiary tabular-nums">
+                  {t("选中事件")} #{selectedIndex}
+                </span>
+                <span
+                  className="rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white"
+                  style={{
+                    backgroundColor: tagById(selectedEvent.tagId)?.color ?? "#64748b",
+                  }}
+                >
+                  {tagById(selectedEvent.tagId)?.label ?? selectedEvent.tagId}
+                </span>
+                <span className="font-mono text-[11px] tabular-nums">
+                  {formatTime(selectedEvent.frame, fps)}
+                </span>
+              </span>
+              <span className="text-text-tertiary text-[10px]">
+                Enter 保存 · Shift+Enter 换行
+              </span>
+            </div>
+            <textarea
+              className="border-divider-strong bg-background text-text-primary rounded-control min-h-[64px] w-full resize-y border p-2 text-xs leading-relaxed outline-none focus:border-[var(--color-text-secondary)]"
+              onBlur={() => saveNote()}
+              onChange={(event) => setNoteDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  saveNote();
+                  event.currentTarget.blur();
+                } else if (event.key === "Escape") {
+                  setNoteDraft(selectedEvent.note ?? "");
+                  event.currentTarget.blur();
+                }
+              }}
+              placeholder={t("备注占位")}
+              ref={noteRef}
+              value={noteDraft}
+            />
+          </div>
+        )}
+
         <div className="border-divider flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
           <div className="border-divider bg-surface-overlay flex items-center justify-between border-b px-2.5 py-1.5 text-xs">
             <span className="font-medium">
@@ -443,10 +662,21 @@ export function apply(ctx: PluginClientContext) {
                 ({events.length})
               </span>
             </span>
-            {events.length > 0 && (
-              <span className="text-text-tertiary text-[11px]">
-                点击任意事件跳回当前帧
-              </span>
+            {events.length > 0 && !editingTags && (
+              <button
+                className="text-text-tertiary hover:text-text-primary text-[11px]"
+                onClick={() => {
+                  if (!selectedId && events.length > 0) {
+                    const latest = events[events.length - 1]!;
+                    setSelectedId(latest.id);
+                    setNoteDraft(latest.note ?? "");
+                  }
+                  setTimeout(() => noteRef.current?.focus(), 0);
+                }}
+                type="button"
+              >
+                {t("热键N")}
+              </button>
             )}
           </div>
           {events.length === 0 ? (
@@ -461,29 +691,47 @@ export function apply(ctx: PluginClientContext) {
             <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5">
               {events.map((item, idx) => {
                 const tag = tagById(item.tagId);
+                const isSelected = item.id === selectedId;
                 return (
                   <div
-                    className="group hover:bg-surface-elevated flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors"
+                    className={
+                      isSelected
+                        ? "border-divider-strong bg-surface-elevated group flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors"
+                        : "hover:bg-surface-elevated group flex cursor-pointer items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-xs transition-colors"
+                    }
                     key={item.id}
-                    onClick={() => void playback!.editor.seek(item.frame)}
+                    onClick={() => selectEvent(item, true)}
                   >
-                    <span className="text-text-tertiary w-5 shrink-0 text-right text-[11px] tabular-nums">
+                    <span className="text-text-tertiary mt-0.5 w-5 shrink-0 text-right text-[11px] tabular-nums">
                       {idx + 1}
                     </span>
-                    <span className="w-16 shrink-0 font-mono text-[11px] tabular-nums">
-                      {formatTime(item.frame, fps)}
-                    </span>
-                    <span
-                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white"
-                      style={{ backgroundColor: tag?.color ?? "#64748b" }}
-                    >
-                      {tag?.label ?? item.tagId}
-                    </span>
-                    <span className="text-text-tertiary text-[11px] tabular-nums">
-                      第 {item.frame} 帧
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] tabular-nums">
+                          {formatTime(item.frame, fps)}
+                        </span>
+                        <span
+                          className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white"
+                          style={{ backgroundColor: tag?.color ?? "#64748b" }}
+                        >
+                          {tag?.label ?? item.tagId}
+                        </span>
+                        <span className="text-text-tertiary text-[11px] tabular-nums">
+                          第 {item.frame} 帧
+                        </span>
+                      </div>
+                      <div
+                        className={
+                          item.note?.trim()
+                            ? "text-text-secondary mt-1 line-clamp-2 text-[11px] leading-relaxed"
+                            : "text-text-tertiary/70 mt-1 text-[11px] italic"
+                        }
+                      >
+                        {item.note?.trim() ? item.note : t("无备注")}
+                      </div>
+                    </div>
                     <button
-                      className="text-text-tertiary hover:text-destructive ml-auto px-1 text-xs opacity-0 transition-opacity group-hover:opacity-100"
+                      className="text-text-tertiary hover:text-destructive mt-0.5 px-1 text-xs opacity-0 transition-opacity group-hover:opacity-100"
                       onClick={(event) => {
                         event.stopPropagation();
                         deleteEvent(item.id);
@@ -511,6 +759,16 @@ export function apply(ctx: PluginClientContext) {
         name: "workspace.panels",
       },
       LiveLoggerPanel,
+    ),
+  );
+
+  ctx.slots.inject("timeline.ruler.overlay", () =>
+    ctx.slots.register(
+      {
+        id: "live-logger-ruler",
+        name: "timeline.ruler.overlay",
+      },
+      LoggerRulerOverlay,
     ),
   );
 }
