@@ -365,51 +365,76 @@ export function apply(ctx: PluginClientContext) {
     const editor = playback!.editor;
     const editorSnap = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
     const [controlError, setControlError] = useState<string | null>(null);
+    const [dragging, setDragging] = useState<number | null>(null);
+    const chain = useRef<Promise<unknown>>(Promise.resolve());
     const maxFrame = Math.max(0, editorSnap.durationFrames - 1);
     const frame = Math.min(maxFrame, Math.max(0, Math.round(editorSnap.frame)));
+    const shownFrame = dragging ?? frame;
 
-    async function togglePlay() {
+    function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+      const run = chain.current.then(operation, operation);
+      chain.current = run.catch(() => {});
+      return run;
+    }
+
+    function commitSeek(value: number) {
+      setDragging(null);
       setControlError(null);
-      try {
-        if (editorSnap.playing) {
-          await editor.pause();
-        } else {
-          if (maxFrame > 0 && frame >= maxFrame) await editor.seek(0);
-          await editor.play();
-        }
-      } catch (err) {
+      void enqueue(() => editor.seek(value)).catch((err) => {
         setControlError(err instanceof Error ? err.message : String(err));
-      }
+      });
+    }
+
+    function togglePlay() {
+      setControlError(null);
+      void enqueue(async () => {
+        const snap = editor.getSnapshot();
+        if (snap.playing) {
+          await editor.pause();
+          return;
+        }
+        const max = Math.max(0, snap.durationFrames - 1);
+        const at = Math.min(max, Math.max(0, Math.round(snap.frame)));
+        if (max > 0 && at >= max) await editor.seek(0);
+        await editor.play();
+      }).catch((err) => {
+        setControlError(err instanceof Error ? err.message : String(err));
+      });
     }
 
     return (
       <div className="space-y-1">
         <div className="flex items-center gap-2">
           <Button
-            onClick={() => void togglePlay()}
+            onClick={togglePlay}
             size="compact"
             variant="outline"
           >
             {editorSnap.playing ? t("暂停") : t("播放")}
           </Button>
           <span className="text-text-secondary text-ui-caption tabular-nums">
-            {formatTime(frame, fps)} / {formatTime(maxFrame, fps)}
+            {formatTime(shownFrame, fps)} / {formatTime(maxFrame, fps)}
           </span>
           <input
             aria-label="平台预览播放位置"
             className="min-w-[80px] flex-1"
             max={maxFrame}
             min={0}
-            onChange={(event) => {
-              setControlError(null);
-              void editor.seek(Number(event.target.value)).catch((err) => {
-                setControlError(
-                  err instanceof Error ? err.message : String(err),
-                );
-              });
+            onBlur={(event) => {
+              if (dragging !== null)
+                commitSeek(Number(event.currentTarget.value));
+            }}
+            onChange={(event) => setDragging(Number(event.target.value))}
+            onKeyUp={(event) => {
+              if (dragging !== null)
+                commitSeek(Number(event.currentTarget.value));
+            }}
+            onPointerUp={(event) => {
+              if (dragging !== null)
+                commitSeek(Number(event.currentTarget.value));
             }}
             type="range"
-            value={frame}
+            value={shownFrame}
           />
           <span className="text-text-tertiary text-[10px] whitespace-nowrap">
             {t("跟随时间线")}
@@ -450,58 +475,21 @@ export function apply(ctx: PluginClientContext) {
 
     // The preview is a monitor of the main timeline transport: play/pause and
     // scrubbing control the editor playback, and the independent Player follows
-    // the editor playhead frame by frame (coalescing to the latest target).
+    // the editor playhead frame by frame (always coalescing to the latest
+    // target, including changes that arrive while a seek is in flight).
     useEffect(() => {
       if (!player) return;
       let disposed = false;
       let inFlight = false;
-      let pending: number | null = null;
       let lastApplied = -1;
       let failures = 0;
       let retryTimer: number | undefined;
       let wasReady = false;
 
-      function previewFrame(): number | null {
-        try {
-          const p = player!.getSnapshot();
-          if (p.durationFrames <= 0) return null;
-          return Math.max(
-            0,
-            Math.min(Math.round(p.frame), p.durationFrames - 1),
-          );
-        } catch {
-          return null;
-        }
-      }
-
-      function targetFrame(current: number): number | null {
-        try {
-          const s = editor.getSnapshot();
-          return Math.max(0, Math.min(Math.round(s.frame), current));
-        } catch {
-          return null;
-        }
-      }
-
-      function requestLatest() {
-        if (disposed) return;
-        const p = currentPreview();
-        if (!p) return;
-        const target = targetFrame(p.max);
-        if (target === null) return;
-        if (target === lastApplied || target === p.frame) {
-          lastApplied = target;
-          return;
-        }
-        if (pending === target) return;
-        pending = target;
-        void pump();
-      }
-
       function currentPreview(): { frame: number; max: number } | null {
         try {
           const p = player!.getSnapshot();
-          if (p.durationFrames <= 0) return null;
+          if (p.status !== "ready" || p.durationFrames <= 0) return null;
           return {
             frame: Math.max(
               0,
@@ -514,22 +502,45 @@ export function apply(ctx: PluginClientContext) {
         }
       }
 
+      function desiredFrame(max: number): number | null {
+        try {
+          const s = editor.getSnapshot();
+          return Math.max(0, Math.min(Math.round(s.frame), max));
+        } catch {
+          return null;
+        }
+      }
+
+      function scheduleRetry() {
+        window.clearTimeout(retryTimer);
+        retryTimer = window.setTimeout(() => {
+          if (!disposed) void pump();
+        }, 200);
+      }
+
+      function failSeek(err: unknown) {
+        failures += 1;
+        if (failures >= 3) {
+          setStageError(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        scheduleRetry();
+      }
+
       async function pump() {
         if (inFlight || disposed) return;
         inFlight = true;
         try {
-          while (!disposed && pending !== null) {
-            const target = pending;
-            pending = null;
-            const p = currentPreview();
-            if (!p) break;
-            // Seeking to the frame that is already presented never produces a
-            // new presented-frame callback, so the native seek waits until the
-            // presentation timeout. Skip no-op seeks.
-            if (target === p.frame || target === lastApplied) {
-              lastApplied = target;
-              continue;
-            }
+          while (!disposed) {
+            const preview = currentPreview();
+            if (!preview) break;
+            const target = desiredFrame(preview.max);
+            if (target === null) break;
+            // Skip no-op seeks: host Player.seek waits for a new presented-frame
+            // callback that never comes when the frame is already on screen.
+            // Use lastApplied (not the possibly-lagging snapshot) so a seek that
+            // lands after the editor moved again still gets corrected.
+            if (target === lastApplied) break;
             try {
               await player!.seek(target);
               if (disposed) return;
@@ -538,30 +549,21 @@ export function apply(ctx: PluginClientContext) {
               setStageError(null);
             } catch (err) {
               if (disposed) return;
-              failures += 1;
-              if (failures >= 3) {
-                setStageError(
-                  err instanceof Error ? err.message : String(err),
-                );
-                pending = null;
-                break;
-              }
-              if (pending === null) {
-                window.clearTimeout(retryTimer);
-                retryTimer = window.setTimeout(() => {
-                  if (!disposed) requestLatest();
-                }, 180);
-              }
+              failSeek(err);
+              break;
             }
+            // Re-read the editor playhead: it may have moved while seeking.
           }
         } finally {
           inFlight = false;
         }
       }
 
-      const offEditor = editor.subscribe(() => {
-        requestLatest();
-      });
+      const requestSync = () => {
+        if (!disposed) void pump();
+      };
+
+      const offEditor = editor.subscribe(requestSync);
       const offPlayer = player.subscribe(() => {
         try {
           const p = player.getSnapshot();
@@ -571,20 +573,18 @@ export function apply(ctx: PluginClientContext) {
           } else if (ready) {
             setStageError(null);
             if (!wasReady) {
-              // A (re)loaded model may already present a valid current frame;
-              // align the recorded frame before requesting any seek.
-              lastApplied = previewFrame() ?? -1;
+              lastApplied = currentPreview()?.frame ?? -1;
               failures = 0;
             }
-            requestLatest();
+            requestSync();
           }
           wasReady = ready;
         } catch {
           // Player may be between mounts.
         }
       });
-      lastApplied = previewFrame() ?? -1;
-      requestLatest();
+      lastApplied = currentPreview()?.frame ?? -1;
+      requestSync();
       return () => {
         disposed = true;
         window.clearTimeout(retryTimer);
