@@ -3,28 +3,13 @@ import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import type { PluginHostContext } from "@chatcut/plugin";
 import {
-  REVIEW_CATEGORY_LABEL,
-  formatReviewNote,
+  formatAssetReviewNote,
+  normalizeFps,
   readAssetReviewMarker,
-  reviewMarkerOpenColor,
-  reviewMarkerResolvedColor,
+  type ReviewMarkerLike,
 } from "./review-shared";
 
-export const inject = ["project", "typert"];
-
-type DraftMarker = {
-  id: string;
-  name: string | null;
-  note: string | null;
-  color: string;
-  startFrame: number;
-  durationFrames: number;
-  target:
-    | { kind: "timeline" }
-    | { kind: "item"; itemId: string }
-    | { kind: "asset"; assetId: string }
-    | { kind: "track"; trackId: string };
-};
+export const inject = ["project", "assets", "typert"];
 
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -38,23 +23,40 @@ function assertText(value: unknown): string {
   return text;
 }
 
+function assertFrame(value: unknown): number {
+  const frame = Number(value);
+  if (!Number.isFinite(frame) || frame < 0) {
+    throw new Error("素材帧位置无效");
+  }
+  return Math.max(0, Math.round(frame));
+}
+
 function timelineOf(draft: any, timelineId: unknown) {
   const id = String(timelineId ?? "");
   if (!id) throw new Error("当前没有打开时间线");
   const timeline = draft.timelines?.[id];
   if (!timeline) throw new Error("时间线不存在");
-  return timeline as { id: string; markers?: DraftMarker[] };
+  return timeline as { id: string; markers?: ReviewMarkerLike[] };
+}
+
+function assetFrames(asset: any, fps: number): number {
+  const durationUs = Number(asset?.duration ?? 0);
+  if (!Number.isFinite(durationUs) || durationUs <= 0) return 0;
+  return Math.max(1, Math.floor((durationUs / 1_000_000) * fps));
 }
 
 export class AssetReviewService extends TypertRemoteService {
-  static inject = ["project", "typert"];
+  static inject = ["project", "assets", "typert"];
   private readonly project: NonNullable<PluginHostContext["project"]>;
+  private readonly assets: NonNullable<PluginHostContext["assets"]>;
 
   constructor(host: Context) {
     super(host, "assetReview");
     const hostCtx = host as PluginHostContext;
     if (!hostCtx.project) throw new Error("AssetReview requires project access");
+    if (!hostCtx.assets) throw new Error("AssetReview requires assets access");
     this.project = hostCtx.project;
+    this.assets = hostCtx.assets;
   }
 
   private async mutate<T>(recipe: (draft: any) => T): Promise<T> {
@@ -84,29 +86,63 @@ export class AssetReviewService extends TypertRemoteService {
     throw new Error("项目正在被其他操作修改，请重试");
   }
 
+  @Remote async readThumbs(input: { assetIds: string[] }): Promise<{
+    thumbs: { assetId: string; base64Png?: string; error?: string }[];
+  }> {
+    const ids = [...new Set(input.assetIds ?? [])].slice(0, 48);
+    const thumbs: { assetId: string; base64Png?: string; error?: string }[] =
+      [];
+    for (const assetId of ids) {
+      try {
+        const frames = await this.assets.readFrames({
+          assetId,
+          timestamps: [0],
+        });
+        const first = frames[0];
+        if (!first) throw new Error("没有画面帧");
+        thumbs.push({
+          assetId,
+          base64Png: Buffer.from(first.data).toString("base64"),
+        });
+      } catch (err) {
+        thumbs.push({
+          assetId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return { thumbs };
+  }
+
   @Remote async add(input: {
     timelineId: string;
     assetId: string;
+    frame: number;
     text: string;
   }): Promise<{
     timelineId: string;
     markerId: string;
     assetId: string;
-    startFrame: number;
+    sourceFrame: number;
   }> {
     const text = assertText(input.text);
     const assetId = String(input.assetId ?? "");
     if (!assetId) throw new Error("未选择素材");
+    const requestedFrame = assertFrame(input.frame);
     return this.mutate((draft) => {
       const asset = draft.assets?.[assetId];
       if (!asset) throw new Error("素材不存在（可能已被删除）");
       const timeline = timelineOf(draft, input.timelineId);
-      const marker: DraftMarker = {
-        id: `asset-review:${assetId}:${randomUUID()}`,
-        name: REVIEW_CATEGORY_LABEL.asset,
-        note: formatReviewNote("asset", false, text),
-        color: reviewMarkerOpenColor("asset"),
-        startFrame: 0,
+      const fps = normalizeFps(draft.frameRate);
+      const maxFrames = assetFrames(asset, fps);
+      const sourceFrame =
+        maxFrames > 0 ? Math.min(requestedFrame, maxFrames - 1) : 0;
+      const marker: ReviewMarkerLike = {
+        id: `asset-review:${assetId}:f${sourceFrame}:${randomUUID()}`,
+        name: "素材审阅",
+        note: formatAssetReviewNote(false, sourceFrame, fps, text),
+        color: "yellow",
+        startFrame: sourceFrame,
         durationFrames: 0,
         target: { kind: "asset", assetId },
       };
@@ -115,7 +151,7 @@ export class AssetReviewService extends TypertRemoteService {
         timelineId: timeline.id,
         markerId: marker.id,
         assetId,
-        startFrame: 0,
+        sourceFrame,
       };
     });
   }
@@ -139,13 +175,17 @@ export class AssetReviewService extends TypertRemoteService {
       const view = readAssetReviewMarker(current);
       if (!view) throw new Error("该标记不是素材审阅意见");
       const resolved = Boolean(input.resolved);
-      const note = formatReviewNote("asset", resolved, view.text);
-      const color = resolved
-        ? reviewMarkerResolvedColor()
-        : reviewMarkerOpenColor("asset");
+      const fps = normalizeFps(draft.frameRate);
+      const note = formatAssetReviewNote(
+        resolved,
+        view.sourceFrame,
+        fps,
+        view.text,
+      );
+      const color = resolved ? "green" : "yellow";
       markers[index] = {
         ...current,
-        name: current.name ?? REVIEW_CATEGORY_LABEL.asset,
+        name: current.name ?? "素材审阅",
         note,
         color,
       };

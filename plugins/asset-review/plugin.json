@@ -1,8 +1,8 @@
 {
   "id": "chatcut.asset-review",
   "name": "素材审阅",
-  "description": "把审阅意见绑定到素材本身：记录为原生 asset marker，AI 可读；支持待处理/已处理，并在时间线片段上标出有未处理意见的素材。",
-  "version": "0.1.0",
+  "description": "在素材独立预览里逐帧写审阅意见：缩略图选素材、播放/逐帧/拖动、时间点标记跳转；意见绑定到素材本身（原生 asset marker），AI 可读。",
+  "version": "0.2.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

@@ -133,9 +133,9 @@
 
 ### 17. `asset-review` — 素材审阅
 * **市场参照**：素材池层面的审片意见 / 选片备注
-* **用户故事**：审素材时给素材本身写意见（例如「这条表演自然但收音有杂音」），绑定到素材而不是某条时间线；同一素材在多个时间线、被剪多次都共用一份意见。有未处理意见的片段在时间线上显示「素审 N」小标。
-* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，note 前缀 `【素材审阅·待处理/已处理】`，id 前缀 `asset-review:<assetId>:`）；`preview_timeline` 返回 `scope: "asset"` 条目，`manage_markers` / `preview_timeline` 均可读。
-* **能力范围**：`workspace.panels`、`timeline.item.overlay`、`selection`、`project.update`（原生 asset marker）、`typert`
+* **用户故事**：审素材时先看缩略图选素材，在面板内独立预览里播放、逐帧、拖进度条，停在某一帧写意见（例如「这条表演自然但收音有杂音」）；意见绑定到素材 + 该素材帧，而不是某条时间线，同一素材被剪多次、用在多条时间线都共用一份意见。进度条上有意见点（待处理琥珀色 / 已处理绿色）可直接点跳到对应帧；有未处理意见的片段在时间线上显示「素审 N」小标。
+* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，`startFrame` = 源素材帧，note 形如 `【素材审阅·待处理】@00:05.12 正文`，id 形如 `asset-review:<assetId>:f154:<uuid>`）；`preview_timeline` 返回 `scope: "asset"` 条目（带 `assetId`、`startFrame`、`note`），`manage_markers` 也可读。
+* **能力范围**：`workspace.panels`、`timeline.item.overlay`、`playback.Player`（独立素材预览）、`selection`、`project.update`（原生 asset marker）、Host `assets.readFrames`（缩略图）、`typert`
 
 > 说明：本仓库同时保留/新增完整可运行探针，但定位与既有 `frame-review` 审片批注重复的「审片意见台」未纳入本轮提交；新增插件均只使用公开插件契约，未修改 ChatCut 宿主代码。
 > 新审阅拆分：人工审阅按对象拆为 `asset-review`（素材，原生 asset marker）与 `cut-review`（成片，原生时间线/片段 marker）；旧的 `frame-review`（画面坐标气泡 + 私有存储）与 `live-logger`（热键场记事件流）保留作契约探针。

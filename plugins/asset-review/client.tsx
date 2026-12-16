@@ -1,14 +1,16 @@
 import "@chatcut/plugin/remote";
 import type {
   MemoryProjectModel,
+  PlayerController,
   PluginClientContext,
   SelectionTarget,
   TimelineItemOverlayProps,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
 import { Input } from "@chatcut/ui/input";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  formatSourceTimecode,
   itemCoversFrame,
   normalizeFps,
   readAssetReviewMarker,
@@ -32,6 +34,10 @@ type AssetLike = {
   type?: string;
   hidden?: boolean;
   duration?: number;
+  hasAudio?: boolean;
+  width?: number;
+  height?: number;
+  sortOrder?: number;
 };
 
 type TimelineItem = ReviewMarkerItem & {
@@ -55,24 +61,17 @@ type AssetReviewItem = {
   assetId: string;
   resolved: boolean;
   text: string;
+  sourceFrame: number;
 };
 
-const ASSET_TYPES = new Set([
-  "video",
-  "audio",
-  "image",
-  "gif",
-  "svg",
-  "motion-graphic",
-]);
+type AnyAsset = MemoryProjectModel["assets"][string];
+type AnyItem = MemoryProjectModel["timelines"][string]["items"][string];
+
+const MEDIA_TYPES = new Set(["video", "audio"]);
 
 const TYPE_LABEL: Record<string, string> = {
   video: "视频",
   audio: "音频",
-  image: "图片",
-  gif: "GIF",
-  svg: "SVG",
-  "motion-graphic": "MG",
 };
 
 function timelinesOf(snap: MemoryProjectModel): TimelineLike[] {
@@ -91,9 +90,22 @@ function assetOf(
 
 function assetLabel(asset: AssetLike | undefined): string {
   if (!asset) return "";
-  return (
-    asset.name?.trim() || asset.filename?.trim() || asset.id.slice(0, 8)
-  );
+  return asset.name?.trim() || asset.filename?.trim() || asset.id.slice(0, 8);
+}
+
+function assetFrames(asset: AssetLike, fps: number): number {
+  const durationUs = Number(asset.duration ?? 0);
+  if (!Number.isFinite(durationUs) || durationUs <= 0) return 1;
+  return Math.max(1, Math.floor((durationUs / 1_000_000) * fps));
+}
+
+function formatSeconds(microseconds: number): string {
+  const seconds = microseconds / 1_000_000;
+  if (!Number.isFinite(seconds) || seconds <= 0) return "00:00";
+  const total = Math.floor(seconds);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
@@ -110,16 +122,14 @@ function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
         assetId: view.assetId,
         resolved: view.resolved,
         text: view.text,
+        sourceFrame: view.sourceFrame,
       });
     }
   }
   return items;
 }
 
-function openReviewCount(
-  snap: MemoryProjectModel,
-  assetId: string,
-): number {
+function openReviewCount(snap: MemoryProjectModel, assetId: string): number {
   let count = 0;
   for (const timeline of timelinesOf(snap)) {
     for (const marker of timeline.markers ?? []) {
@@ -147,21 +157,161 @@ function pickItemAtFrame(
   return null;
 }
 
+/** Minimal single-asset draft model for the independent preview Player. */
+function makeAssetPreviewModel(
+  snapshot: Readonly<MemoryProjectModel>,
+  assetId: string,
+): MemoryProjectModel | null {
+  const asset = snapshot.assets[assetId] as
+    | (AnyAsset & { hasAudio?: boolean; width?: number; height?: number })
+    | undefined;
+  if (!asset || (asset.type !== "video" && asset.type !== "audio")) return null;
+  const fps = normalizeFps(snapshot.frameRate);
+  const base =
+    snapshot.timelines[snapshot.state.timelineId] ??
+    Object.values(snapshot.timelines)[0];
+  const compWidth = Number(base?.compositionWidth) || 1920;
+  const compHeight = Number(base?.compositionHeight) || 1080;
+  const durationFrames = assetFrames(asset as AssetLike, fps);
+
+  let model: MemoryProjectModel;
+  try {
+    model = structuredClone(snapshot) as MemoryProjectModel;
+  } catch {
+    return null;
+  }
+
+  const timelineId = `asset-review-preview:${asset.id}`;
+  const items: Record<string, AnyItem> = {};
+  const videoTracks: unknown[] = [];
+  const audioTracks: unknown[] = [];
+
+  if (asset.type === "video") {
+    const videoId = `${timelineId}:video`;
+    const sourceWidth = Number(asset.width) || compWidth;
+    const sourceHeight = Number(asset.height) || compHeight;
+    const scale = Math.min(compWidth / sourceWidth, compHeight / sourceHeight);
+    const displayWidth = sourceWidth * scale;
+    const displayHeight = sourceHeight * scale;
+    const videoItem = {
+      assetId: asset.id,
+      composite: {
+        blendingMode: "normal",
+        borderRadius: 0,
+        enabled: true,
+        opacity: 1,
+      },
+      crop: { bottom: 0, enabled: true, left: 0, right: 0, top: 0 },
+      durationFrames,
+      fadeInDurationFrames: 0,
+      fadeOutDurationFrames: 0,
+      id: videoId,
+      keepAspectRatio: true,
+      sourceIn: 0,
+      startFrame: 0,
+      transform: {
+        enabled: true,
+        height: displayHeight,
+        left: (compWidth - displayWidth) / 2,
+        rotation: 0,
+        top: (compHeight - displayHeight) / 2,
+        width: displayWidth,
+      },
+      type: "video",
+    };
+    items[videoId] = videoItem as unknown as AnyItem;
+    videoTracks.push({
+      hidden: false,
+      id: `${timelineId}:video-track`,
+      items: [videoId],
+      locked: false,
+      muted: false,
+      name: null,
+      type: "video",
+    });
+  }
+
+  if (asset.type === "audio" || asset.hasAudio) {
+    const audioId = `${timelineId}:audio`;
+    const audioItem = {
+      assetId: asset.id,
+      audioPitchMode: "preservePitch",
+      durationFrames,
+      fadeInDurationFrames: 0,
+      fadeOutDurationFrames: 0,
+      id: audioId,
+      sourceIn: 0,
+      startFrame: 0,
+      type: "audio",
+      volume: { enabled: true, level: 0 },
+    };
+    items[audioId] = audioItem as unknown as AnyItem;
+    audioTracks.push({
+      hidden: false,
+      id: `${timelineId}:audio-track`,
+      items: [audioId],
+      locked: false,
+      muted: false,
+      name: null,
+      type: "audio",
+    });
+  }
+
+  const previewTimeline = {
+    audioEffects: [],
+    audioTracks,
+    audioTransitions: [],
+    captionSettings: { enabled: false },
+    captionTracks: [],
+    compositionHeight: compHeight,
+    compositionWidth: compWidth,
+    hidden: true,
+    id: timelineId,
+    items,
+    markers: [],
+    name: asset.name || asset.id,
+    order: 0,
+    originalAspectRatio: compWidth / compHeight,
+    pixelEffects: [],
+    pixelTransitions: [],
+    projectId: snapshot.projectId,
+    smoothAudioCuts: true,
+    type: "timeline",
+    videoTracks,
+  };
+  model.readOnly = true;
+  model.state = {
+    ...model.state,
+    activeCaptionCardId: null,
+    activeCaptionTrackId: null,
+    selectedEffectIds: [],
+    selectedGap: null,
+    selectedItemIds: [],
+    selectedTransitionId: null,
+    timelineId,
+    zone: null,
+  };
+  model.timelines = {
+    [timelineId]:
+      previewTimeline as unknown as MemoryProjectModel["timelines"][string],
+  };
+  return model;
+}
+
 export function apply(ctx: PluginClientContext) {
   const { locale, playback, project, remote, selection, slots } = ctx;
   if (!project || !slots || !playback || !selection || !locale) return;
 
   const zh = {
     标题: "素材审阅",
-    副标题: "审阅意见绑定到素材本身，AI 可读；同一素材多处使用也共用一份意见。",
-    审阅素材: "审阅素材",
+    副标题: "在预览里逐帧写素材意见，绑定素材本身，AI 可读。",
     选择素材: "选择素材…",
     来源素材池: "素材池选中",
     来源所选片段: "所选片段",
     来源播放头: "播放头片段",
     来源手动: "手动选择",
-    输入意见: "写素材意见（例如：这条表演自然但收音有杂音）…",
-    添加审阅: "添加审阅",
+    输入意见: "写这一帧的素材意见（如：这里表演自然、这里有杂音）…",
+    记在当前帧: "标注当前帧",
     已添加: "已添加素材审阅",
     全部: "全部",
     待处理: "待处理",
@@ -169,17 +319,25 @@ export function apply(ctx: PluginClientContext) {
     标记已处理: "标记已处理",
     重新打开: "重新打开",
     删除: "删除",
-    暂无: "这个素材还没有审阅意见。",
-    无素材: "请在素材池或时间线上选择一个素材。",
+    暂无: "这条素材还没有审阅意见。",
+    无素材: "项目里还没有视频或音频素材，先在素材池导入一条吧。",
     无内容: "（无文字）",
-    存于时间线: "存于时间线",
+    播放: "播放",
+    暂停: "暂停",
+    上一帧: "上一帧",
+    下一帧: "下一帧",
+    跳到该帧: "跳到该帧",
     操作失败: "操作失败",
     状态已更新: "状态已更新",
     已删除: "已删除",
-    当前时间线: "当前时间线",
+    无法预览: "该素材暂时无法预览",
+    音频素材: "音频素材",
+    没有意见: "无意见",
+    存于时间线: "存于时间线",
   };
   locale.register("chatcut.asset-review", { en: zh, zh });
   const t = locale.bind("chatcut.asset-review");
+  const Player = playback.Player;
 
   function AssetReviewPanel() {
     useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
@@ -209,6 +367,33 @@ export function apply(ctx: PluginClientContext) {
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
     const [manualAssetId, setManualAssetId] = useState<string | null>(null);
+    const [thumbs, setThumbs] = useState<Record<string, string>>({});
+    const requestedThumbs = useRef<Set<string>>(new Set());
+    const playerRef = useRef<PlayerController | null>(null);
+    const [playerState, setPlayerState] = useState({
+      frame: 0,
+      playing: false,
+      status: "loading",
+    });
+
+    const mediaAssets = useMemo(
+      () =>
+        Object.values(
+          snap.assets as Record<string, AssetLike | undefined>,
+        )
+          .filter(
+            (asset): asset is AssetLike =>
+              Boolean(asset) &&
+              MEDIA_TYPES.has(String(asset!.type ?? "")) &&
+              asset!.hidden !== true,
+          )
+          .sort(
+            (a, b) =>
+              Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0) ||
+              assetLabel(a).localeCompare(assetLabel(b), "zh-CN"),
+          ),
+      [snap.assets],
+    );
 
     const selectionKey = selectionSnap
       .map((target) =>
@@ -226,9 +411,8 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       setStatus(null);
       setError(null);
-    }, [timelineId]);
-
-    const allItems = readAssetReviewItems(snap);
+      setText("");
+    }, [manualAssetId, timelineId]);
 
     let autoAssetId: string | undefined;
     let autoSource: "pool" | "item" | "playhead" | null = null;
@@ -259,8 +443,8 @@ export function apply(ctx: PluginClientContext) {
       manualAssetId && assetOf(snap, manualAssetId)
         ? manualAssetId
         : autoAssetId;
-    const asset = assetOf(snap, activeAssetId);
-    const sourceLabel = !asset
+    const activeAsset = assetOf(snap, activeAssetId);
+    const sourceLabel = !activeAsset
       ? ""
       : manualAssetId && assetOf(snap, manualAssetId)
         ? t("来源手动")
@@ -272,21 +456,70 @@ export function apply(ctx: PluginClientContext) {
               ? t("来源播放头")
               : "";
 
-    const candidates = Object.values(
-      snap.assets as Record<string, AssetLike | undefined>,
-    )
-      .filter(
-        (candidate): candidate is AssetLike =>
-          Boolean(candidate) &&
-          ASSET_TYPES.has(String(candidate!.type ?? "")) &&
-          candidate!.hidden !== true,
-      )
-      .sort((a, b) =>
-        assetLabel(a).localeCompare(assetLabel(b), "zh-CN"),
-      );
+    // Stable draft preview model: only rebuild when the reviewed asset changes,
+    // so adding review markers does not reset the preview position.
+    const previewModel = useMemo(
+      () => (activeAssetId ? makeAssetPreviewModel(snap, activeAssetId) : null),
+      [activeAssetId],
+    );
 
+    useEffect(() => {
+      setPlayerState({ frame: 0, playing: false, status: "loading" });
+    }, [activeAssetId]);
+
+    useEffect(() => {
+      const player = playerRef.current;
+      if (!player) return;
+      const sync = () => {
+        try {
+          const s = player.getSnapshot();
+          setPlayerState({
+            frame: Number(s.frame) || 0,
+            playing: Boolean(s.playing),
+            status: String(s.status ?? ""),
+          });
+        } catch {
+          // player may be between mounts
+        }
+      };
+      sync();
+      return player.subscribe(sync);
+    }, [previewModel, activeAssetId]);
+
+    const missingThumbIds = mediaAssets
+      .filter(
+        (asset) =>
+          !thumbs[asset.id] && !requestedThumbs.current.has(asset.id),
+      )
+      .slice(0, 48)
+      .map((asset) => asset.id);
+    useEffect(() => {
+      if (missingThumbIds.length === 0) return;
+      for (const id of missingThumbIds) requestedThumbs.current.add(id);
+      void remote.assetReview
+        .readThumbs({ assetIds: missingThumbIds })
+        .then((res) => {
+          if (!res.ok) return;
+          setThumbs((prev) => {
+            const next = { ...prev };
+            for (const thumb of res.value.thumbs) {
+              if (thumb.base64Png) next[thumb.assetId] = thumb.base64Png;
+            }
+            return next;
+          });
+        })
+        .catch(() => undefined);
+    }, [missingThumbIds.join("|")]);
+
+    const allItems = readAssetReviewItems(snap);
     const assetItems = activeAssetId
-      ? allItems.filter((item) => item.assetId === activeAssetId)
+      ? allItems
+          .filter((item) => item.assetId === activeAssetId)
+          .sort(
+            (a, b) =>
+              a.sourceFrame - b.sourceFrame ||
+              Number(a.resolved) - Number(b.resolved),
+          )
       : [];
     const counts = {
       all: assetItems.length,
@@ -301,6 +534,21 @@ export function apply(ctx: PluginClientContext) {
           : item.resolved,
     );
 
+    const currentFrames = activeAsset ? assetFrames(activeAsset, fps) : 1;
+    const previewFrame = Math.max(
+      0,
+      Math.min(currentFrames - 1, Math.round(playerState.frame)),
+    );
+    const canPreview =
+      Boolean(activeAsset) &&
+      (activeAsset?.type === "video" || activeAsset?.type === "audio") &&
+      Boolean(previewModel);
+
+    function seekPreview(frame: number) {
+      const safe = Math.max(0, Math.min(currentFrames - 1, frame));
+      void playerRef.current?.seek(safe);
+    }
+
     async function handleAdd() {
       const trimmed = text.trim();
       if (!trimmed || busy || !activeAssetId) return;
@@ -311,6 +559,7 @@ export function apply(ctx: PluginClientContext) {
         const res = await remote.assetReview.add({
           timelineId,
           assetId: activeAssetId,
+          frame: previewFrame,
           text: trimmed,
         });
         if (!res.ok) {
@@ -318,7 +567,9 @@ export function apply(ctx: PluginClientContext) {
           return;
         }
         setText("");
-        setStatus(t("已添加"));
+        setStatus(
+          `${t("已添加")} @${formatSourceTimecode(res.value.sourceFrame, fps)}`,
+        );
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -365,9 +616,22 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    if (mediaAssets.length === 0) {
+      return (
+        <div className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center p-6">
+          <div className="border-divider bg-surface-overlay text-text-secondary w-full max-w-sm rounded-lg border px-4 py-5 text-center text-xs">
+            {t("无素材")}
+          </div>
+        </div>
+      );
+    }
+
+    const scrubPercent =
+      (previewFrame / Math.max(1, currentFrames - 1)) * 100;
+
     return (
-      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2.5 overflow-hidden p-3">
-        <div className="min-w-0 space-y-0.5">
+      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3">
+        <div className="min-w-0">
           <h2 className="text-ui-body font-medium">{t("标题")}</h2>
           <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
         </div>
@@ -384,49 +648,163 @@ export function apply(ctx: PluginClientContext) {
           </div>
         )}
 
-        <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border px-2.5 py-2">
-          <div className="flex items-center gap-2">
-            <span className="text-text-secondary text-ui-caption shrink-0">
-              {t("审阅素材")}
-            </span>
-            <select
-              aria-label={t("审阅素材")}
-              className="border-divider-strong bg-background text-text-primary rounded-control h-7 min-w-0 flex-1 border px-2 text-xs"
-              onChange={(event) =>
-                setManualAssetId(event.target.value || null)
-              }
-              value={activeAssetId ?? ""}
-            >
-              {activeAssetId && asset ? (
-                <option value={activeAssetId}>{assetLabel(asset)}</option>
+        {/* 素材选择条 */}
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {mediaAssets.map((asset) => {
+            const open = openReviewCount(snap, asset.id);
+            const active = asset.id === activeAssetId;
+            const thumb = thumbs[asset.id];
+            return (
+              <button
+                className={
+                  active
+                    ? "border-primary bg-surface-overlay w-[92px] shrink-0 rounded-md border p-1 text-left"
+                    : "border-divider hover:bg-surface-overlay w-[92px] shrink-0 rounded-md border p-1 text-left"
+                }
+                key={asset.id}
+                onClick={() => setManualAssetId(asset.id)}
+                title={assetLabel(asset)}
+                type="button"
+              >
+                <div className="bg-surface-elevated text-text-tertiary relative flex h-10 w-full items-center justify-center overflow-hidden rounded text-[11px]">
+                  {thumb ? (
+                    <img
+                      alt=""
+                      className="h-full w-full object-cover"
+                      src={`data:image/png;base64,${thumb}`}
+                    />
+                  ) : (
+                    <span>{asset.type === "audio" ? "♪" : "…"}</span>
+                  )}
+                  {open > 0 && (
+                    <span
+                      className="absolute top-0.5 right-0.5 rounded px-1 text-[9px] leading-3 font-bold text-black"
+                      style={{ backgroundColor: "#f59e0b" }}
+                    >
+                      {open}
+                    </span>
+                  )}
+                </div>
+                <div className="text-text-secondary mt-0.5 truncate text-[10px] leading-3">
+                  {assetLabel(asset)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 预览 + 当前素材信息 */}
+        {activeAsset && (
+          <div className="border-divider bg-surface-overlay overflow-hidden rounded-lg border">
+            <div className="border-divider flex items-center justify-between gap-2 border-b px-2.5 py-1.5">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium">
+                  {assetLabel(activeAsset)}
+                </div>
+                <div className="text-text-tertiary text-[11px]">
+                  {TYPE_LABEL[String(activeAsset.type)] ?? activeAsset.type}
+                  {sourceLabel ? ` · ${sourceLabel}` : ""}
+                  {activeAsset.duration
+                    ? ` · ${formatSeconds(Number(activeAsset.duration))}`
+                    : ""}
+                </div>
+              </div>
+            </div>
+            <div className="relative h-[168px] w-full bg-black">
+              {previewModel ? (
+                <Player
+                  className="h-full w-full"
+                  key={activeAsset.id}
+                  model={previewModel}
+                  ref={playerRef}
+                />
               ) : (
-                <option value="">{t("选择素材")}</option>
+                <div className="text-text-tertiary flex h-full items-center justify-center text-xs">
+                  {t("无法预览")}
+                </div>
               )}
-              {candidates
-                .filter((candidate) => candidate.id !== activeAssetId)
-                .map((candidate) => {
-                  const open = openReviewCount(snap, candidate.id);
-                  return (
-                    <option key={candidate.id} value={candidate.id}>
-                      {assetLabel(candidate)}
-                      {open > 0 ? ` · ${t("待处理")} ${open}` : ""}
-                    </option>
-                  );
-                })}
-            </select>
-          </div>
-          {asset && (
-            <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 text-[11px]">
-              <span>{TYPE_LABEL[String(asset.type)] ?? asset.type}</span>
-              {sourceLabel && <span>· {sourceLabel}</span>}
-              {asset.duration !== undefined && asset.duration > 0 && (
-                <span className="tabular-nums">
-                  · {formatDuration(asset.duration, fps)}
-                </span>
+              {activeAsset.type === "audio" && (
+                <div className="text-text-tertiary pointer-events-none absolute inset-0 flex items-center justify-center text-xs">
+                  ♪ {t("音频素材")}
+                </div>
               )}
             </div>
-          )}
-        </div>
+            <div className="space-y-1.5 px-2.5 py-2">
+              <div className="flex items-center gap-1.5">
+                <Button
+                  disabled={!canPreview}
+                  onClick={() => {
+                    if (playerState.playing) void playerRef.current?.pause();
+                    else void playerRef.current?.play();
+                  }}
+                  size="compact"
+                  variant="outline"
+                >
+                  {playerState.playing ? t("暂停") : t("播放")}
+                </Button>
+                <Button
+                  disabled={!canPreview}
+                  onClick={() => seekPreview(previewFrame - 1)}
+                  size="compact"
+                  title={t("上一帧")}
+                  variant="ghost"
+                >
+                  ‹
+                </Button>
+                <Button
+                  disabled={!canPreview}
+                  onClick={() => seekPreview(previewFrame + 1)}
+                  size="compact"
+                  title={t("下一帧")}
+                  variant="ghost"
+                >
+                  ›
+                </Button>
+                <span className="text-text-secondary text-ui-caption tabular-nums">
+                  {formatSourceTimecode(previewFrame, fps)} ·{" "}
+                  {Math.round(previewFrame)}/{Math.max(0, currentFrames - 1)}f
+                </span>
+              </div>
+              <div
+                className="relative h-4 cursor-pointer select-none"
+                onClick={(event) => {
+                  if (!canPreview) return;
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  if (rect.width <= 0) return;
+                  const ratio = Math.max(
+                    0,
+                    Math.min(1, (event.clientX - rect.left) / rect.width),
+                  );
+                  seekPreview(Math.round(ratio * (currentFrames - 1)));
+                }}
+                title={t("跳到该帧")}
+              >
+                <div className="bg-surface-elevated absolute top-1.5 right-0 left-0 h-1 rounded-full" />
+                <div
+                  className="bg-text-primary absolute top-0 h-4 w-0.5 -translate-x-1/2"
+                  style={{ left: `${scrubPercent}%` }}
+                />
+                {assetItems.map((item) => (
+                  <button
+                    aria-label={`${formatSourceTimecode(item.sourceFrame, fps)} ${item.text}`}
+                    className="absolute top-0.5 h-3 w-1.5 -translate-x-1/2 cursor-pointer rounded-full border-0 p-0"
+                    key={item.markerId}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      seekPreview(item.sourceFrame);
+                    }}
+                    style={{
+                      left: `${Math.max(0, Math.min(100, (item.sourceFrame / Math.max(1, currentFrames - 1)) * 100))}%`,
+                      backgroundColor: item.resolved ? "#10b981" : "#f59e0b",
+                    }}
+                    title={`${item.resolved ? t("已处理") : t("待处理")} ${formatSourceTimecode(item.sourceFrame, fps)} · ${item.text}`}
+                    type="button"
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center gap-1.5">
           <Input
@@ -445,7 +823,7 @@ export function apply(ctx: PluginClientContext) {
             onClick={() => void handleAdd()}
             size="compact"
           >
-            {t("添加审阅")}
+            {t("记在当前帧")}
           </Button>
         </div>
 
@@ -468,9 +846,9 @@ export function apply(ctx: PluginClientContext) {
         </div>
 
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
-          {!asset ? (
+          {!activeAsset ? (
             <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
-              {t("无素材")}
+              {t("选择素材")}
             </div>
           ) : visibleItems.length === 0 ? (
             <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
@@ -498,12 +876,20 @@ export function apply(ctx: PluginClientContext) {
                       >
                         ● {item.resolved ? t("已处理") : t("待处理")}
                       </span>
-                      <span>
-                        ·{" "}
-                        {item.timelineId === timelineId
-                          ? t("当前时间线")
-                          : `${t("存于时间线")}${item.timelineName ? `：${item.timelineName}` : ""}`}
+                      <span className="tabular-nums">
+                        {formatSourceTimecode(item.sourceFrame, fps)}
                       </span>
+                      <span className="tabular-nums">
+                        第 {item.sourceFrame} 帧
+                      </span>
+                      {item.timelineId !== timelineId && (
+                        <span title={t("存于时间线")}>
+                          ·{" "}
+                          {item.timelineName
+                            ? `${t("存于时间线")}：${item.timelineName}`
+                            : t("存于时间线")}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <button
@@ -517,6 +903,14 @@ export function apply(ctx: PluginClientContext) {
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    disabled={!canPreview}
+                    onClick={() => seekPreview(item.sourceFrame)}
+                    size="compact"
+                    variant="secondary"
+                  >
+                    {t("跳到该帧")}
+                  </Button>
                   <Button
                     disabled={Boolean(busy)}
                     onClick={() => void handleToggle(item)}
@@ -588,13 +982,4 @@ export function apply(ctx: PluginClientContext) {
       AssetReviewItemOverlay,
     ),
   );
-}
-
-function formatDuration(microseconds: number, fps: number): string {
-  const seconds = microseconds / 1_000_000;
-  if (!Number.isFinite(seconds) || seconds <= 0) return "00:00";
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  const f = Math.floor((seconds % 1) * fps);
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(f).padStart(2, "0")}`;
 }
