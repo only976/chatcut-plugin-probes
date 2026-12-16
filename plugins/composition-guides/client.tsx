@@ -1,11 +1,12 @@
 import "@chatcut/plugin/remote";
 import type {
   MemoryProjectModel,
+  PlayerController,
   PluginClientContext,
   ViewerOverlayProps,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_PLATFORM_ID,
   ICON_PATHS,
@@ -42,7 +43,7 @@ type RiskWarning = {
   itemLabel: string;
   zoneId: string;
   zoneLabel: string;
-  kind: "occlusion" | "crop";
+  kind: "occlusion";
   severity: "blocking" | "caution";
   frame: number;
   rect: { x: number; y: number; w: number; h: number };
@@ -53,34 +54,114 @@ function toFps(value: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 30;
 }
 
-function mapRectToComposition(
-  zone: NormRect,
-  crop: { x: number; y: number; w: number; h: number },
-) {
-  return {
-    x: crop.x + zone.x * crop.w,
-    y: crop.y + zone.y * crop.h,
-    w: zone.w * crop.w,
-    h: zone.h * crop.h,
-  };
+type PlaybackLayout = {
+  /** Viewport width/height normalized so viewport height = 1 and width = platform ratio. */
+  viewportW: number;
+  viewportH: number;
+  /** Video content rect inside the platform viewport (same units as viewportW/H). */
+  video: { x: number; y: number; w: number; h: number };
+  /** Letterbox thickness as a fraction of viewport height (top/bottom) or width (left/right). */
+  letterbox: { top: number; bottom: number; left: number; right: number };
+  kind: "none" | "letterbox" | "pillarbox";
+};
+
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
 }
 
-function cropRectForPlatform(
+function formatRatio(w: number, h: number): string {
+  const g = gcdInt(w, h);
+  const rw = Math.round(w / g);
+  const rh = Math.round(h / g);
+  if (rw <= 40 && rh <= 40) return `${rw}:${rh}`;
+  return `${(w / h).toFixed(2)}:1`;
+}
+
+/**
+ * Platforms play a source video inside their fixed viewport using "contain":
+ * when the aspect differs, the player adds black bars (letterbox top/bottom for
+ * horizontal sources on vertical platforms; pillarbox left/right for vertical
+ * sources on horizontal players). Platform UI still overlays the full viewport,
+ * so only the part of a UI zone that intersects the video actually covers it.
+ */
+function computePlaybackLayout(
   compW: number,
   compH: number,
   profile: PlatformProfile,
-) {
+): PlaybackLayout {
+  const viewportW = profile.ratio;
+  const viewportH = 1;
   const compRatio = compW / compH;
-  let w = compW;
-  let h = compH;
-  if (profile.ratio < compRatio) {
-    h = compH;
-    w = h * profile.ratio;
-  } else if (profile.ratio > compRatio) {
-    w = compW;
-    h = w / profile.ratio;
+  let video = { x: 0, y: 0, w: viewportW, h: viewportH };
+  if (Math.abs(compRatio - profile.ratio) > 1e-4) {
+    if (compRatio > profile.ratio) {
+      const h = viewportW / compRatio;
+      video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
+    } else {
+      const w = viewportH * compRatio;
+      video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
+    }
   }
-  return { x: (compW - w) / 2, y: (compH - h) / 2, w, h };
+  const top = video.y / viewportH;
+  const bottom = (viewportH - video.y - video.h) / viewportH;
+  const left = video.x / viewportW;
+  const right = (viewportW - video.x - video.w) / viewportW;
+  const kind =
+    top > 1e-4 || bottom > 1e-4
+      ? "letterbox"
+      : left > 1e-4 || right > 1e-4
+        ? "pillarbox"
+        : "none";
+  return { viewportW, viewportH, video, letterbox: { top, bottom, left, right }, kind };
+}
+
+/** Map a viewport-normalized rect into source composition pixels, clipped to video content. */
+function mapViewportRectToComp(
+  rect: NormRect,
+  layout: PlaybackLayout,
+  compW: number,
+  compH: number,
+): { x: number; y: number; w: number; h: number } | null {
+  const vx = rect.x * layout.viewportW;
+  const vy = rect.y * layout.viewportH;
+  const vw = rect.w * layout.viewportW;
+  const vh = rect.h * layout.viewportH;
+  const ix = Math.max(vx, layout.video.x);
+  const iy = Math.max(vy, layout.video.y);
+  const ir = Math.min(vx + vw, layout.video.x + layout.video.w);
+  const ib = Math.min(vy + vh, layout.video.y + layout.video.h);
+  if (ir - ix <= 1e-5 || ib - iy <= 1e-5) return null;
+  const sx = compW / layout.video.w;
+  const sy = compH / layout.video.h;
+  return {
+    x: (ix - layout.video.x) * sx,
+    y: (iy - layout.video.y) * sy,
+    w: (ir - ix) * sx,
+    h: (ib - iy) * sy,
+  };
+}
+
+function playbackSummary(
+  layout: PlaybackLayout,
+  compW: number,
+  compH: number,
+  profile: PlatformProfile,
+): string {
+  const source = formatRatio(compW, compH);
+  if (layout.kind === "none") {
+    return `源画面 ${source} → ${profile.name} ${profile.ratioLabel}：画幅一致，铺满屏幕，无黑边。`;
+  }
+  if (layout.kind === "letterbox") {
+    return `源画面 ${source} → ${profile.name} ${profile.ratioLabel}：平台自动上下补黑边，视频居中占屏幕高 ${(layout.video.h * 100).toFixed(1)}%（上下黑边各 ${(layout.letterbox.top * 100).toFixed(1)}%）。顶部/底部平台 UI 在视频外黑边上，不计入遮挡；只标注与视频重叠的 UI 区域。`;
+  }
+  return `源画面 ${source} → ${profile.name} ${profile.ratioLabel}：平台自动左右补黑边，视频居中占屏幕宽 ${((layout.video.w / layout.viewportW) * 100).toFixed(1)}%（左右黑边各 ${(layout.letterbox.left * 100).toFixed(1)}%）。只标注与视频重叠的平台 UI 区域。`;
 }
 
 function intersectArea(
@@ -139,11 +220,19 @@ function computeWarnings(
   if (!timeline) return [];
   const compW = Number(timeline.compositionWidth) || 1920;
   const compH = Number(timeline.compositionHeight) || 1080;
-  const crop = cropRectForPlatform(compW, compH, profile);
-  const zones = profile.zones.map((zone) => ({
-    ...zone,
-    compRect: mapRectToComposition(zone.rect, crop),
-  }));
+  const layout = computePlaybackLayout(compW, compH, profile);
+  const zones = profile.zones
+    .map((zone) => ({
+      ...zone,
+      compRect: mapViewportRectToComp(zone.rect, layout, compW, compH),
+    }))
+    .filter(
+      (
+        zone,
+      ): zone is typeof zone & {
+        compRect: { x: number; y: number; w: number; h: number };
+      } => Boolean(zone.compRect),
+    );
   const warnings: RiskWarning[] = [];
   const items = timeline.items as Record<string, Record<string, unknown>>;
 
@@ -155,23 +244,6 @@ function computeWarnings(
     if (!rect) continue;
     const frame = Math.max(0, Math.round(Number(item.startFrame) || 0));
     const label = `${ITEM_TYPE_LABEL[type] ?? type} ${String(item.id).slice(0, 4)}`;
-    const insideCrop =
-      rect.x >= crop.x - 1 &&
-      rect.y >= crop.y - 1 &&
-      rect.x + rect.w <= crop.x + crop.w + 1 &&
-      rect.y + rect.h <= crop.y + crop.h + 1;
-    if (!insideCrop) {
-      warnings.push({
-        itemId: String(item.id),
-        itemLabel: label,
-        zoneId: "crop",
-        zoneLabel: `超出 ${profile.ratioLabel} 裁切范围`,
-        kind: "crop",
-        severity: "blocking",
-        frame,
-        rect,
-      });
-    }
     for (const zone of zones) {
       if (intersectArea(rect, zone.compRect) > 6) {
         warnings.push({
@@ -197,10 +269,10 @@ export function apply(ctx: PluginClientContext) {
   const zh = {
     标题: "平台安全区参考台",
     副标题:
-      "按发布平台查看 9:16 / 3:4 / 16:9 裁切范围、安全区与平台 UI 遮挡位置；直接预览并检查字幕/文字/MG 是否会被挡住。",
+      "平台播放预览：按发布平台展示真实屏幕效果（画幅不同自动补黑边 + 平台 UI 覆盖 + 安全区），并检查字幕/文字/MG 是否被挡住。",
     空标题: "选择发布平台，查看安全区与遮挡位置",
     空说明:
-      "不同平台的简介、评论、点赞、导航栏会盖住画面不同位置。选一个平台后，Viewer 会叠加裁切范围、安全区和遮挡区，并在悬浮小窗里随时切平台。",
+      "不同平台的屏幕比例、黑边策略和简介/评论/点赞/导航栏位置都不同。选一个平台后，可以在平台屏幕播放预览里看到真实播放效果，并在 Viewer 悬浮小窗随时切换平台。",
     隐藏参考线: "隐藏参考线",
     显示参考线: "显示参考线",
     已隐藏提示: "参考线已隐藏：插件仍在运行，只是不在 Viewer 上叠加参考线；可随时重新显示。",
@@ -214,7 +286,7 @@ export function apply(ctx: PluginClientContext) {
     平台遮挡说明: "平台 UI 遮挡位置（归一化坐标）",
     安全区说明: "保留主要人物/字幕/标题的绿色安全区。",
     碰撞检查: "当前画面碰撞检查",
-    无碰撞: "当前时间线的字幕、文字和 MG 元素都在安全范围内，没有落入平台遮挡区或裁切线。",
+    无碰撞: "当前时间线的字幕、文字和 MG 元素没有与视频上实际重叠的平台 UI 遮挡区碰撞。",
     无法定位: "无法读取元素位置",
     导出规范: "导出平台规范 JSON",
     让AI检查: "让 AI 检查遮挡",
@@ -224,16 +296,21 @@ export function apply(ctx: PluginClientContext) {
     已发送AI: "已把当前平台的遮挡区与碰撞结果发给 AI 检查",
     发送失败: "发送失败",
     保存失败: "保存设置失败",
-    仅预览: "参考线只用于 Viewer 预览，不会出现在导出画面里；平台 UI 以归一化坐标表示，实际版本可能略有调整。",
+    仅预览: "面板上方是完整平台屏幕播放预览（含自动黑边）；主 Viewer 上的参考线只显示与视频画面重叠的部分，不会进入导出。平台 UI 以归一化坐标表示，实际版本可能略有调整。",
     安全: "安全区",
     遮挡: "被遮挡",
     裁切: "被裁切",
     悬浮标题: "平台遮挡预览",
     处遮挡: "处碰撞",
     无碰撞短: "无碰撞",
+    播放预览: "平台播放预览",
+    同步到播放头: "同步到播放头",
+    播放: "播放",
+    暂停: "暂停",
   };
   locale.register("chatcut.composition-guides", { en: zh, zh });
   const t = locale.bind("chatcut.composition-guides");
+  const Player = playback.Player;
   const CONFIDENCE_LABEL: Record<string, string> = {
     "official-template": "官方模板实测",
     "official-guideline": "官方指南",
@@ -295,19 +372,33 @@ export function apply(ctx: PluginClientContext) {
     if (!state.visible || props.width <= 0 || props.height <= 0) return null;
     const compW = props.width;
     const compH = props.height;
-    const crop = cropRectForPlatform(compW, compH, profile);
-    const cropLeft = (crop.x / compW) * 100;
-    const cropTop = (crop.y / compH) * 100;
-    const cropWidth = (crop.w / compW) * 100;
-    const cropHeight = (crop.h / compH) * 100;
-    const cropRight = 100 - cropLeft - cropWidth;
-    const cropBottom = 100 - cropTop - cropHeight;
+    const layout = computePlaybackLayout(compW, compH, profile);
+    const playbackText = playbackSummary(layout, compW, compH, profile);
     // Viewer overlay is laid out in composition pixels and CSS-scaled with the
     // surface, so size overlay text/widgets relative to a 1920px-wide frame.
     const u = Math.max(0.4, compW / 1920);
     const fs = (px: number) => Math.round(px * u);
-    const dim = "rgba(0, 0, 0, 0.45)";
     const guide = "rgba(255, 255, 255, 0.72)";
+
+    const mappedZones = profile.zones
+      .map((zone) => ({
+        zone,
+        rect: mapViewportRectToComp(zone.rect, layout, compW, compH),
+      }))
+      .filter(
+        (
+          entry,
+        ): entry is {
+          zone: (typeof profile.zones)[number];
+          rect: { x: number; y: number; w: number; h: number };
+        } => Boolean(entry.rect),
+      );
+    const safeCompRect = mapViewportRectToComp(
+      profile.safeZone,
+      layout,
+      compW,
+      compH,
+    );
     const riskItems = new Map<string, { rect: RiskWarning["rect"]; label: string }>();
     for (const warning of warnings) {
       if (!riskItems.has(warning.itemId)) {
@@ -355,6 +446,11 @@ export function apply(ctx: PluginClientContext) {
       window.addEventListener("pointerup", onUp, { once: true });
     }
 
+    const videoRect = layout.video;
+    const viewportToComp = (
+      rect: { x: number; y: number; w: number; h: number } | null,
+    ) => (rect ? mapViewportRectToComp(rect, layout, compW, compH) : null);
+
     return (
       <div
         ref={rootRef}
@@ -366,118 +462,61 @@ export function apply(ctx: PluginClientContext) {
           overflow: "hidden",
         }}
       >
-        {/* Dim areas outside the target platform crop */}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 0,
-            height: `${Math.max(0, cropTop)}%`,
-            backgroundColor: dim,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: `${Math.max(0, cropBottom)}%`,
-            backgroundColor: dim,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            top: `${cropTop}%`,
-            width: `${Math.max(0, cropLeft)}%`,
-            height: `${cropHeight}%`,
-            backgroundColor: dim,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            right: 0,
-            top: `${cropTop}%`,
-            width: `${Math.max(0, cropRight)}%`,
-            height: `${cropHeight}%`,
-            backgroundColor: dim,
-          }}
-        />
-
-        {/* Target platform crop border */}
-        <div
-          style={{
-            position: "absolute",
-            left: `${cropLeft}%`,
-            top: `${cropTop}%`,
-            width: `${cropWidth}%`,
-            height: `${cropHeight}%`,
-            border: `${Math.max(2, fs(1.5))}px dashed rgba(255,255,255,0.9)`,
-            boxSizing: "border-box",
-          }}
-        />
-
-        {/* Platform UI occlusion zones */}
+        {/* Platform UI occlusion zones clipped to the actual video content
+            (UI on letterbox/pillarbox black bars does not cover the video). */}
         {state.showZones &&
-          profile.zones.map((zone) => {
-            const rect = mapRectToComposition(zone.rect, crop);
-            return (
-              <div
-                key={zone.id}
+          mappedZones.map(({ zone, rect }) => (
+            <div
+              key={zone.id}
+              style={{
+                position: "absolute",
+                left: `${(rect.x / compW) * 100}%`,
+                top: `${(rect.y / compH) * 100}%`,
+                width: `${(rect.w / compW) * 100}%`,
+                height: `${(rect.h / compH) * 100}%`,
+                backgroundColor:
+                  zone.severity === "blocking"
+                    ? "rgba(239, 68, 68, 0.24)"
+                    : "rgba(245, 158, 11, 0.2)",
+                border:
+                  zone.severity === "blocking"
+                    ? `${Math.max(1, fs(1.5))}px dashed rgba(248, 113, 113, 0.9)`
+                    : `${Math.max(1, fs(1.5))}px dashed rgba(251, 191, 36, 0.85)`,
+                boxSizing: "border-box",
+              }}
+            >
+              <span
                 style={{
                   position: "absolute",
-                  left: `${(rect.x / compW) * 100}%`,
-                  top: `${(rect.y / compH) * 100}%`,
-                  width: `${(rect.w / compW) * 100}%`,
-                  height: `${(rect.h / compH) * 100}%`,
-                  backgroundColor:
-                    zone.severity === "blocking"
-                      ? "rgba(239, 68, 68, 0.24)"
-                      : "rgba(245, 158, 11, 0.2)",
-                  border:
-                    zone.severity === "blocking"
-                      ? `${Math.max(1, fs(1.5))}px dashed rgba(248, 113, 113, 0.9)`
-                      : `${Math.max(1, fs(1.5))}px dashed rgba(251, 191, 36, 0.85)`,
-                  boxSizing: "border-box",
+                  left: fs(4),
+                  top: fs(4),
+                  maxWidth: `calc(100% - ${fs(8)}px)`,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  padding: `${fs(3)}px ${fs(8)}px`,
+                  borderRadius: fs(6),
+                  backgroundColor: "rgba(15, 23, 42, 0.88)",
+                  color: "#fecaca",
+                  fontSize: fs(30),
+                  lineHeight: `${fs(38)}px`,
+                  fontWeight: 700,
                 }}
               >
-                <span
-                  style={{
-                    position: "absolute",
-                    left: fs(4),
-                    top: fs(4),
-                    maxWidth: `calc(100% - ${fs(8)}px)`,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    padding: `${fs(3)}px ${fs(8)}px`,
-                    borderRadius: fs(6),
-                    backgroundColor: "rgba(15, 23, 42, 0.88)",
-                    color: "#fecaca",
-                    fontSize: fs(30),
-                    lineHeight: `${fs(38)}px`,
-                    fontWeight: 700,
-                  }}
-                >
-                  {zone.label}
-                </span>
-              </div>
-            );
-          })}
+                {zone.label}
+              </span>
+            </div>
+          ))}
 
-        {/* Safe zone */}
-        {state.showSafe && (
+        {/* Platform safe zone clipped to video content */}
+        {state.showSafe && safeCompRect && (
           <div
             style={{
               position: "absolute",
-              left: `${((crop.x + profile.safeZone.x * crop.w) / compW) * 100}%`,
-              top: `${((crop.y + profile.safeZone.y * crop.h) / compH) * 100}%`,
-              width: `${((profile.safeZone.w * crop.w) / compW) * 100}%`,
-              height: `${((profile.safeZone.h * crop.h) / compH) * 100}%`,
+              left: `${(safeCompRect.x / compW) * 100}%`,
+              top: `${(safeCompRect.y / compH) * 100}%`,
+              width: `${(safeCompRect.w / compW) * 100}%`,
+              height: `${(safeCompRect.h / compH) * 100}%`,
               border: `${Math.max(2, fs(1.8))}px solid rgba(16, 185, 129, 0.95)`,
               boxSizing: "border-box",
             }}
@@ -501,34 +540,35 @@ export function apply(ctx: PluginClientContext) {
           </div>
         )}
 
+        {/* Rule-of-thirds / center guides on the video content itself */}
         {state.showGrid && (
           <>
             <div
               style={{
                 position: "absolute",
-                left: `${cropLeft + cropWidth / 3}%`,
-                top: `${cropTop}%`,
+                left: "33.333%",
+                top: 0,
                 width: Math.max(1, fs(1.5)),
-                height: `${cropHeight}%`,
+                height: "100%",
                 backgroundColor: guide,
               }}
             />
             <div
               style={{
                 position: "absolute",
-                left: `${cropLeft + (cropWidth * 2) / 3}%`,
-                top: `${cropTop}%`,
+                left: "66.667%",
+                top: 0,
                 width: Math.max(1, fs(1.5)),
-                height: `${cropHeight}%`,
+                height: "100%",
                 backgroundColor: guide,
               }}
             />
             <div
               style={{
                 position: "absolute",
-                left: `${cropLeft}%`,
-                top: `${cropTop + cropHeight / 3}%`,
-                width: `${cropWidth}%`,
+                left: 0,
+                top: "33.333%",
+                width: "100%",
                 height: Math.max(1, fs(1.5)),
                 backgroundColor: guide,
               }}
@@ -536,9 +576,9 @@ export function apply(ctx: PluginClientContext) {
             <div
               style={{
                 position: "absolute",
-                left: `${cropLeft}%`,
-                top: `${cropTop + (cropHeight * 2) / 3}%`,
-                width: `${cropWidth}%`,
+                left: 0,
+                top: "66.667%",
+                width: "100%",
                 height: Math.max(1, fs(1.5)),
                 backgroundColor: guide,
               }}
@@ -551,19 +591,19 @@ export function apply(ctx: PluginClientContext) {
             <div
               style={{
                 position: "absolute",
-                left: `${cropLeft + cropWidth / 2}%`,
-                top: `${cropTop}%`,
+                left: "50%",
+                top: 0,
                 width: Math.max(1, fs(1.5)),
-                height: `${cropHeight}%`,
+                height: "100%",
                 backgroundColor: "rgba(245, 158, 11, 0.55)",
               }}
             />
             <div
               style={{
                 position: "absolute",
-                left: `${cropLeft}%`,
-                top: `${cropTop + cropHeight / 2}%`,
-                width: `${cropWidth}%`,
+                left: 0,
+                top: "50%",
+                width: "100%",
                 height: Math.max(1, fs(1.5)),
                 backgroundColor: "rgba(245, 158, 11, 0.55)",
               }}
@@ -571,21 +611,32 @@ export function apply(ctx: PluginClientContext) {
           </>
         )}
 
-        {/* Dashed platform UI mock: like/comment/share/nav/controls so creators
-            can immediately picture what viewers see on this platform. */}
+        {/* Dashed platform UI mock, drawn only where the viewport element sits
+            inside the video content (elements on black bars are omitted). */}
         {state.showZones &&
           profile.uiElements.map((element) => {
             if (element.kind === "icon") {
-              const centerX = crop.x + element.x * crop.w;
-              const centerY = crop.y + element.y * crop.h;
-              const widthPct = ((element.size * crop.w) / compW) * 100;
+              const vx = element.x * layout.viewportW;
+              const vy = element.y * layout.viewportH;
+              if (
+                vx < videoRect.x ||
+                vx > videoRect.x + videoRect.w ||
+                vy < videoRect.y ||
+                vy > videoRect.y + videoRect.h
+              ) {
+                return null;
+              }
+              const cx = ((vx - videoRect.x) / videoRect.w) * 100;
+              const cy = ((vy - videoRect.y) / videoRect.h) * 100;
+              const widthPct =
+                ((element.size * layout.viewportW) / videoRect.w) * 100;
               return (
                 <div
                   key={element.id}
                   style={{
                     position: "absolute",
-                    left: `${(centerX / compW) * 100}%`,
-                    top: `${(centerY / compH) * 100}%`,
+                    left: `${cx}%`,
+                    top: `${cy}%`,
                     width: `${widthPct}%`,
                     aspectRatio: "1 / 1",
                     transform: "translate(-50%, -50%)",
@@ -631,17 +682,22 @@ export function apply(ctx: PluginClientContext) {
                 </div>
               );
             }
-            const left = crop.x + element.x * crop.w - (element.w * crop.w) / 2;
-            const top = crop.y + element.y * crop.h - (element.h * crop.h) / 2;
+            const rect = viewportToComp({
+              x: element.x - element.w / 2,
+              y: element.y - element.h / 2,
+              w: element.w,
+              h: element.h,
+            });
+            if (!rect) return null;
             return (
               <div
                 key={element.id}
                 style={{
                   position: "absolute",
-                  left: `${(left / compW) * 100}%`,
-                  top: `${(top / compH) * 100}%`,
-                  width: `${((element.w * crop.w) / compW) * 100}%`,
-                  height: `${((element.h * crop.h) / compH) * 100}%`,
+                  left: `${(rect.x / compW) * 100}%`,
+                  top: `${(rect.y / compH) * 100}%`,
+                  width: `${(rect.w / compW) * 100}%`,
+                  height: `${(rect.h / compH) * 100}%`,
                   border: `${Math.max(1, fs(1.5))}px dashed rgba(255,255,255,0.75)`,
                   borderRadius: 999,
                   backgroundColor: "rgba(15, 23, 42, 0.38)",
@@ -665,7 +721,7 @@ export function apply(ctx: PluginClientContext) {
             );
           })}
 
-        {/* Highlight text/caption/MG items that collide with zones or crop */}
+        {/* Highlight text/caption/MG items that collide with zones */}
         {[...riskItems.entries()].map(([itemId, risk]) => (
           <div
             key={`risk-${itemId}`}
@@ -681,6 +737,25 @@ export function apply(ctx: PluginClientContext) {
             }}
           />
         ))}
+
+        {/* Playback strategy hint (letterbox / pillarbox info) */}
+        <div
+          style={{
+            position: "absolute",
+            left: fs(24),
+            bottom: fs(24),
+            maxWidth: "72%",
+            padding: `${fs(10)}px ${fs(16)}px`,
+            borderRadius: fs(14),
+            backgroundColor: "rgba(15, 23, 42, 0.82)",
+            border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.4)`,
+            color: "#e2e8f0",
+            fontSize: fs(26),
+            lineHeight: 1.4,
+          }}
+        >
+          {playbackText}
+        </div>
 
         {/* IDM-like floating widget on the preview surface */}
         <div
@@ -715,7 +790,7 @@ export function apply(ctx: PluginClientContext) {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 6,
+              gap: fs(10),
               cursor: "grab",
             }}
           >
@@ -743,9 +818,7 @@ export function apply(ctx: PluginClientContext) {
             <button
               aria-label={t("隐藏参考线")}
               title={`${t("隐藏参考线")}（插件仍在运行）`}
-              onClick={() =>
-                persistPrefs({ ...state, visible: false })
-              }
+              onClick={() => persistPrefs({ ...state, visible: false })}
               style={{
                 border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.45)`,
                 borderRadius: fs(10),
@@ -802,6 +875,19 @@ export function apply(ctx: PluginClientContext) {
           <div style={{ opacity: 0.86, fontSize: fs(26), lineHeight: 1.45 }}>
             {profile.summary}
           </div>
+          <div
+            style={{
+              padding: `${fs(8)}px ${fs(12)}px`,
+              borderRadius: fs(10),
+              backgroundColor: "rgba(59, 130, 246, 0.18)",
+              border: `${Math.max(1, fs(1.2))}px solid rgba(96, 165, 250, 0.35)`,
+              color: "#bfdbfe",
+              fontSize: fs(24),
+              lineHeight: 1.45,
+            }}
+          >
+            {playbackText}
+          </div>
         </div>
       </div>
     );
@@ -822,10 +908,44 @@ export function apply(ctx: PluginClientContext) {
 
     const profile = getPlatform(state.platform);
     const fps = toFps(snap.frameRate);
+    const timeline =
+      snap.timelines[snap.state.timelineId] ??
+      Object.values(snap.timelines)[0];
+    const compW = Number(timeline?.compositionWidth) || 1920;
+    const compH = Number(timeline?.compositionHeight) || 1080;
+    const layout = computePlaybackLayout(compW, compH, profile);
+    const playbackText = playbackSummary(layout, compW, compH, profile);
     const warnings = useMemo(
       () => computeWarnings(snap, profile),
       [snap, profile],
     );
+    const playerRef = useRef<PlayerController | null>(null);
+    const [playerSnap, setPlayerSnap] = useState({
+      frame: 0,
+      durationFrames: 0,
+      playing: false,
+      status: "loading",
+    });
+
+    useEffect(() => {
+      const player = playerRef.current;
+      if (!player) return;
+      const sync = () => {
+        try {
+          const s = player.getSnapshot();
+          setPlayerSnap({
+            frame: s.frame,
+            durationFrames: s.durationFrames,
+            playing: s.playing,
+            status: s.status,
+          });
+        } catch {
+          // player may be between mounts
+        }
+      };
+      sync();
+      return player.subscribe(sync);
+    }, [snap.state.timelineId, state.configured, profile.id]);
 
     async function update(next: Prefs) {
       setError(null);
@@ -870,12 +990,13 @@ export function apply(ctx: PluginClientContext) {
         const promptLines = [
           `请检查当前时间线在「${profile.name}（${profile.ratioLabel}）」发布时的遮挡风险，并给出/执行调整建议。`,
           `目标平台：${profile.name}（${profile.ratioLabel}）——${profile.summary}`,
-          `安全区（目标平台画面 0..1 归一化坐标）：${JSON.stringify(profile.safeZone)}`,
-          `平台 UI 遮挡区（归一化坐标）：${JSON.stringify(profile.zones.map((z) => ({ id: z.id, label: z.label, severity: z.severity, rect: z.rect })))}`,
+          `平台播放策略：${playbackText}`,
+          `安全区（目标平台视口 0..1 归一化坐标）：${JSON.stringify(profile.safeZone)}`,
+          `平台 UI 遮挡区（视口归一化坐标）：${JSON.stringify(profile.zones.map((z) => ({ id: z.id, label: z.label, severity: z.severity, rect: z.rect })))}`,
           warnings.length > 0
-            ? `插件当前检测到的碰撞：${warnings.map((w) => `${w.itemLabel} ${w.kind === "crop" ? "超出裁切范围" : `与「${w.zoneLabel}」重叠`}`).join("；")}`
-            : "插件当前未检测到字幕/文字/MG 元素与遮挡区/裁切区碰撞，请人工复核主体是否在安全区内。",
-          "请只调整落入裁切区或遮挡区的字幕/文字/MG 元素，尽量保留原构图与文字内容。",
+            ? `插件当前检测到的碰撞：${warnings.map((w) => `${w.itemLabel} 与「${w.zoneLabel}」重叠`).join("；")}`
+            : "插件当前未检测到字幕/文字/MG 元素与视频上实际重叠的遮挡区碰撞，请人工复核主体是否在安全区内。",
+          "平台不会裁切画面，而是用黑边适配；只调整真正与视频重叠的遮挡区里的字幕/文字/MG 元素，尽量保留原构图与文字内容。",
         ];
         await sessions!.using(
           chatId,
@@ -981,6 +1102,395 @@ export function apply(ctx: PluginClientContext) {
             {t("已隐藏提示")}
           </div>
         )}
+
+        {/* Full platform-screen playback preview (real Player + black bars + viewport UI). */}
+        <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5">
+          <div className="text-text-secondary flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-medium">
+              {t("播放预览")} · {profile.name} {profile.ratioLabel}
+            </span>
+            <span className="text-text-tertiary">{profile.referenceFrame}</span>
+          </div>
+          <div className="flex justify-center overflow-hidden rounded-lg bg-[#0b1020] p-2">
+            <div
+              style={{
+                position: "relative",
+                ...(profile.ratio < 1
+                  ? {
+                      height: "min(44vh, 430px)",
+                      aspectRatio: String(profile.ratio),
+                      maxWidth: "100%",
+                    }
+                  : {
+                      width: "100%",
+                      aspectRatio: String(profile.ratio),
+                      maxHeight: "44vh",
+                    }),
+                backgroundColor: "#000",
+                overflow: "hidden",
+                borderRadius: 10,
+                border: "1px solid rgba(148,163,184,0.35)",
+                boxSizing: "border-box",
+              }}
+            >
+              {/* Actual video content, contain-fitted inside the platform viewport */}
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${(layout.video.x / layout.viewportW) * 100}%`,
+                  top: `${(layout.video.y / layout.viewportH) * 100}%`,
+                  width: `${(layout.video.w / layout.viewportW) * 100}%`,
+                  height: `${(layout.video.h / layout.viewportH) * 100}%`,
+                  overflow: "hidden",
+                  backgroundColor: "#000",
+                }}
+              >
+                <Player
+                  className="h-full w-full"
+                  key={snap.state.timelineId}
+                  model={snap as unknown as MemoryProjectModel}
+                  ref={playerRef}
+                />
+                {state.showGrid && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <div style={{ position: "absolute", left: "33.333%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                    <div style={{ position: "absolute", left: "66.667%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                    <div style={{ position: "absolute", top: "33.333%", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                    <div style={{ position: "absolute", top: "66.667%", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                  </div>
+                )}
+                {state.showCenter && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <div style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(245,158,11,0.55)" }} />
+                    <div style={{ position: "absolute", top: "50%", left: 0, right: 0, height: 1, backgroundColor: "rgba(245,158,11,0.55)" }} />
+                  </div>
+                )}
+              </div>
+
+              {/* Black-bar hints (letterbox / pillarbox） */}
+              {layout.kind === "letterbox" && layout.letterbox.top > 0.03 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    height: `${layout.letterbox.top * 100}%`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "rgba(255,255,255,0.55)",
+                    fontSize: 10,
+                    pointerEvents: "none",
+                  }}
+                >
+                  ↑ {(layout.letterbox.top * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
+                </div>
+              )}
+              {layout.kind === "letterbox" && layout.letterbox.bottom > 0.03 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: `${layout.letterbox.bottom * 100}%`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "rgba(255,255,255,0.55)",
+                    fontSize: 10,
+                    pointerEvents: "none",
+                  }}
+                >
+                  ↓ {(layout.letterbox.bottom * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
+                </div>
+              )}
+              {layout.kind === "pillarbox" && layout.letterbox.left > 0.04 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: `${layout.letterbox.left * 100}%`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "rgba(255,255,255,0.55)",
+                    fontSize: 10,
+                    textAlign: "center",
+                    pointerEvents: "none",
+                  }}
+                >
+                  左右黑边
+                  <br />
+                  {(layout.letterbox.left * 100).toFixed(1)}%
+                </div>
+              )}
+
+              {/* Platform viewport overlay: occlusion zones, safe zone, dashed UI icons */}
+              {state.showZones &&
+                profile.zones.map((zone) => (
+                  <div
+                    key={zone.id}
+                    title={zone.label}
+                    style={{
+                      position: "absolute",
+                      left: `${zone.rect.x * 100}%`,
+                      top: `${zone.rect.y * 100}%`,
+                      width: `${zone.rect.w * 100}%`,
+                      height: `${zone.rect.h * 100}%`,
+                      backgroundColor:
+                        zone.severity === "blocking"
+                          ? "rgba(239,68,68,0.26)"
+                          : "rgba(245,158,11,0.22)",
+                      border:
+                        zone.severity === "blocking"
+                          ? "1px dashed rgba(248,113,113,0.95)"
+                          : "1px dashed rgba(251,191,36,0.9)",
+                      boxSizing: "border-box",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <span
+                      style={{
+                        position: "absolute",
+                        left: 3,
+                        top: 3,
+                        maxWidth: "calc(100% - 6px)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        padding: "1px 4px",
+                        borderRadius: 4,
+                        backgroundColor: "rgba(15,23,42,0.88)",
+                        color: "#fecaca",
+                        fontSize: 9,
+                        lineHeight: "12px",
+                        fontWeight: 700,
+                      }}
+                    >
+                      {zone.label.split("：")[0]}
+                    </span>
+                  </div>
+                ))}
+
+              {state.showSafe && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${profile.safeZone.x * 100}%`,
+                    top: `${profile.safeZone.y * 100}%`,
+                    width: `${profile.safeZone.w * 100}%`,
+                    height: `${profile.safeZone.h * 100}%`,
+                    border: "1.5px solid rgba(16,185,129,0.95)",
+                    boxSizing: "border-box",
+                    pointerEvents: "none",
+                  }}
+                >
+                  <span
+                    style={{
+                      position: "absolute",
+                      left: 3,
+                      top: 3,
+                      padding: "1px 4px",
+                      borderRadius: 4,
+                      backgroundColor: "rgba(16,185,129,0.92)",
+                      color: "#fff",
+                      fontSize: 9,
+                      lineHeight: "12px",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {t("安全区")}
+                  </span>
+                </div>
+              )}
+
+              {state.showZones &&
+                profile.uiElements.map((element) => {
+                  if (element.kind === "icon") {
+                    return (
+                      <div
+                        key={element.id}
+                        style={{
+                          position: "absolute",
+                          left: `${element.x * 100}%`,
+                          top: `${element.y * 100}%`,
+                          width: `${element.size * 100}%`,
+                          aspectRatio: "1 / 1",
+                          transform: "translate(-50%, -50%)",
+                          color: "rgba(255,255,255,0.96)",
+                          filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.75))",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        <svg
+                          fill="none"
+                          height="100%"
+                          stroke="currentColor"
+                          strokeDasharray="3 2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="1.7"
+                          viewBox="0 0 24 24"
+                          width="100%"
+                        >
+                          <path d={ICON_PATHS[element.icon]} />
+                        </svg>
+                        {element.label && (
+                          <span
+                            style={{
+                              position: "absolute",
+                              left: "50%",
+                              top: "100%",
+                              transform: "translateX(-50%)",
+                              marginTop: 1,
+                              padding: "0 3px",
+                              borderRadius: 3,
+                              backgroundColor: "rgba(15,23,42,0.8)",
+                              color: "#f8fafc",
+                              fontSize: 8,
+                              lineHeight: "11px",
+                              fontWeight: 600,
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {element.label}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={element.id}
+                      style={{
+                        position: "absolute",
+                        left: `${(element.x - element.w / 2) * 100}%`,
+                        top: `${(element.y - element.h / 2) * 100}%`,
+                        width: `${element.w * 100}%`,
+                        height: `${element.h * 100}%`,
+                        border: "1px dashed rgba(255,255,255,0.75)",
+                        borderRadius: 999,
+                        backgroundColor: "rgba(15,23,42,0.38)",
+                        color: "#f8fafc",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        boxSizing: "border-box",
+                        padding: "0 4px",
+                        overflow: "hidden",
+                        whiteSpace: "nowrap",
+                        textOverflow: "ellipsis",
+                        fontSize: 8,
+                        fontWeight: 600,
+                        lineHeight: 1.1,
+                        pointerEvents: "none",
+                      }}
+                    >
+                      {element.label}
+                    </div>
+                  );
+                })}
+
+              {/* Risk items mapped into platform viewport coordinates */}
+              {[...new Map(
+                warnings.map((warning) => [warning.itemId, warning]),
+              ).values()].map((warning) => {
+                const left =
+                  ((layout.video.x + (warning.rect.x / compW) * layout.video.w) /
+                    layout.viewportW) *
+                  100;
+                const top =
+                  ((layout.video.y + (warning.rect.y / compH) * layout.video.h) /
+                    layout.viewportH) *
+                  100;
+                const width =
+                  ((warning.rect.w / compW) * layout.video.w / layout.viewportW) *
+                  100;
+                const height =
+                  ((warning.rect.h / compH) * layout.video.h / layout.viewportH) *
+                  100;
+                return (
+                  <div
+                    key={`stage-risk-${warning.itemId}`}
+                    style={{
+                      position: "absolute",
+                      left: `${left}%`,
+                      top: `${top}%`,
+                      width: `${width}%`,
+                      height: `${height}%`,
+                      border: "1.5px solid rgba(239,68,68,0.95)",
+                      boxSizing: "border-box",
+                      borderRadius: 3,
+                      pointerEvents: "none",
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={() => {
+                const player = playerRef.current;
+                if (!player) return;
+                if (playerSnap.playing) void player.pause();
+                else void player.play();
+              }}
+              size="compact"
+              variant="outline"
+            >
+              {playerSnap.playing ? t("暂停") : t("播放")}
+            </Button>
+            <span className="text-text-secondary text-ui-caption tabular-nums">
+              {formatTime(playerSnap.frame, fps)} /{" "}
+              {formatTime(Math.max(0, playerSnap.durationFrames - 1), fps)}
+            </span>
+            <input
+              aria-label="平台预览播放位置"
+              className="min-w-[80px] flex-1"
+              max={Math.max(0, playerSnap.durationFrames - 1)}
+              min={0}
+              onChange={(event) =>
+                void playerRef.current?.seek(Number(event.target.value))
+              }
+              type="range"
+              value={Math.min(
+                Math.max(0, playerSnap.durationFrames - 1),
+                Math.max(0, Math.round(playerSnap.frame)),
+              )}
+            />
+            <Button
+              onClick={() =>
+                void playerRef.current?.seek(
+                  playback!.editor.getSnapshot().frame,
+                )
+              }
+              size="compact"
+              variant="ghost"
+            >
+              {t("同步到播放头")}
+            </Button>
+          </div>
+          <div className="text-text-tertiary bg-background/60 rounded-md border border-divider px-2 py-1.5 text-[11px] leading-relaxed">
+            {playbackText}
+          </div>
+        </div>
 
         <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
           <div className="text-text-tertiary text-[11px] font-medium uppercase tracking-wide">
@@ -1148,16 +1658,12 @@ export function apply(ctx: PluginClientContext) {
                     {warning.itemLabel}{" "}
                     <span
                       className={
-                        warning.kind === "crop"
+                        warning.severity === "blocking"
                           ? "text-destructive"
-                          : warning.severity === "blocking"
-                            ? "text-destructive"
-                            : "text-amber-500"
+                          : "text-amber-500"
                       }
                     >
-                      {warning.kind === "crop"
-                        ? `超出 ${profile.ratioLabel} 裁切范围`
-                        : `与「${warning.zoneLabel}」重叠`}
+                      与「{warning.zoneLabel}」重叠
                     </span>
                   </span>
                   <span className="text-text-tertiary shrink-0 font-mono tabular-nums">

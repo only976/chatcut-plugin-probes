@@ -516,9 +516,14 @@ export function getPlatform(id: string): PlatformProfile {
 export function platformProfilesJson(): string {
   return JSON.stringify(
     {
-      version: 2,
+      version: 3,
       checkedAt: "2026-12",
-      coordinateSpace: "normalized 0..1 inside the target platform frame",
+      coordinateSpace: "normalized 0..1 inside the target platform frame (viewport)",
+      playbackPolicy: {
+        fit: "contain",
+        background: "black",
+        UIOverlay: "platform UI is drawn over the full viewport; only zones intersecting the fitted video cover the video (letterbox/pillarbox areas show platform UI over black bars)",
+      },
       profiles: PLATFORM_PROFILES,
     },
     null,
