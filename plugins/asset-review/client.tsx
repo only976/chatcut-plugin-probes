@@ -18,6 +18,7 @@ import {
   itemCoversFrame,
   normalizeFps,
   readAssetReviewMarker,
+  REVIEW_TAGS,
   type ReviewBox,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
@@ -72,6 +73,7 @@ type AssetReviewItem = {
   general: boolean;
   pin: ReviewPin | null;
   box: ReviewBox | null;
+  category: string | null;
 };
 
 type AnyAsset = MemoryProjectModel["assets"][string];
@@ -152,6 +154,7 @@ function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
         general: view.general,
         pin: view.pin,
         box: view.box,
+        category: view.category,
       });
     }
   }
@@ -560,6 +563,7 @@ export function apply(ctx: PluginClientContext) {
     const playFrame = Math.max(0, Math.round(Number(editorSnap.frame) || 0));
 
     const [text, setText] = useState("");
+    const [category, setCategory] = useState("");
     const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
     const [search, setSearch] = useState("");
     const [busy, setBusy] = useState<string | null>(null);
@@ -680,6 +684,7 @@ export function apply(ctx: PluginClientContext) {
       setStatus(null);
       setError(null);
       setText("");
+      setCategory("");
       setSelectedNoteId(null);
       setGeneral(false);
       setPinMode(false);
@@ -738,6 +743,7 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       setSelectedNoteId(null);
       setText("");
+      setCategory("");
       setGeneral(false);
       setPinMode(false);
       setPendingPin(null);
@@ -1003,12 +1009,14 @@ export function apply(ctx: PluginClientContext) {
           general,
           pin: general || pendingBox ? null : pendingPin,
           box: general ? null : pendingBox,
+          category: category || null,
         });
         if (!res.ok) {
           setError(res.error.message);
           return;
         }
         setText("");
+        setCategory("");
         setPendingPin(null);
         setPinMode(false);
         setPendingBox(null);
@@ -1113,15 +1121,16 @@ export function apply(ctx: PluginClientContext) {
           );
           if (item.pin) {
             parts.push(
-              `画面位置 pin=(${item.pin.x.toFixed(2)}, ${item.pin.y.toFixed(2)})（归一化坐标，左上角为原点）`,
+              `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})（定义：x/y 为画面整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1）`,
             );
           }
           if (item.box) {
             parts.push(
-              `画面框选区域 box=(x=${item.box.x.toFixed(2)}, y=${item.box.y.toFixed(2)}, w=${item.box.w.toFixed(2)}, h=${item.box.h.toFixed(2)})（归一化坐标，左上角为原点，框内需修改）`,
+              `画面矩形框 box=(x=${item.box.x.toFixed(2)}, y=${item.box.y.toFixed(2)}, w=${item.box.w.toFixed(2)}, h=${item.box.h.toFixed(2)})（定义：整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1；(x,y) 是矩形框左上角，w/h 是框的宽高；只修改框内区域）`,
             );
           }
         }
+        if (item.category) parts.push(`分类：${item.category}`);
         parts.push(`内容：${item.text || "（无文字）"}`);
         parts.push(`markerId=${item.markerId}`);
         if (item.timelineId !== timelineId) {
@@ -1134,7 +1143,7 @@ export function apply(ctx: PluginClientContext) {
         "执行要求：",
         "1. 先用原生工具查看当前时间线及引用该素材的片段，按源帧 ↔ 时间线帧换算定位到对应画面后再修改；同一素材被多处引用时逐处检查。",
         "2. 按每条标注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除标注。",
-        "3. 修改完成后用 manage_markers 更新对应 marker 的 note：把前缀「【素材审阅·待处理】」改为「【素材审阅·已处理】」，保留 @时间码、#pin=… 与正文不变；marker 颜色同步改为 green。若 marker 不在当前时间线而工具无法直接更新，请在对应片段所在时间线处理或明确说明。",
+        "3. 批注 marker 的 note 是自描述结构：「【素材审阅·待处理】审阅v3｜对象=素材(...)｜位置=源帧f(时间码@fps)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「@时间码 #pin=… / #box=x,y,w,h」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【素材审阅·已处理】），其余字段（对象/位置/标注/标注说明/分类/内容，或旧格式的 @时间码/#pin/#box/正文）保持原样，marker 颜色同步改为 green。若 marker 不在当前时间线而工具无法直接更新，请在对应片段所在时间线处理或明确说明。",
         "4. 完成后用中文逐条汇报处理结果。",
       );
       return lines.join("\n");
@@ -1714,6 +1723,19 @@ export function apply(ctx: PluginClientContext) {
               ? "▭ 已画框 · 重画框"
               : "▭ 在画面上画框"}
           </button>
+          <select
+            aria-label="分类"
+            className="ar-btn"
+            onChange={(event) => setCategory(event.target.value)}
+            value={category}
+          >
+            <option value="">分类…</option>
+            {REVIEW_TAGS.map((tag) => (
+              <option key={tag} value={tag}>
+                {tag}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="ar-composer-foot">
           <span className="ar-frame-hint">
@@ -1810,6 +1832,11 @@ export function apply(ctx: PluginClientContext) {
                           {formatSourceTimecode(item.sourceFrame, fps)}
                         </button>
                       )}
+                      {item.category ? (
+                        <span className="ar-chip" title="分类">
+                          {item.category}
+                        </span>
+                      ) : null}
                       {item.box ? (
                         <span className="ar-chip" title="已画框标记">
                           ▭ 已画框

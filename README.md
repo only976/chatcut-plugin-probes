@@ -129,14 +129,14 @@
 ### 16. `cut-review` — 成片审阅
 * **市场参照**：Frame.io / SyncSketch 评论面板 + 画面打点 + 时间线 marker
 * **用户故事**：审成片时停在某一帧写意见，默认「跟随片段」——批注挂在片段上，二次剪辑移动/裁剪/分割时位置自动跟着走；也可以选「时间点」标在绝对帧（ripple 编辑由宿主平移）。可在主 Viewer 画面上点选落点，当前帧显示带编号的圆点并与意见卡片联动；宽屏双栏、窄屏单列，头部有处理进度条，支持 全部/待处理/已处理 筛选、关键词搜索、跳转、标记已处理、移到播放头、删除；`↑/↓` 上下条意见、`N` 写意见。
-* **AI 可读**：直接写原生时间线 marker（note 前缀 `【成片审阅·待处理/已处理】`，可选 `#pin=x,y` 画面位置，id 前缀 `cut-review:`），内置 Agent 用 `manage_markers` / `preview_timeline` 就能读、改状态、改位置、删除。
-* **能力范围**：`workspace.panels`、`viewer.overlay`、`selection`、`playback.editor`、`project.update`（原生 timeline/item marker）、`typert`
+* **AI 可读**：直接写原生时间线 marker，note 为自描述「审阅v3」结构（`对象=成片时间线(timelineId,名称)｜位置=时间线帧f(时间码@fps)｜锚点=跟随片段(itemId,名称)/时间点(...)｜标注=点/矩形框(x,y[,w,h])｜标注说明=坐标定义｜分类=...｜内容=...｜状态更新=...`，id 前缀 `cut-review:`）；新版也支持主 Viewer 矩形画框与分类，并支持「交给 AI 修改 (N)」把待处理批注与回写规则打包给 ChatCut AI（`ctx.sessions`）；旧 `#pin=x,y` 批注兼容。
+* **能力范围**：`workspace.panels`、`viewer.overlay`、`selection`、`playback.editor`、`ctx.sessions`（交给 AI 修改）、`project.update`（原生 timeline/item marker）、`typert`
 
 ### 17. `asset-review` — 素材审阅
 * **市场参照**：Frame.io / SyncSketch 逐帧审阅 + Lightroom/Prelude 素材过片
 * **用户故事**：响应式三栏/两栏/单列布局：素材卡片列表（缩略图、时长、状态与待处理角标）选素材，面板内独立 `Player` 预览播放/逐帧/拖动；可暂停在某一帧写批注并「在画面上点位置」落点（画面显示编号圆点、进度条显示意见点），也可勾选「整条素材」写不绑定帧的意见；意见栏带进度条、状态筛选、关键词搜索、点击跳帧、标记已处理/删除；快捷键 空格播放、`←/→` 逐帧、`↑/↓` 上下条意见、`N` 写意见。意见绑定到素材 + 源帧，同一素材被剪多次、用在多条时间线共用；有未处理意见的片段在时间线显示「素审 N」小标。
-* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，`startFrame` = 源素材帧，note 形如 `【素材审阅·待处理】@00:05.12 #pin=0.48,0.62 正文` 或整条素材不带 `@时间码`，id 形如 `asset-review:<assetId>:f154:<uuid>`）；`preview_timeline` 返回 `scope: "asset"` 条目（带 `assetId`、`startFrame`、`note`），`manage_markers` 也可读。
-* **能力范围**：`workspace.panels`、`timeline.item.overlay`、`playback.Player`（独立素材预览）、`selection`、`project.update`（原生 asset marker）、Host `assets.readFrames`（缩略图）、`typert`
+* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，`startFrame` = 源素材帧），note 为自描述「审阅v3」结构（`对象=素材(assetId,名称)｜位置=源帧f(时间码@fps)/整条素材｜标注=点/矩形框(x,y[,w,h])｜标注说明=坐标定义｜分类=...｜内容=...｜状态更新=...`，id 形如 `asset-review:<assetId>:f154:<uuid>`）；新版支持画面矩形画框、分类与「交给 AI 修改 (N)」（`ctx.sessions`），`preview_timeline` 返回 `scope: "asset"` 条目，`manage_markers` 也可读；旧 `#pin/#box` 批注兼容。
+* **能力范围**：`workspace.panels`、`timeline.item.overlay`、`playback.Player`（独立素材预览）、`selection`、`ctx.sessions`（交给 AI 修改）、`project.update`（原生 asset marker）、Host `assets.readFrames`（缩略图）、`typert`
 
 > 说明：本仓库同时保留/新增完整可运行探针，但定位与既有 `frame-review` 审片批注重复的「审片意见台」未纳入本轮提交；新增插件均只使用公开插件契约，未修改 ChatCut 宿主代码。
 > 新审阅拆分：人工审阅按对象拆为 `asset-review`（素材，原生 asset marker）与 `cut-review`（成片，原生时间线/片段 marker）；旧的 `frame-review`（画面坐标气泡 + 私有存储）与 `live-logger`（热键场记事件流）保留作契约探针。

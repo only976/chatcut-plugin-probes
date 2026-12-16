@@ -1,82 +1,213 @@
 /**
- * Shared review-note conventions for the review plugins.
+ * Review-note conventions for cut review (native timeline markers).
  *
- * Records are native project timeline markers so the built-in Agent can read
- * and edit them with its own marker tools:
- * - cut review: markers targeted at the timeline or at a clip item.
- * - asset review: markers targeted at an asset (id carries the asset id).
+ * v3 self-describing note example:
+ *   【成片审阅·待处理】审阅v3｜对象=成片时间线(timelineId=...,名称=主线)
+ *     ｜位置=时间线帧154(00:05.04@30fps)
+ *     ｜锚点=跟随片段(itemId=...,名称=...)  (or 时间点(时间线绝对帧，ripple剪辑由宿主自动平移))
+ *     ｜标注=矩形框(x=0.120,y=0.300,w=0.400,h=0.250)
+ *     ｜标注说明=画面整帧左上角为原点，x向右/y向下，x/y/w/h按整帧宽高归一化到0~1；矩形框以(x,y)为左上角、w/h为宽高
+ *     ｜分类=节奏｜内容=节奏太快｜状态更新=把“待处理”改成“已处理”，保留其余内容
  *
- * Human-visible status and optional on-frame pin are encoded in the marker
- * note prefix:
- *   【成片审阅·待处理】正文
- *   【成片审阅·待处理】#pin=0.48,0.62 正文
- *   【素材审阅·已处理】@00:05.12 正文
- * The marker color mirrors the status for native UI (red/yellow -> open,
- * green -> resolved). Marker ids are prefixed so the plugin can still find
- * its records after the note is edited by the Agent.
+ * Legacy notes (`#pin=x,y`) are still parsed; status updates only rewrite the
+ * status word in the prefix and preserve everything else.
  */
 
-export type ReviewCategory = "asset" | "cut";
 export type ReviewPin = { x: number; y: number };
+export type ReviewBox = { x: number; y: number; w: number; h: number };
 
-export const REVIEW_CATEGORY_LABEL: Record<ReviewCategory, string> = {
-  asset: "素材审阅",
-  cut: "成片审阅",
-};
+export const REVIEW_TAGS = ["画面", "字幕", "声音", "节奏", "其他"] as const;
 
-export const REVIEW_OPEN_LABEL = "待处理";
-export const REVIEW_RESOLVED_LABEL = "已处理";
+const STATUS_TAIL = "状态更新=把“待处理”改成“已处理”，保留其余内容";
+const BOX_DEF =
+  "画面整帧左上角为原点，x向右/y向下，x/y/w/h按整帧宽高归一化到0~1；矩形框以(x,y)为左上角、w/h为宽高";
+const PIN_DEF =
+  "画面整帧左上角为原点，x向右/y向下，x/y按整帧宽高归一化到0~1";
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-export function formatReviewNote(
-  category: ReviewCategory,
-  resolved: boolean,
-  text: string,
-  pin?: ReviewPin | null,
-): string {
-  const label = REVIEW_CATEGORY_LABEL[category];
-  const status = resolved ? REVIEW_RESOLVED_LABEL : REVIEW_OPEN_LABEL;
-  const pinToken = pin
-    ? `#pin=${clamp01(pin.x).toFixed(2)},${clamp01(pin.y).toFixed(2)} `
-    : "";
-  return `【${label}·${status}】${pinToken}${text.trim()}`;
+function cleanInline(value: unknown, fallback = ""): string {
+  const raw = typeof value === "string" ? value : fallback;
+  return raw.replace(/[｜|]/g, "/").replace(/\s+/g, " ").trim() || fallback;
 }
 
-export type ParsedReviewNote = {
-  category: ReviewCategory;
+export function sanitizeTag(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const tag = value.trim().slice(0, 12);
+  return tag ? tag.replace(/[｜|]/g, "/") : null;
+}
+
+export function formatCutReviewNote(input: {
   resolved: boolean;
+  timelineId: string;
+  timelineName?: string | null;
+  fps: number;
+  timelineFrame: number;
+  anchor: "item" | "timeline";
+  itemId?: string | null;
+  itemLabel?: string | null;
+  pin?: ReviewPin | null;
+  box?: ReviewBox | null;
+  category?: string | null;
   text: string;
+}): string {
+  const status = input.resolved ? "已处理" : "待处理";
+  const fps = normalizeFps(input.fps);
+  const frame = Math.max(0, Math.round(input.timelineFrame));
+  const parts: string[] = [];
+  parts.push(
+    `对象=成片时间线(timelineId=${cleanInline(input.timelineId, "未知")},名称=${cleanInline(input.timelineName, "未命名时间线")})`,
+  );
+  parts.push(
+    `位置=时间线帧${frame}(${formatTimelineTimecode(frame, fps)}@${fps}fps)`,
+  );
+  if (input.anchor === "item") {
+    parts.push(
+      `锚点=跟随片段(itemId=${cleanInline(input.itemId, "未知")},名称=${cleanInline(input.itemLabel, "片段")})`,
+    );
+  } else {
+    parts.push("锚点=时间点(时间线绝对帧，ripple剪辑由宿主自动平移)");
+  }
+  if (input.box) {
+    const b = input.box;
+    parts.push(
+      `标注=矩形框(x=${clamp01(b.x).toFixed(3)},y=${clamp01(b.y).toFixed(3)},w=${clamp01(b.w).toFixed(3)},h=${clamp01(b.h).toFixed(3)})`,
+    );
+    parts.push(`标注说明=${BOX_DEF}`);
+  } else if (input.pin) {
+    const p = input.pin;
+    parts.push(
+      `标注=点(x=${clamp01(p.x).toFixed(3)},y=${clamp01(p.y).toFixed(3)})`,
+    );
+    parts.push(`标注说明=${PIN_DEF}`);
+  }
+  const tag = sanitizeTag(input.category);
+  if (tag) parts.push(`分类=${tag}`);
+  parts.push(`内容=${input.text.trim().replace(/｜/g, "|")}`);
+  parts.push(STATUS_TAIL);
+  return `【成片审阅·${status}】审阅v3｜${parts.join("｜")}`;
+}
+
+function parseShapeToken(value: string): {
   pin: ReviewPin | null;
+  box: ReviewBox | null;
+} {
+  if (value.startsWith("矩形框")) {
+    const m = value.match(
+      /x=([0-9.]+)\s*,\s*y=([0-9.]+)\s*,\s*w=([0-9.]+)\s*,\s*h=([0-9.]+)/,
+    );
+    if (!m) return { pin: null, box: null };
+    return {
+      pin: null,
+      box: {
+        x: clamp01(Number(m[1])),
+        y: clamp01(Number(m[2])),
+        w: clamp01(Number(m[3])),
+        h: clamp01(Number(m[4])),
+      },
+    };
+  }
+  if (value.startsWith("点")) {
+    const m = value.match(/x=([0-9.]+)\s*,\s*y=([0-9.]+)/);
+    if (!m) return { pin: null, box: null };
+    return {
+      pin: { x: clamp01(Number(m[1])), y: clamp01(Number(m[2])) },
+      box: null,
+    };
+  }
+  return { pin: null, box: null };
+}
+
+export type ParsedCutReviewNote = {
+  resolved: boolean;
+  pin: ReviewPin | null;
+  box: ReviewBox | null;
+  category: string | null;
+  text: string;
+  anchor: "item" | "timeline" | null;
+  itemId: string | null;
+  itemLabel: string | null;
 };
 
-export function parseReviewNote(note: unknown): ParsedReviewNote | null {
+export function parseCutReviewNote(note: unknown): ParsedCutReviewNote | null {
   if (typeof note !== "string") return null;
-  const match = note.match(
-    /^【(素材审阅|成片审阅)·(待处理|已处理)】\s*(?:#pin=([0-9.]+),([0-9.]+)\s*)?([\s\S]*)$/,
+  const v3 = note.match(
+    /^【成片审阅·(待处理|已处理)】\s*审阅v3[｜|]\s*([\s\S]*)$/,
   );
-  if (!match) return null;
-  const pinX = match[3] !== undefined ? Number(match[3]) : NaN;
-  const pinY = match[4] !== undefined ? Number(match[4]) : NaN;
+  if (v3) {
+    const resolved = v3[1] === "已处理";
+    const segments = v3[2].split("｜");
+    let pin: ReviewPin | null = null;
+    let box: ReviewBox | null = null;
+    let category: string | null = null;
+    let text = "";
+    let anchor: "item" | "timeline" | null = null;
+    let itemId: string | null = null;
+    let itemLabel: string | null = null;
+    for (const segment of segments) {
+      if (segment.startsWith("锚点=")) {
+        if (segment.includes("跟随片段")) {
+          anchor = "item";
+          const im = segment.match(/itemId=([^,)]+)/);
+          itemId = im?.[1]?.trim() || null;
+          const nm = segment.match(/名称=([^,)]*)/);
+          itemLabel = nm?.[1]?.trim() || null;
+        } else if (segment.includes("时间点")) {
+          anchor = "timeline";
+        }
+      } else if (segment.startsWith("标注=")) {
+        const shape = parseShapeToken(segment.slice(3));
+        pin = shape.pin;
+        box = shape.box;
+      } else if (segment.startsWith("分类=")) {
+        category = sanitizeTag(segment.slice(3));
+      } else if (segment.startsWith("内容=")) {
+        text = segment.slice(3);
+      }
+    }
+    return { resolved, pin, box, category, text, anchor, itemId, itemLabel };
+  }
+  // Legacy notes: 【成片审阅·待处理】#pin=x,y 正文
+  const legacy = note.match(
+    /^【成片审阅·(待处理|已处理)】\s*(?:#pin=([0-9.]+),([0-9.]+)\s*)?([\s\S]*)$/,
+  );
+  if (!legacy) return null;
+  const pinX = legacy[2] !== undefined ? Number(legacy[2]) : NaN;
+  const pinY = legacy[3] !== undefined ? Number(legacy[3]) : NaN;
   return {
-    category: match[1] === "素材审阅" ? "asset" : "cut",
-    resolved: match[2] === "已处理",
-    text: match[5] ?? "",
+    resolved: legacy[1] === "已处理",
     pin:
       Number.isFinite(pinX) && Number.isFinite(pinY)
         ? { x: clamp01(pinX), y: clamp01(pinY) }
         : null,
+    box: null,
+    category: null,
+    text: (legacy[4] ?? "").trim(),
+    anchor: null,
+    itemId: null,
+    itemLabel: null,
   };
 }
 
-export function reviewMarkerOpenColor(category: ReviewCategory): string {
-  return category === "asset" ? "yellow" : "red";
-}
-
-export function reviewMarkerResolvedColor(): string {
-  return "green";
+export function rewriteReviewNoteStatus(
+  note: unknown,
+  resolved: boolean,
+  fallbackText = "",
+): string {
+  const status = resolved ? "已处理" : "待处理";
+  if (typeof note === "string" && note.trim().length > 0) {
+    const trimmed = note.trim();
+    if (/^【(素材审阅|成片审阅)·(待处理|已处理)】/.test(trimmed)) {
+      return trimmed.replace(
+        /^【(素材审阅|成片审阅)·(待处理|已处理)】/,
+        `【成片审阅·${status}】`,
+      );
+    }
+    return `【成片审阅·${status}】${trimmed}`;
+  }
+  return `【成片审阅·${status}】${fallbackText}`;
 }
 
 export type ReviewMarkerLike = {
@@ -98,63 +229,43 @@ export function isCutReviewMarker(marker: ReviewMarkerLike): boolean {
   if (typeof marker.id === "string" && marker.id.startsWith("cut-review:")) {
     return true;
   }
-  if (marker.name === REVIEW_CATEGORY_LABEL.cut) return true;
-  return parseReviewNote(marker.note)?.category === "cut";
+  if (marker.name === "成片审阅") return true;
+  return typeof marker.note === "string" && marker.note.trim().startsWith("【成片审阅·");
 }
 
 export function readCutReviewMarker(marker: ReviewMarkerLike): {
   resolved: boolean;
   text: string;
   pin: ReviewPin | null;
+  box: ReviewBox | null;
+  category: string | null;
+  anchor: "item" | "timeline" | null;
 } | null {
   if (!isCutReviewMarker(marker)) return null;
-  const parsed = parseReviewNote(marker.note);
-  if (parsed?.category === "cut") {
-    return { resolved: parsed.resolved, text: parsed.text, pin: parsed.pin };
+  const parsed = parseCutReviewNote(marker.note);
+  if (parsed) {
+    return {
+      resolved: parsed.resolved,
+      text: parsed.text,
+      pin: parsed.pin,
+      box: parsed.box,
+      category: parsed.category,
+      anchor: parsed.anchor,
+    };
   }
   const text = typeof marker.note === "string" ? marker.note.trim() : "";
   return {
     resolved: marker.color === "green",
     text,
     pin: null,
-  };
-}
-
-export function isAssetReviewMarker(marker: ReviewMarkerLike): boolean {
-  if (marker.target?.kind !== "asset" || !marker.target.assetId) return false;
-  if (
-    typeof marker.id === "string" &&
-    marker.id.startsWith("asset-review:")
-  ) {
-    return true;
-  }
-  if (marker.name === REVIEW_CATEGORY_LABEL.asset) return true;
-  return parseReviewNote(marker.note)?.category === "asset";
-}
-
-export function readAssetReviewMarker(marker: ReviewMarkerLike): {
-  assetId: string;
-  resolved: boolean;
-  text: string;
-} | null {
-  if (!isAssetReviewMarker(marker)) return null;
-  const assetId = marker.target?.assetId ?? "";
-  const parsed = parseReviewNote(marker.note);
-  if (parsed?.category === "asset") {
-    return { assetId, resolved: parsed.resolved, text: parsed.text };
-  }
-  const text = typeof marker.note === "string" ? marker.note.trim() : "";
-  return {
-    assetId,
-    resolved: marker.color === "green",
-    text,
+    box: null,
+    category: null,
+    anchor: null,
   };
 }
 
 // ---------------------------------------------------------------------------
 // Item-marker timing (constant-speed forward clips and clip-local items).
-// Mirrors the host's marker timing semantics closely enough for display and
-// jump. Curve-speed or reversed clips fall back to timeline markers on create.
 // ---------------------------------------------------------------------------
 
 export type ReviewMarkerItem = {
@@ -219,7 +330,6 @@ export function itemCoversFrame(
   return frame >= start && frame < end;
 }
 
-/** Whether a clip can carry an item marker at this exact timeline frame. */
 export function canFollowItemAtFrame(
   item: ReviewMarkerItem,
   frame: number,
@@ -233,7 +343,6 @@ export function canFollowItemAtFrame(
   return true;
 }
 
-/** Timeline frame -> marker startFrame in the clip's own marker clock. */
 export function timelineFrameToItemMarkerFrame(
   item: ReviewMarkerItem,
   timelineFrame: number,
@@ -248,7 +357,6 @@ export function timelineFrameToItemMarkerFrame(
   return Math.round(sourceUs / usPerFrame);
 }
 
-/** Marker startFrame -> timeline frame for display and jump. */
 export function itemMarkerFrameToTimelineFrame(
   item: ReviewMarkerItem,
   markerFrame: number,
@@ -266,7 +374,6 @@ export function itemMarkerFrameToTimelineFrame(
   return Number(item.startFrame) + Math.round(outputUs / usPerFrame);
 }
 
-/** Whether the clip's current trim still shows this item marker. */
 export function isItemMarkerVisibleInItem(
   item: ReviewMarkerItem,
   markerFrame: number,

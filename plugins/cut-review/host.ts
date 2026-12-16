@@ -3,14 +3,13 @@ import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import type { PluginHostContext } from "@chatcut/plugin";
 import {
-  REVIEW_CATEGORY_LABEL,
   canFollowItemAtFrame,
-  formatReviewNote,
+  formatCutReviewNote,
   itemMarkerFrameToTimelineFrame,
   normalizeFps,
   readCutReviewMarker,
-  reviewMarkerOpenColor,
-  reviewMarkerResolvedColor,
+  rewriteReviewNoteStatus,
+  sanitizeTag,
   timelineFrameToItemMarkerFrame,
   type ReviewMarkerItem,
 } from "./review-shared";
@@ -58,10 +57,20 @@ function timelineOf(draft: any, timelineId: unknown) {
   if (!timeline) throw new Error("时间线不存在");
   return timeline as {
     id: string;
+    name?: string;
     markers?: DraftMarker[];
-    items?: Record<string, ReviewMarkerItem>;
+    items?: Record<string, ReviewMarkerItem & { assetId?: string }>;
     videoTracks?: { items?: string[] }[];
   };
+}
+
+function itemLabelOf(draft: any, item: any, itemId: string): string {
+  const asset = item?.assetId ? draft.assets?.[item.assetId] : undefined;
+  const assetName = asset?.name ?? asset?.filename;
+  if (typeof assetName === "string" && assetName.trim()) {
+    return assetName.trim();
+  }
+  return item?.type ? String(item.type) : itemId;
 }
 
 export class CutReviewService extends TypertRemoteService {
@@ -109,42 +118,63 @@ export class CutReviewService extends TypertRemoteService {
     anchor: "item" | "timeline";
     itemId?: string | null;
     pin?: { x: number; y: number } | null;
+    box?: { x: number; y: number; w: number; h: number } | null;
+    category?: string | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
     anchorKind: "item" | "timeline";
     startFrame: number;
     hasPin: boolean;
+    hasBox: boolean;
   }> {
     const text = assertText(input.text);
     const frame = assertFrame(input.frame, "播放头帧位置");
+    const clamp = (v: number) => Math.max(0, Math.min(1, v));
     const pin =
       input.pin &&
       Number.isFinite(Number(input.pin.x)) &&
       Number.isFinite(Number(input.pin.y))
         ? {
-            x: Math.max(0, Math.min(1, Number(input.pin.x))),
-            y: Math.max(0, Math.min(1, Number(input.pin.y))),
+            x: clamp(Number(input.pin.x)),
+            y: clamp(Number(input.pin.y)),
           }
         : null;
+    const box =
+      input.box &&
+      [input.box.x, input.box.y, input.box.w, input.box.h].every((value) =>
+        Number.isFinite(Number(value)),
+      )
+        ? {
+            x: clamp(Number(input.box.x)),
+            y: clamp(Number(input.box.y)),
+            w: clamp(Number(input.box.w)),
+            h: clamp(Number(input.box.h)),
+          }
+        : null;
+    const category = sanitizeTag(input.category);
     return this.mutate((draft) => {
       const timeline = timelineOf(draft, input.timelineId);
       const fps = normalizeFps(draft.frameRate);
       let target: DraftMarker["target"] = { kind: "timeline" };
       let startFrame = frame;
       let anchorKind: "item" | "timeline" = "timeline";
+      let itemLabel: string | null = null;
+      let resolvedItemId: string | null = null;
 
       if (input.anchor === "item") {
         const itemId = input.itemId ?? null;
         if (itemId) {
           const item = timeline.items?.[itemId];
           if (!item) throw new Error("所选片段不存在");
-          if (canFollowItemAtFrame(item, frame)) {
+          if (canFollowItemAtFrame(item, frame, fps)) {
             const itemFrame = timelineFrameToItemMarkerFrame(item, frame, fps);
             if (Number.isFinite(itemFrame) && itemFrame >= 0) {
               target = { kind: "item", itemId };
               startFrame = itemFrame;
               anchorKind = "item";
+              resolvedItemId = itemId;
+              itemLabel = itemLabelOf(draft, item, itemId);
             }
           }
         }
@@ -152,9 +182,22 @@ export class CutReviewService extends TypertRemoteService {
 
       const marker: DraftMarker = {
         id: `cut-review:${randomUUID()}`,
-        name: REVIEW_CATEGORY_LABEL.cut,
-        note: formatReviewNote("cut", false, text, pin),
-        color: reviewMarkerOpenColor("cut"),
+        name: "成片审阅",
+        note: formatCutReviewNote({
+          resolved: false,
+          timelineId: timeline.id,
+          timelineName: timeline.name || "未命名时间线",
+          fps,
+          timelineFrame: frame,
+          anchor: anchorKind,
+          itemId: resolvedItemId,
+          itemLabel,
+          pin: box ? null : pin,
+          box,
+          category,
+          text,
+        }),
+        color: "red",
         startFrame,
         durationFrames: 0,
         target,
@@ -165,7 +208,8 @@ export class CutReviewService extends TypertRemoteService {
         markerId: marker.id,
         anchorKind,
         startFrame,
-        hasPin: Boolean(pin),
+        hasPin: Boolean(pin && !box),
+        hasBox: Boolean(box),
       };
     });
   }
@@ -189,13 +233,11 @@ export class CutReviewService extends TypertRemoteService {
       const view = readCutReviewMarker(current);
       if (!view) throw new Error("该标记不是成片审阅批注");
       const resolved = Boolean(input.resolved);
-      const note = formatReviewNote("cut", resolved, view.text, view.pin);
-      const color = resolved
-        ? reviewMarkerResolvedColor()
-        : reviewMarkerOpenColor("cut");
+      const note = rewriteReviewNoteStatus(current.note, resolved, view.text);
+      const color = resolved ? "green" : "red";
       markers[index] = {
         ...current,
-        name: current.name ?? REVIEW_CATEGORY_LABEL.cut,
+        name: current.name ?? "成片审阅",
         note,
         color,
       };
@@ -225,8 +267,10 @@ export class CutReviewService extends TypertRemoteService {
       if (current.target.kind === "item") {
         const item = timeline.items?.[current.target.itemId];
         if (!item) throw new Error("批注所属片段不存在");
-        if (!canFollowItemAtFrame(item, frame)) {
-          throw new Error("请把播放头移到批注所属片段范围内（带变速曲线或倒放的片段暂不支持移动）");
+        if (!canFollowItemAtFrame(item, frame, fps)) {
+          throw new Error(
+            "请把播放头移到批注所属片段范围内（带变速曲线或倒放的片段暂不支持移动）",
+          );
         }
         startFrame = timelineFrameToItemMarkerFrame(item, frame, fps);
         timelineFrame = itemMarkerFrameToTimelineFrame(item, startFrame, fps);

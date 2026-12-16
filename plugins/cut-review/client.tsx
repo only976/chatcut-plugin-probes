@@ -21,6 +21,8 @@ import {
   itemMarkerFrameToTimelineFrame,
   normalizeFps,
   readCutReviewMarker,
+  REVIEW_TAGS,
+  type ReviewBox,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
   type ReviewPin,
@@ -60,14 +62,19 @@ type CutReviewItem = {
   hidden: boolean;
   itemLabel: string;
   pin: ReviewPin | null;
+  box: ReviewBox | null;
+  category: string | null;
 };
 
 type CutPendingPin = ReviewPin & { frame: number };
+type CutPendingBox = ReviewBox & { frame: number };
 
 type CutStoreState = {
   selectedId: string | null;
   pinMode: boolean;
   pendingPin: CutPendingPin | null;
+  boxMode: boolean;
+  pendingBox: CutPendingBox | null;
 };
 
 function timelineOf(
@@ -132,6 +139,8 @@ function readCutItems(
         hidden: !isItemMarkerVisibleInItem(item, rawFrame, fps),
         itemLabel: asset?.name || item.type || "片段",
         pin: view.pin,
+        box: view.box,
+        category: view.category,
       });
     } else if (target.kind === "timeline") {
       items.push({
@@ -144,6 +153,8 @@ function readCutItems(
         hidden: false,
         itemLabel: "",
         pin: view.pin,
+        box: view.box,
+        category: view.category,
       });
     }
   }
@@ -190,6 +201,13 @@ export function apply(ctx: PluginClientContext) {
     已标位置: "已标位置",
     重选位置: "重选位置",
     点击画面选择位置: "点击画面选择批注位置",
+    在画面上画框: "在画面上画框",
+    已画框: "已画框",
+    重画框: "重画框",
+    画框提示: "在画面上按住拖拽画框",
+    已框选区域: "已框选区域 · 写意见后提交",
+    分类: "分类",
+    整条素材: "整条素材",
     含位置: "含位置",
     搜索: "搜索意见…",
     无匹配: "没有匹配的意见。",
@@ -222,6 +240,8 @@ export function apply(ctx: PluginClientContext) {
     selectedId: null,
     pinMode: false,
     pendingPin: null,
+    boxMode: false,
+    pendingBox: null,
   };
   const storeListeners = new Set<() => void>();
   const subscribeStore = (listener: () => void) => {
@@ -262,6 +282,7 @@ export function apply(ctx: PluginClientContext) {
     const playFrame = Math.max(0, Math.round(Number(editorSnap.frame) || 0));
 
     const [text, setText] = useState("");
+    const [category, setCategory] = useState("");
     const [anchor, setAnchor] = useState<"item" | "timeline">("item");
     const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
     const [search, setSearch] = useState("");
@@ -297,7 +318,15 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       setStatus(null);
       setError(null);
-      setStore({ selectedId: null, pinMode: false, pendingPin: null });
+      setText("");
+      setCategory("");
+      setStore({
+        selectedId: null,
+        pinMode: false,
+        pendingPin: null,
+        boxMode: false,
+        pendingBox: null,
+      });
     }, [timelineId]);
 
     // A pin belongs to the frame where it was placed; moving the playhead
@@ -306,13 +335,25 @@ export function apply(ctx: PluginClientContext) {
       if (cut.pendingPin && cut.pendingPin.frame !== playFrame) {
         setStore({ pendingPin: null });
       }
-    }, [playFrame, cut.pendingPin?.frame]);
+      if (cut.pendingBox && cut.pendingBox.frame !== playFrame) {
+        setStore({ pendingBox: null });
+      }
+    }, [playFrame, cut.pendingPin?.frame, cut.pendingBox?.frame]);
 
     useEffect(() => {
-      if (cut.pendingPin) {
+      if (cut.pendingPin || cut.pendingBox) {
         setTimeout(() => composerRef.current?.focus(), 0);
       }
-    }, [cut.pendingPin?.frame, cut.pendingPin?.x, cut.pendingPin?.y]);
+    }, [
+      cut.pendingPin?.frame,
+      cut.pendingPin?.x,
+      cut.pendingPin?.y,
+      cut.pendingBox?.frame,
+      cut.pendingBox?.x,
+      cut.pendingBox?.y,
+      cut.pendingBox?.w,
+      cut.pendingBox?.h,
+    ]);
 
     const items = readCutItems(snap, timelineId, fps);
     const noteNumber = new Map<string, number>();
@@ -371,7 +412,7 @@ export function apply(ctx: PluginClientContext) {
       : null;
 
     function selectItem(item: CutReviewItem, seek = true) {
-      setStore({ selectedId: item.markerId, pinMode: false });
+      setStore({ selectedId: item.markerId, pinMode: false, boxMode: false });
       if (seek && !item.hidden) {
         void playback!.editor.seek(item.frame as never);
       }
@@ -435,7 +476,18 @@ export function apply(ctx: PluginClientContext) {
         return;
       }
       if (editorSnap.playing) void playback!.editor.pause();
-      setStore({ pinMode: true, pendingPin: null });
+      setStore({ pinMode: true, pendingPin: null, boxMode: false, pendingBox: null });
+      setStatus(null);
+      setError(null);
+    }
+
+    function toggleBoxMode() {
+      if (cut.boxMode || cut.pendingBox) {
+        setStore({ boxMode: false, pendingBox: null });
+        return;
+      }
+      if (editorSnap.playing) void playback!.editor.pause();
+      setStore({ boxMode: true, pendingBox: null, pinMode: false, pendingPin: null });
       setStatus(null);
       setError(null);
     }
@@ -453,18 +505,31 @@ export function apply(ctx: PluginClientContext) {
           text: trimmed,
           anchor,
           itemId: anchor === "item" ? (follow?.itemId ?? null) : null,
-          pin: cut.pendingPin
-            ? { x: cut.pendingPin.x, y: cut.pendingPin.y }
+          pin:
+            cut.pendingBox || !cut.pendingPin
+              ? null
+              : { x: cut.pendingPin.x, y: cut.pendingPin.y },
+          box: cut.pendingBox
+            ? {
+                x: cut.pendingBox.x,
+                y: cut.pendingBox.y,
+                w: cut.pendingBox.w,
+                h: cut.pendingBox.h,
+              }
             : null,
+          category: category || null,
         });
         if (!res.ok) {
           setError(res.error.message);
           return;
         }
         setText("");
+        setCategory("");
         setStore({
           pendingPin: null,
           pinMode: false,
+          pendingBox: null,
+          boxMode: false,
           selectedId: res.value.markerId,
         });
         setStatus(
@@ -564,10 +629,16 @@ export function apply(ctx: PluginClientContext) {
         );
         if (item.pin) {
           parts.push(
-            `画面位置 pin=(${item.pin.x.toFixed(2)}, ${item.pin.y.toFixed(2)})（归一化坐标，左上角为原点）`,
+            `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})（定义：x/y 为画面整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1）`,
+          );
+        }
+        if (item.box) {
+          parts.push(
+            `画面矩形框 box=(x=${item.box.x.toFixed(2)}, y=${item.box.y.toFixed(2)}, w=${item.box.w.toFixed(2)}, h=${item.box.h.toFixed(2)})（定义：整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1；(x,y) 是矩形框左上角，w/h 是框的宽高；只修改框内区域）`,
           );
         }
         if (item.hidden) parts.push("（当前片段裁剪/变速后该批注位置不可见）");
+        if (item.category) parts.push(`分类：${item.category}`);
         parts.push(`内容：${item.text || "（无文字）"}`);
         parts.push(`markerId=${item.markerId}`);
         lines.push(parts.join(" "));
@@ -577,7 +648,7 @@ export function apply(ctx: PluginClientContext) {
         "执行要求：",
         "1. 用原生工具查看当前时间线与 markers，定位每条批注对应画面（跟随片段的 marker 会随片段移动/裁剪；如批注在当前片段上不可见，请说明）。",
         "2. 按每条批注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除 marker。",
-        "3. 修改完成后用 manage_markers update 把对应 marker 的 note 前缀「【成片审阅·待处理】」改为「【成片审阅·已处理】」，保留 #pin=… 与正文不变；marker 颜色同步改为 green。",
+        "3. 每条批注的 marker note 是自描述结构：「【成片审阅·待处理】审阅v3｜对象=成片时间线(timelineId,名称)｜位置=时间线帧f(时间码@fps)｜锚点=跟随片段(itemId,名称) 或 时间点(...)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「#pin=x,y」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【成片审阅·已处理】），其余字段（对象/位置/锚点/标注/标注说明/分类/内容，或旧格式的 #pin 与正文）保持原样，marker 颜色同步改为 green。",
         "4. 完成后用中文逐条汇报处理结果。",
       );
       return lines.join("\n");
@@ -786,12 +857,38 @@ export function apply(ctx: PluginClientContext) {
               ? `◎ ${t("已标位置")} · ${t("重选位置")}`
               : `◎ ${t("在画面上点位置")}`}
           </Button>
-          <span className="text-text-tertiary text-[10px]">
+          <Button
+            onClick={toggleBoxMode}
+            size="compact"
+            variant={cut.boxMode || cut.pendingBox ? "secondary" : "ghost"}
+          >
+            {cut.pendingBox
+              ? `▭ ${t("已画框")} · ${t("重画框")}`
+              : `▭ ${t("在画面上画框")}`}
+          </Button>
+          <select
+            aria-label={t("分类")}
+            className="border-divider-strong bg-background text-text-primary rounded-control h-6 border px-1 text-[11px]"
+            onChange={(event) => setCategory(event.target.value)}
+            value={category}
+          >
+            <option value="">{t("分类")}…</option>
+            {REVIEW_TAGS.map((tag) => (
+              <option key={tag} value={tag}>
+                {tag}
+              </option>
+            ))}
+          </select>
+          <span className="text-text-tertiary min-w-0 flex-1 truncate text-[10px]">
             {cut.pinMode
               ? t("点击画面选择位置")
-              : cut.pendingPin
-                ? `${t("已标画面位置")} · ${formatTimelineTimecode(cut.pendingPin.frame, fps)}`
-                : t("当前时间线")}
+              : cut.boxMode
+                ? t("画框提示")
+                : cut.pendingPin
+                  ? `${t("已标画面位置")} · ${formatTimelineTimecode(cut.pendingPin.frame, fps)}`
+                  : cut.pendingBox
+                    ? t("已框选区域")
+                    : t("当前时间线")}
           </span>
           <Button
             className="ml-auto"
@@ -886,11 +983,14 @@ export function apply(ctx: PluginClientContext) {
                           ? `${t("跟随片段")}${item.itemLabel ? `：${item.itemLabel}` : ""}`
                           : t("时间点")}
                       </span>
-                      {item.pin && (
+                      {item.category && <span title={t("分类")}>{item.category}</span>}
+                      {item.box ? (
+                        <span title={t("已画框")}>▭ {t("已画框")}</span>
+                      ) : item.pin ? (
                         <span title={t("含位置")}>
                           ◎ {t("已标位置")}
                         </span>
-                      )}
+                      ) : null}
                       {item.hidden && (
                         <span>· {t("当前裁剪后不可见")}</span>
                       )}
@@ -1004,6 +1104,8 @@ export function apply(ctx: PluginClientContext) {
       project!.getSnapshot,
     ) as MemoryProjectModel;
     const cut = useSyncExternalStore(subscribeStore, getStore);
+    const [boxDraft, setBoxDraft] = useState<ReviewBox | null>(null);
+    const boxDragRef = useRef<{ sx: number; sy: number } | null>(null);
     const timelineId = snap.state.timelineId;
     const fps = normalizeFps(snap.frameRate);
     const items = readCutItems(snap, timelineId, fps);
@@ -1011,18 +1113,30 @@ export function apply(ctx: PluginClientContext) {
     items.forEach((item, idx) => noteNumber.set(item.markerId, idx + 1));
 
     const frame = Math.round(Number(props.frame) || 0);
-    const pins = items.filter(
-      (item) => item.pin && !item.hidden && item.frame === frame,
+    const overlays = items.filter(
+      (item) => (item.pin || item.box) && !item.hidden && item.frame === frame,
     );
-    const pending =
-      cut.pendingPin && cut.pendingPin.frame === frame
-        ? cut.pendingPin
-        : null;
+    const pendingPin =
+      cut.pendingPin && cut.pendingPin.frame === frame ? cut.pendingPin : null;
+    const pendingBox =
+      cut.pendingBox && cut.pendingBox.frame === frame ? cut.pendingBox : null;
     const u = Math.max(0.4, (Number(props.width) || 1920) / 1920);
     const pinSize = 34 * u;
     const pinFont = 16 * u;
+    const shapeColor = (resolved: boolean) =>
+      resolved ? "#10b981" : "#ef4444";
+    const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-    if (pins.length === 0 && !pending && !cut.pinMode) return null;
+    if (
+      overlays.length === 0 &&
+      !pendingPin &&
+      !pendingBox &&
+      !cut.pinMode &&
+      !cut.boxMode &&
+      !boxDraft
+    ) {
+      return null;
+    }
 
     return (
       <div
@@ -1033,11 +1147,72 @@ export function apply(ctx: PluginClientContext) {
           overflow: "hidden",
         }}
       >
-        {pins.map((item) => {
+        {overlays.map((item) => {
           const active = cut.selectedId === item.markerId;
+          const num = noteNumber.get(item.markerId);
+          const color = shapeColor(item.resolved);
+          if (item.box) {
+            const b = item.box;
+            return (
+              <button
+                aria-label={`${num ?? ""} ${item.text}`}
+                key={item.markerId}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setStore({ selectedId: item.markerId });
+                }}
+                style={{
+                  position: "absolute",
+                  left: `${b.x * 100}%`,
+                  top: `${b.y * 100}%`,
+                  width: `${b.w * 100}%`,
+                  height: `${b.h * 100}%`,
+                  padding: 0,
+                  boxSizing: "border-box",
+                  border: `${2.5 * u}px solid ${color}`,
+                  backgroundColor: item.resolved
+                    ? "rgba(16,185,129,0.12)"
+                    : "rgba(239,68,68,0.12)",
+                  borderRadius: 4 * u,
+                  pointerEvents: "auto",
+                  cursor: "pointer",
+                  zIndex: 5,
+                  boxShadow: active
+                    ? `0 0 0 ${3 * u}px rgba(59,130,246,0.95)`
+                    : `0 ${2 * u}px ${6 * u}px rgba(0,0,0,0.25)`,
+                  display: "block",
+                  textAlign: "left",
+                }}
+                title={`${item.resolved ? t("已处理") : t("待处理")} · ${formatTimelineTimecode(item.frame, fps)} · ${item.text}`}
+                type="button"
+              >
+                <span
+                  style={{
+                    position: "absolute",
+                    left: -2.5 * u,
+                    top: -2.5 * u,
+                    minWidth: pinSize * 0.8,
+                    height: pinSize * 0.8,
+                    padding: `0 ${4 * u}px`,
+                    borderRadius: 4 * u,
+                    backgroundColor: color,
+                    color: "#111111",
+                    fontSize: pinFont * 0.85,
+                    fontWeight: 800,
+                    lineHeight: `${pinSize * 0.8}px`,
+                    textAlign: "center",
+                    boxShadow: `0 ${1 * u}px ${3 * u}px rgba(0,0,0,0.3)`,
+                  }}
+                >
+                  {num}
+                </span>
+              </button>
+            );
+          }
+          const p = item.pin!;
           return (
             <button
-              aria-label={`${noteNumber.get(item.markerId) ?? ""} ${item.text}`}
+              aria-label={`${num ?? ""} ${item.text}`}
               key={item.markerId}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1045,15 +1220,15 @@ export function apply(ctx: PluginClientContext) {
               }}
               style={{
                 position: "absolute",
-                left: `${(item.pin?.x ?? 0.5) * 100}%`,
-                top: `${(item.pin?.y ?? 0.5) * 100}%`,
+                left: `${p.x * 100}%`,
+                top: `${p.y * 100}%`,
                 transform: "translate(-50%, -50%)",
                 width: pinSize,
                 height: pinSize,
                 padding: 0,
                 borderRadius: 999,
                 border: `${2 * u}px solid #ffffff`,
-                backgroundColor: item.resolved ? "#10b981" : "#ef4444",
+                backgroundColor: color,
                 color: "#111111",
                 fontSize: pinFont,
                 fontWeight: 800,
@@ -1071,16 +1246,16 @@ export function apply(ctx: PluginClientContext) {
               title={`${item.resolved ? t("已处理") : t("待处理")} · ${formatTimelineTimecode(item.frame, fps)} · ${item.text}`}
               type="button"
             >
-              {noteNumber.get(item.markerId)}
+              {num}
             </button>
           );
         })}
-        {pending && (
+        {pendingPin && (
           <div
             style={{
               position: "absolute",
-              left: `${pending.x * 100}%`,
-              top: `${pending.y * 100}%`,
+              left: `${pendingPin.x * 100}%`,
+              top: `${pendingPin.y * 100}%`,
               transform: "translate(-50%, -50%)",
               width: pinSize,
               height: pinSize,
@@ -1102,19 +1277,37 @@ export function apply(ctx: PluginClientContext) {
             +
           </div>
         )}
+        {(pendingBox || boxDraft) &&
+          (() => {
+            const b = pendingBox ?? boxDraft!;
+            return (
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${b.x * 100}%`,
+                  top: `${b.y * 100}%`,
+                  width: `${b.w * 100}%`,
+                  height: `${b.h * 100}%`,
+                  boxSizing: "border-box",
+                  border: `${2.5 * u}px ${boxDraft ? "dashed" : "solid"} #3b82f6`,
+                  backgroundColor: "rgba(59,130,246,0.14)",
+                  borderRadius: 4 * u,
+                  pointerEvents: "none",
+                  zIndex: 6,
+                  boxShadow: pendingBox
+                    ? `0 0 0 ${3 * u}px rgba(59,130,246,0.35)`
+                    : undefined,
+                }}
+              />
+            );
+          })()}
         {cut.pinMode && (
           <div
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               if (rect.width <= 0 || rect.height <= 0) return;
-              const x = Math.max(
-                0,
-                Math.min(1, (event.clientX - rect.left) / rect.width),
-              );
-              const y = Math.max(
-                0,
-                Math.min(1, (event.clientY - rect.top) / rect.height),
-              );
+              const x = clamp01((event.clientX - rect.left) / rect.width);
+              const y = clamp01((event.clientY - rect.top) / rect.height);
               setStore({
                 pendingPin: {
                   x: Math.round(x * 1000) / 1000,
@@ -1122,6 +1315,8 @@ export function apply(ctx: PluginClientContext) {
                   frame,
                 },
                 pinMode: false,
+                pendingBox: null,
+                boxMode: false,
               });
             }}
             style={{
@@ -1134,7 +1329,77 @@ export function apply(ctx: PluginClientContext) {
             title={t("点击画面选择位置")}
           />
         )}
-        {cut.pinMode && (
+        {cut.boxMode && (
+          <div
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const sx = clamp01((event.clientX - rect.left) / rect.width);
+              const sy = clamp01((event.clientY - rect.top) / rect.height);
+              boxDragRef.current = { sx, sy };
+              setBoxDraft({ x: sx, y: sy, w: 0, h: 0 });
+            }}
+            onPointerMove={(event) => {
+              const drag = boxDragRef.current;
+              if (!drag) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const ex = clamp01((event.clientX - rect.left) / rect.width);
+              const ey = clamp01((event.clientY - rect.top) / rect.height);
+              setBoxDraft({
+                x: Math.min(drag.sx, ex),
+                y: Math.min(drag.sy, ey),
+                w: Math.abs(ex - drag.sx),
+                h: Math.abs(ey - drag.sy),
+              });
+            }}
+            onPointerUp={(event) => {
+              const drag = boxDragRef.current;
+              if (!drag) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+              boxDragRef.current = null;
+              setBoxDraft(null);
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const ex = clamp01((event.clientX - rect.left) / rect.width);
+              const ey = clamp01((event.clientY - rect.top) / rect.height);
+              const x = Math.min(drag.sx, ex);
+              const y = Math.min(drag.sy, ey);
+              const w = Math.abs(ex - drag.sx);
+              const h = Math.abs(ey - drag.sy);
+              if (w < 0.01 || h < 0.01) {
+                setStore({ boxMode: false, pendingBox: null });
+                return;
+              }
+              setStore({
+                pendingBox: {
+                  x: Math.round(x * 1000) / 1000,
+                  y: Math.round(y * 1000) / 1000,
+                  w: Math.round(w * 1000) / 1000,
+                  h: Math.round(h * 1000) / 1000,
+                  frame,
+                },
+                boxMode: false,
+                pendingPin: null,
+                pinMode: false,
+              });
+            }}
+            style={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "auto",
+              cursor: "crosshair",
+              zIndex: 10,
+              touchAction: "none",
+            }}
+            title={t("画框提示")}
+          />
+        )}
+        {(cut.pinMode || cut.boxMode) && (
           <div
             style={{
               position: "absolute",
@@ -1151,7 +1416,7 @@ export function apply(ctx: PluginClientContext) {
               whiteSpace: "nowrap",
             }}
           >
-            {t("点击画面选择位置")}
+            {cut.pinMode ? t("点击画面选择位置") : t("画框提示")}
           </div>
         )}
       </div>

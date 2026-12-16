@@ -6,6 +6,8 @@ import {
   formatAssetReviewNote,
   normalizeFps,
   readAssetReviewMarker,
+  rewriteReviewNoteStatus,
+  sanitizeTag,
   type ReviewMarkerLike,
 } from "./review-shared";
 
@@ -126,6 +128,7 @@ export class AssetReviewService extends TypertRemoteService {
     general?: boolean;
     pin?: { x: number; y: number } | null;
     box?: { x: number; y: number; w: number; h: number } | null;
+    category?: string | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
@@ -137,6 +140,7 @@ export class AssetReviewService extends TypertRemoteService {
     const assetId = String(input.assetId ?? "");
     if (!assetId) throw new Error("未选择素材");
     const general = Boolean(input.general);
+    const category = sanitizeTag(input.category);
     const requestedFrame = general ? 0 : assertFrame(input.frame);
     const pin =
       !general &&
@@ -179,6 +183,14 @@ export class AssetReviewService extends TypertRemoteService {
           general,
           pin: box ? null : pin,
           box,
+          assetId,
+          assetName:
+            typeof asset.name === "string" && asset.name.trim()
+              ? asset.name.trim()
+              : typeof asset.filename === "string" && asset.filename.trim()
+                ? asset.filename.trim()
+                : assetId,
+          category,
         }),
         color: "yellow",
         startFrame: sourceFrame,
@@ -215,14 +227,7 @@ export class AssetReviewService extends TypertRemoteService {
       const view = readAssetReviewMarker(current);
       if (!view) throw new Error("该标记不是素材审阅意见");
       const resolved = Boolean(input.resolved);
-      const fps = normalizeFps(draft.frameRate);
-      const note = formatAssetReviewNote(
-        resolved,
-        view.sourceFrame,
-        fps,
-        view.text,
-        { general: view.general, pin: view.pin, box: view.box },
-      );
+      const note = rewriteReviewNoteStatus(current.note, resolved, view.text);
       const color = resolved ? "green" : "yellow";
       markers[index] = {
         ...current,
