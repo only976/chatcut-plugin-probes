@@ -1126,13 +1126,25 @@ export class ResourceLibraryService extends TypertRemoteService {
     this.project = hostCtx.project;
   }
 
-  private async withDb<T>(operation: (db: any) => Promise<T> | T): Promise<T> {
-    const db = await (this.host as any).storageDomain.open(spec);
-    try {
-      return await operation(db);
-    } finally {
-      await db.close();
-    }
+  private storageTail: Promise<void> = Promise.resolve();
+
+  private withDb<T>(operation: (db: any) => Promise<T> | T): Promise<T> {
+    // storageDomain.open() rejects a second concurrent open of the same domain
+    // ("domain ... is already open"), and multi-provider search / parallel
+    // imports call remote methods concurrently. Serialize every open/close.
+    const run = this.storageTail.then(async () => {
+      const db = await (this.host as any).storageDomain.open(spec);
+      try {
+        return await operation(db);
+      } finally {
+        await db.close();
+      }
+    });
+    this.storageTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   private normalizeConfig(raw: unknown): { id: ProviderId; enabled: boolean; apiKey: string }[] {

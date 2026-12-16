@@ -78,6 +78,45 @@ type SearchMeta = {
   total: number;
 };
 
+const EXTERNAL_RESOURCE_LINKS = [
+  {
+    name: "Mixkit",
+    url: "https://mixkit.co/",
+    kinds: "视频 / 音乐 / 音效",
+    note: "免费素材，按 Mixkit License 使用",
+  },
+  {
+    name: "Coverr",
+    url: "https://coverr.co/",
+    kinds: "视频",
+    note: "免费商用视频片段",
+  },
+  {
+    name: "Videvo",
+    url: "https://www.videvo.net/",
+    kinds: "视频 / 音效",
+    note: "免费与付费混合，逐条确认许可",
+  },
+  {
+    name: "Unsplash",
+    url: "https://unsplash.com/",
+    kinds: "图片",
+    note: "免费照片；官方 API 有热链/审批限制，首版仅外链",
+  },
+  {
+    name: "BBC Sound Effects",
+    url: "https://sound-effects.bbcrewind.co.uk/",
+    kinds: "音效",
+    note: "个人/教育等非商用场景为主，商用前确认条款",
+  },
+  {
+    name: "Free Music Archive",
+    url: "https://freemusicarchive.org/",
+    kinds: "音乐",
+    note: "CC / 免费音乐，逐条确认许可",
+  },
+];
+
 const ALL_PROVIDERS_ID = "__all__";
 const FAVORITES_STORAGE_KEY = "chatcut.resource-library.favorites.v1";
 const RECENT_STORAGE_KEY = "chatcut.resource-library.recent-searches.v1";
@@ -1210,71 +1249,47 @@ export function apply(ctx: PluginClientContext) {
         className="bg-background text-text-primary relative flex h-full min-h-0 flex-col overflow-hidden"
         ref={panelRef}
       >
-        {/* Header */}
-        <div className="border-divider bg-background flex shrink-0 items-center gap-2 border-b px-3 py-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white shadow-sm"
-              style={{
-                background: "linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)",
-              }}
-            >
-              <Icon name="spark" size={15} />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold leading-tight">
-                  {view === "settings"
-                    ? t("提供商设置")
-                    : view === "library"
-                      ? "素材库"
-                      : t("标题")}
-                </span>
-                <span className="text-text-tertiary bg-surface-elevated shrink-0 rounded px-1 py-0.5 text-[9px] font-medium tabular-nums">
-                  v0.4.2
-                </span>
-              </div>
-              <div className="text-text-tertiary truncate text-[10px] leading-tight">
-                {view === "settings"
-                  ? "勾选启用的来源并填写 API Key，修改自动保存"
-                  : view === "library"
-                    ? "当前项目已导入素材与本地收藏"
-                    : "检索外部开放素材，查看许可并导入素材池"}
-              </div>
-            </div>
-          </div>
-          {view !== "search" ? (
-            <Button
-              onClick={() => setView("search")}
-              size="compact"
-              variant="outline"
-            >
-              <Icon name="back" size={12} />
-              返回搜索
-            </Button>
-          ) : (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                onClick={() => setView("library")}
-                size="compact"
-                variant="outline"
-              >
-                <Icon name="download" size={12} />
-                素材库
-                {importsList.length + Object.keys(favorites).length > 0
-                  ? ` ${importsList.length + Object.keys(favorites).length}`
-                  : ""}
-              </Button>
-              <Button
-                onClick={() => setView("settings")}
-                size="compact"
-                variant="outline"
-              >
-                <Icon name="settings" size={12} />
-                设置
-              </Button>
-            </div>
-          )}
+        {/* Compact toolbar tabs aligned with the built-in Media Pool */}
+        <div className="border-divider bg-background flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+          <button
+            className={
+              view === "search"
+                ? "bg-surface-elevated text-text-primary rounded-control px-2 py-1 text-xs font-medium shadow-sm"
+                : "text-text-secondary hover:bg-surface-tint hover:text-text-primary rounded-control px-2 py-1 text-xs"
+            }
+            onClick={() => setView("search")}
+            type="button"
+          >
+            搜索
+          </button>
+          <button
+            className={
+              view === "library"
+                ? "bg-surface-elevated text-text-primary rounded-control px-2 py-1 text-xs font-medium shadow-sm"
+                : "text-text-secondary hover:bg-surface-tint hover:text-text-primary rounded-control px-2 py-1 text-xs"
+            }
+            onClick={() => setView("library")}
+            type="button"
+          >
+            素材库
+            {importsList.length + Object.keys(favorites).length > 0
+              ? ` ${importsList.length + Object.keys(favorites).length}`
+              : ""}
+          </button>
+          <button
+            className={
+              view === "settings"
+                ? "bg-surface-elevated text-text-primary rounded-control px-2 py-1 text-xs font-medium shadow-sm"
+                : "text-text-secondary hover:bg-surface-tint hover:text-text-primary rounded-control px-2 py-1 text-xs"
+            }
+            onClick={() => setView("settings")}
+            type="button"
+          >
+            设置
+          </button>
+          <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
+            v0.4.3
+          </span>
         </div>
 
         {view === "settings" ? (
@@ -1445,8 +1460,29 @@ export function apply(ctx: PluginClientContext) {
                         </div>
                       </div>
                     ) : (
-                      <div className="text-text-tertiary bg-background/60 border-divider rounded-lg border px-2 py-1.5 text-[11px]">
-                        无需 API Key，启用后可直接检索
+                      <div className="space-y-1.5">
+                        <div className="text-text-tertiary bg-background/60 border-divider rounded-control border px-2 py-1.5 text-[11px]">
+                          无需 API Key，启用后可直接检索
+                        </div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <a
+                            className="text-text-secondary hover:text-text-primary inline-flex items-center gap-1 underline decoration-dotted underline-offset-2"
+                            href={provider.keyUrl}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            访问官网
+                            <Icon name="external" size={10} />
+                          </a>
+                          <a
+                            className="text-text-tertiary hover:text-text-secondary"
+                            href={provider.docsUrl}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            接口文档
+                          </a>
+                        </div>
                       </div>
                     )}
 
@@ -1485,7 +1521,54 @@ export function apply(ctx: PluginClientContext) {
                 );
               })}
             </div>
-            <div className="border-divider bg-surface-overlay mt-3 space-y-2 rounded-xl border p-3">
+            <div className="border-divider bg-surface-overlay mt-3 space-y-2 rounded-control border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold">更多素材站（外链直达）</span>
+                <span className="text-text-tertiary text-[10px]">
+                  无公开 API 或条款受限的来源
+                </span>
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+                  gap: 8,
+                }}
+              >
+                {EXTERNAL_RESOURCE_LINKS.map((link) => (
+                  <a
+                    className="border-divider bg-background hover:bg-surface-elevated group flex items-start justify-between gap-2 rounded-control border px-2.5 py-2 transition-colors"
+                    href={link.url}
+                    key={link.name}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-text-primary text-xs font-medium">
+                          {link.name}
+                        </span>
+                        <span className="text-text-tertiary bg-surface-elevated rounded px-1 py-0.5 text-[9px]">
+                          {link.kinds}
+                        </span>
+                      </span>
+                      <span className="text-text-tertiary mt-1 block text-[10px] leading-relaxed">
+                        {link.note}
+                      </span>
+                    </span>
+                    <span className="text-text-tertiary group-hover:text-text-primary shrink-0">
+                      <Icon name="external" size={12} />
+                    </span>
+                  </a>
+                ))}
+              </div>
+              <div className="text-text-tertiary text-[10px] leading-relaxed">
+                这些站点需跳转官网检索与下载；如需长期自动检索，请使用上方已接入的 API 提供商。
+              </div>
+            </div>
+
+            <div className="border-divider bg-surface-overlay mt-3 space-y-4 rounded-control border p-3">
+              <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold">下载缓存</span>
                 <span className="text-text-tertiary text-[10px] tabular-nums">
@@ -1527,6 +1610,7 @@ export function apply(ctx: PluginClientContext) {
                 >
                   {cacheBusy ? "清理中…" : "清空缓存"}
                 </Button>
+              </div>
               </div>
             </div>
           </div>
@@ -1580,8 +1664,8 @@ export function apply(ctx: PluginClientContext) {
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                  gap: 10,
+                  gridTemplateColumns: "repeat(auto-fill, minmax(148px, 1fr))",
+                  gap: "12px 10px",
                 }}
               >
                 {importsList.map((record) => {
@@ -1597,13 +1681,13 @@ export function apply(ctx: PluginClientContext) {
                   };
                   return (
                     <div
-                      className="border-divider bg-surface-overlay flex flex-col overflow-hidden rounded-xl border"
+                      className="group flex min-w-0 flex-col gap-1"
                       key={`${record.assetId}-${record.importedAt}`}
                     >
                       <div
-                        className="relative flex items-center justify-center overflow-hidden"
+                        className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
                         style={{
-                          aspectRatio: "16 / 9",
+                          border: "1px solid var(--divider)",
                           backgroundColor:
                             record.kind === "icon" ? "#f1f5f9" : "#0f172a",
                           backgroundImage:
@@ -1661,8 +1745,8 @@ export function apply(ctx: PluginClientContext) {
                           已在素材池
                         </span>
                       </div>
-                      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-2.5">
-                        <div className="line-clamp-2 text-[11px] font-medium leading-snug">
+                      <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
+                        <div className="truncate text-xs font-medium">
                           {record.title}
                         </div>
                         <div className="text-text-tertiary truncate text-[10px]">
@@ -1749,8 +1833,8 @@ export function apply(ctx: PluginClientContext) {
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(176px, 1fr))",
-                  gap: 10,
+                  gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
+                  gap: "12px 10px",
                 }}
               >
                 {Object.entries(favorites).map(([favKey, item]) => {
@@ -1760,7 +1844,7 @@ export function apply(ctx: PluginClientContext) {
                   const quickFailed = importState?.status === "error";
                   return (
                     <div
-                      className="border-divider bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
+                      className="group flex min-w-0 cursor-pointer flex-col gap-1 text-left"
                       key={favKey}
                       onClick={() => openDetail(item)}
                       onKeyDown={(event) => {
@@ -1776,9 +1860,9 @@ export function apply(ctx: PluginClientContext) {
                       tabIndex={0}
                     >
                       <div
-                        className="relative flex items-center justify-center overflow-hidden"
+                        className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
                         style={{
-                          aspectRatio: "16 / 10",
+                          border: "1px solid var(--divider)",
                           backgroundColor:
                             item.kind === "icon" ? "#f1f5f9" : "#0f172a",
                           backgroundImage:
@@ -1839,8 +1923,8 @@ export function apply(ctx: PluginClientContext) {
                           </svg>
                         </button>
                       </div>
-                      <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
-                        <div className="line-clamp-2 text-[11px] font-medium leading-snug">
+                      <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
+                        <div className="truncate text-xs font-medium">
                           {item.title}
                         </div>
                         <div className="text-text-tertiary truncate text-[10px]">
@@ -2186,8 +2270,8 @@ export function apply(ctx: PluginClientContext) {
                   className="mt-3"
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fill, minmax(176px, 1fr))",
-                    gap: 10,
+                    gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
+                    gap: "12px 10px",
                   }}
                 >
                   {Array.from({ length: 8 }).map((_, index) => (
@@ -2237,11 +2321,7 @@ export function apply(ctx: PluginClientContext) {
                       const selectedCard = selectedKeys.has(key);
                       return (
                       <div
-                        className={
-                          selectedCard
-                            ? "bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-md transition-all"
-                            : "border-divider bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
-                        }
+                        className="group flex min-w-0 cursor-pointer flex-col gap-1 text-left"
                         key={key}
                         onClick={() => openDetail(item)}
                         onKeyDown={(event) => {
@@ -2254,22 +2334,15 @@ export function apply(ctx: PluginClientContext) {
                           }
                         }}
                         role="button"
-                        style={
-                          selectedCard
-                            ? {
-                                borderColor:
-                                  "var(--color-editor-starter-accent, #2563eb)",
-                                boxShadow:
-                                  "0 0 0 1px var(--color-editor-starter-accent, #2563eb)",
-                              }
-                            : undefined
-                        }
                         tabIndex={0}
                       >
                         <div
-                          className="relative flex items-center justify-center overflow-hidden"
+                          className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
                           style={{
-                            aspectRatio: "16 / 10",
+                            border: selectedCard
+                              ? "2px solid var(--primary, #2563eb)"
+                              : "1px solid var(--divider)",
+                            boxSizing: "border-box",
                             backgroundColor:
                               item.kind === "icon" ? "#f1f5f9" : "#0f172a",
                             backgroundImage:
@@ -2377,16 +2450,13 @@ export function apply(ctx: PluginClientContext) {
                             );
                           })()}
                           {item.durationMs > 0 ? (
-                            <span
-                              className="absolute bottom-1.5 right-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] text-white tabular-nums"
-                              style={{ backgroundColor: "rgba(15,23,42,0.66)" }}
-                            >
+                            <span className="bg-popover/88 text-text-primary ring-divider/55 pointer-events-none absolute right-1 bottom-1 inline-flex h-4 min-w-7 items-center justify-center rounded-control px-1 text-ui-caption leading-none font-normal tabular-nums ring-1">
                               {formatDuration(item.durationMs)}
                             </span>
                           ) : null}
                         </div>
-                        <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
-                          <div className="text-text-primary line-clamp-2 text-[11px] font-medium leading-snug">
+                        <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
+                          <div className="text-text-primary truncate text-xs font-medium">
                             {item.title}
                           </div>
                           <div className="text-text-tertiary truncate text-[10px]">

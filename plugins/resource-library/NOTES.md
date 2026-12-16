@@ -56,3 +56,9 @@
 
 - 移除卡片悬停放大弹窗（hoverPreview）与缩略图 hover scale：悬停弹窗会盖住相邻卡片并与拖拽准备/拖拽起点竞争，用户反馈预览会放大且与「拖入时间线」冲突；现在卡片内保持静态缩略图，点击卡片进入详情预览/播放/试听。
 - `DragToTimelineHandle` 增加 `onPointerDown` 阻止冒泡，准备中显示「准备中…」，准备完成后才可拖拽；避免拖拽手势被卡片点击/悬浮逻辑打断。
+
+## 0.4.3 设计语言对齐与来源链接 + 并发存储修复
+
+- 参照内置 Media Pool（`asset-tile-styles.ts` / `asset-card.tsx` / `toolbar.tsx`）：统一为紧凑文字工具栏 tabs、无卡片外框的 16:9 缩略图瓦片（`rounded-control` + 1px divider 边框、悬停/选中描边、`bg-popover/88` 时长徽标、标题+元信息在瓦片下方）；设置页使用 `rounded-control` 卡片。
+- 免 API Key 提供商（Openverse、Iconify）在设置页也显示官网与接口文档链接；新增「更多素材站（外链直达）」区块（Mixkit / Coverr / Videvo / Unsplash / BBC Sound Effects / Free Music Archive），标注类型与许可提示。
+- 真机报错修复：多来源并行搜索时多个 `remote.search` 同时进入 Host 的 `readConfig()` → `storageDomain.open(spec)`，触发 `domain 'chatcut_resource_library' is already open`（搜索页提示「1 个来源失败: Iconify」）。现在 Host 用 `storageTail` 队列串行化所有 storageDomain open/operation/close，覆盖并行搜索、导入后并行刷新 imports/cache、并行导入等所有路径。
