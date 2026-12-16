@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.asset-review",
+  "name": "素材审阅",
+  "description": "把审阅意见绑定到素材本身：记录为原生 asset marker，AI 可读；支持待处理/已处理，并在时间线片段上标出有未处理意见的素材。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}

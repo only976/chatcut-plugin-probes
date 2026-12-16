@@ -21,8 +21,10 @@
 | 13. 场记事件标记 | 场记单 / Live Logger | [live-logger](plugins/live-logger) | 低～中 | 已构建 | `workspace.panels`, `playback.editor`, `storageDomain`, `fileActions.save` |
 | 14. 平台安全区参考线 | Safe Areas / Guides | [composition-guides](plugins/composition-guides) | 低 | 已构建 | `workspace.panels`, `viewer.overlay`, `storageDomain` |
 | 15. 多机位手动导播 | Multicam / 导播台 | [multicam-director](plugins/multicam-director) | 中～高 | 已构建 | `workspace.panels`, 多个 `playback.Player` + `createClock()`, `storageDomain`, `project.update` |
+| 16. 成片审阅（时间线原生批注） | Frame.io 评论 → marker | [cut-review](plugins/cut-review) | 低 | 已构建 | `workspace.panels`, `selection`, `playback.editor`, `project.update`（原生 timeline/item marker）, `typert` |
+| 17. 素材审阅（绑定素材的原生意见） | 素材池审片意见 | [asset-review](plugins/asset-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `selection`, `project.update`（原生 asset marker）, `typert` |
 
-## 15 个探针插件简介
+## 17 个探针插件简介
 
 ### 1. `cut-fade-review` — 切口爆音审核
 * **用户故事**：把口播长视频剪掉口癖和停顿后，时间线上多了几十个音频硬切口，播放经常“啪”地爆音。我想一键扫描所有音频入/出点电平跳变，在时间线上标出风险并一键批量加 2 帧短淡入淡出，支持一次 `Cmd+Z` 撤销。
@@ -123,7 +125,20 @@
 * **用户故事**：把多机位素材放到不同视频轨道后打开面板，同屏共享时钟预览各个机位；播放时按 `1-4` 实时切换机位并记录切点（`Z` 撤销上一切点）；切完点「生成切换剪辑」按切点区间自动新建一条已被切换好的时间线（保留原音频轨），可继续精修。
 * **能力范围**：`workspace.panels`、多个 `playback.Player`（`playback.createClock()` 共享时钟）、`storageDomain`（切点持久化）、`project.update`
 
+### 16. `cut-review` — 成片审阅
+* **市场参照**：Frame.io 评论直接落到时间线 marker
+* **用户故事**：审成片时停在某一帧写意见，默认「跟随片段」——批注挂在片段上，后续移动/裁剪/分割/二次剪辑时位置自动跟着走；也可以选「时间点」标在时间线绝对位置（ripple 编辑时由宿主平移）。面板支持筛选、跳转、标记已处理、移到播放头、删除。
+* **AI 可读**：直接写原生时间线 marker（note 前缀 `【成片审阅·待处理/已处理】`，id 前缀 `cut-review:`），内置 Agent 用 `manage_markers` / `preview_timeline` 就能读、改状态、改位置、删除。
+* **能力范围**：`workspace.panels`、`selection`、`playback.editor`、`project.update`（原生 timeline/item marker）、`typert`
+
+### 17. `asset-review` — 素材审阅
+* **市场参照**：素材池层面的审片意见 / 选片备注
+* **用户故事**：审素材时给素材本身写意见（例如「这条表演自然但收音有杂音」），绑定到素材而不是某条时间线；同一素材在多个时间线、被剪多次都共用一份意见。有未处理意见的片段在时间线上显示「素审 N」小标。
+* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，note 前缀 `【素材审阅·待处理/已处理】`，id 前缀 `asset-review:<assetId>:`）；`preview_timeline` 返回 `scope: "asset"` 条目，`manage_markers` / `preview_timeline` 均可读。
+* **能力范围**：`workspace.panels`、`timeline.item.overlay`、`selection`、`project.update`（原生 asset marker）、`typert`
+
 > 说明：本仓库同时保留/新增完整可运行探针，但定位与既有 `frame-review` 审片批注重复的「审片意见台」未纳入本轮提交；新增插件均只使用公开插件契约，未修改 ChatCut 宿主代码。
+> 新审阅拆分：人工审阅按对象拆为 `asset-review`（素材，原生 asset marker）与 `cut-review`（成片，原生时间线/片段 marker）；旧的 `frame-review`（画面坐标气泡 + 私有存储）与 `live-logger`（热键场记事件流）保留作契约探针。
 
 
 ## 功能定位去重记录

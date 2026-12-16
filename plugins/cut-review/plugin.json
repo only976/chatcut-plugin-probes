@@ -1,0 +1,13 @@
+{
+  "id": "chatcut.cut-review",
+  "name": "成片审阅",
+  "description": "在时间线上写审片意见：记录为原生时间线/片段 marker，AI 可读可改；支持待处理/已处理状态与位置调整，跟随片段的批注随二次剪辑自动移动。",
+  "version": "0.1.0",
+  "engines": {
+    "chatcut-plugin": "^0.1.0"
+  },
+  "entries": {
+    "host": "host.ts",
+    "client": "client.tsx"
+  }
+}
