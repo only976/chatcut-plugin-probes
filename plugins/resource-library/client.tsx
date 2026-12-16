@@ -413,6 +413,7 @@ export function apply(ctx: PluginClientContext) {
         className="border-divider bg-background text-text-secondary hover:text-text-primary hover:bg-surface-elevated inline-flex cursor-grab items-center gap-1 rounded-md border font-medium select-none active:cursor-grabbing"
         draggable={ready}
         onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
         onDragStart={(event) => {
           const prepared = preparedRef.current;
           if (
@@ -431,7 +432,7 @@ export function apply(ctx: PluginClientContext) {
         title={ready ? "按住拖到时间线轨道放置" : "正在准备拖拽…"}
       >
         <span style={{ letterSpacing: -1 }}>⋮⋮</span>
-        {label}
+        {ready ? label : "准备中…"}
       </span>
     );
   }
@@ -504,12 +505,6 @@ export function apply(ctx: PluginClientContext) {
     const [bulkBusy, setBulkBusy] = useState(false);
     const panelRef = useRef<HTMLDivElement | null>(null);
     const loadMoreRef = useRef<HTMLDivElement | null>(null);
-    const hoverTimer = useRef<number | undefined>(undefined);
-    const [hoverPreview, setHoverPreview] = useState<{
-      item: AssetView;
-      left: number;
-      top: number;
-    } | null>(null);
     const [toast, setToast] = useState<string | null>(null);
     const [testingId, setTestingId] = useState<string | null>(null);
     const [testResults, setTestResults] = useState<
@@ -668,7 +663,6 @@ export function apply(ctx: PluginClientContext) {
       setSearchMeta(null);
       setSelected(null);
       setSelectedKeys(new Set());
-      clearHoverPreview();
       setError(null);
       setNotice("");
       setImportedId(null);
@@ -679,13 +673,6 @@ export function apply(ctx: PluginClientContext) {
       const timer = window.setTimeout(() => setToast(null), 2600);
       return () => window.clearTimeout(timer);
     }, [toast]);
-
-    useEffect(
-      () => () => {
-        window.clearTimeout(hoverTimer.current);
-      },
-      [],
-    );
 
     useEffect(() => {
       if (!selected) return;
@@ -841,7 +828,6 @@ export function apply(ctx: PluginClientContext) {
         setSearchMeta(null);
         setNotice("");
         setSelectedKeys(new Set());
-        clearHoverPreview();
       }
       try {
         const settled = await Promise.allSettled(
@@ -1023,7 +1009,6 @@ export function apply(ctx: PluginClientContext) {
     }
 
     function openDetail(item: AssetView) {
-      clearHoverPreview();
       setSelected(item);
       setVariantIndex(0);
       setImportError(null);
@@ -1190,44 +1175,6 @@ export function apply(ctx: PluginClientContext) {
       if (failed === 0) setSelectedKeys(new Set());
     }
 
-    function clearHoverPreview() {
-      window.clearTimeout(hoverTimer.current);
-      setHoverPreview(null);
-    }
-
-    function handleCardEnter(
-      event: React.MouseEvent<HTMLDivElement>,
-      item: AssetView,
-    ) {
-      if (selected) return;
-      const card = event.currentTarget;
-      window.clearTimeout(hoverTimer.current);
-      hoverTimer.current = window.setTimeout(() => {
-        const root = panelRef.current;
-        if (!root) return;
-        const cardRect = card.getBoundingClientRect();
-        const rootRect = root.getBoundingClientRect();
-        if (cardRect.bottom < rootRect.top || cardRect.top > rootRect.bottom) {
-          return;
-        }
-        const width = 280;
-        const estimatedHeight = 258;
-        let left = cardRect.right - rootRect.left + 10;
-        if (left + width > rootRect.width - 8) {
-          left = cardRect.left - rootRect.left - width - 10;
-        }
-        left = Math.max(8, Math.min(rootRect.width - width - 8, left));
-        let top = cardRect.top - rootRect.top;
-        top = Math.max(8, Math.min(rootRect.height - estimatedHeight - 8, top));
-        setHoverPreview({ item, left, top });
-      }, 320);
-    }
-
-    function handleCardLeave() {
-      window.clearTimeout(hoverTimer.current);
-      setHoverPreview(null);
-    }
-
     if (!loaded) {
       return (
         <div className="bg-background text-text-primary flex h-full items-center justify-center p-6">
@@ -1284,7 +1231,7 @@ export function apply(ctx: PluginClientContext) {
                       : t("标题")}
                 </span>
                 <span className="text-text-tertiary bg-surface-elevated shrink-0 rounded px-1 py-0.5 text-[9px] font-medium tabular-nums">
-                  v0.4.1
+                  v0.4.2
                 </span>
               </div>
               <div className="text-text-tertiary truncate text-[10px] leading-tight">
@@ -1825,8 +1772,6 @@ export function apply(ctx: PluginClientContext) {
                           openDetail(item);
                         }
                       }}
-                      onMouseEnter={(event) => handleCardEnter(event, item)}
-                      onMouseLeave={handleCardLeave}
                       role="button"
                       tabIndex={0}
                     >
@@ -1946,12 +1891,7 @@ export function apply(ctx: PluginClientContext) {
           </div>
         ) : (
           <>
-            <div
-              className="min-h-0 flex-1 overflow-y-auto p-3"
-              onScroll={() => {
-                if (hoverPreview) clearHoverPreview();
-              }}
-            >
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {/* Provider picker */}
               <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
                 {enabledProviders.length === 0 ? (
@@ -2313,8 +2253,6 @@ export function apply(ctx: PluginClientContext) {
                             openDetail(item);
                           }
                         }}
-                        onMouseEnter={(event) => handleCardEnter(event, item)}
-                        onMouseLeave={handleCardLeave}
                         role="button"
                         style={
                           selectedCard
@@ -2356,8 +2294,8 @@ export function apply(ctx: PluginClientContext) {
                               alt=""
                               className={
                                 item.kind === "icon"
-                                  ? "h-14 w-14 object-contain transition-transform duration-200 group-hover:scale-105"
-                                  : "h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                                  ? "h-14 w-14 object-contain"
+                                  : "h-full w-full object-cover"
                               }
                               draggable={false}
                               loading="lazy"
@@ -2846,95 +2784,6 @@ export function apply(ctx: PluginClientContext) {
             </div>
           </div>
         )}
-
-        {hoverPreview && !selected ? (
-          <div
-            className="pointer-events-none absolute z-30"
-            style={{
-              left: hoverPreview.left,
-              top: hoverPreview.top,
-              width: 280,
-            }}
-          >
-            <div className="border-divider bg-background overflow-hidden rounded-xl border shadow-2xl">
-              <div
-                className="relative flex items-center justify-center overflow-hidden"
-                style={{
-                  aspectRatio: "16 / 10",
-                  backgroundColor:
-                    hoverPreview.item.kind === "icon" ? "#f1f5f9" : "#0f172a",
-                  backgroundImage:
-                    hoverPreview.item.kind === "icon"
-                      ? "linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%), linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%)"
-                      : hoverPreview.item.kind === "audio"
-                        ? "radial-gradient(circle at 50% 42%, rgba(99,102,241,0.38), rgba(15,23,42,0) 72%)"
-                        : undefined,
-                  backgroundPosition:
-                    hoverPreview.item.kind === "icon" ? "0 0, 8px 8px" : undefined,
-                  backgroundSize:
-                    hoverPreview.item.kind === "icon" ? "16px 16px" : undefined,
-                }}
-              >
-                {hoverPreview.item.kind === "audio" ? (
-                  <AudioWave
-                    height={110}
-                    seed={`${hoverPreview.item.provider}:${hoverPreview.item.id}`}
-                  />
-                ) : hoverPreview.item.kind === "video" &&
-                  hoverPreview.item.previewUrl ? (
-                  <video
-                    autoPlay
-                    className="h-full w-full object-cover"
-                    loop
-                    muted
-                    playsInline
-                    poster={hoverPreview.item.thumbnailUrl || undefined}
-                    src={hoverPreview.item.previewUrl}
-                  />
-                ) : (
-                  <img
-                    alt=""
-                    className={
-                      hoverPreview.item.kind === "icon"
-                        ? "h-24 w-24 object-contain"
-                        : "h-full w-full object-contain"
-                    }
-                    src={
-                      hoverPreview.item.previewUrl ||
-                      hoverPreview.item.thumbnailUrl
-                    }
-                    style={
-                      hoverPreview.item.kind === "icon"
-                        ? { filter: "brightness(0.2)" }
-                        : undefined
-                    }
-                  />
-                )}
-              </div>
-              <div className="space-y-1 p-2.5">
-                <div className="line-clamp-2 text-xs font-semibold leading-snug">
-                  {hoverPreview.item.title}
-                </div>
-                <div className="text-text-tertiary truncate text-[10px]">
-                  {hoverPreview.item.creator || KIND_LABEL[hoverPreview.item.kind]}
-                  {hoverPreview.item.width > 0 && hoverPreview.item.height > 0
-                    ? ` · ${formatDimensions(
-                        hoverPreview.item.width,
-                        hoverPreview.item.height,
-                      )}`
-                    : ""}
-                  {hoverPreview.item.durationMs > 0
-                    ? ` · ${formatDuration(hoverPreview.item.durationMs)}`
-                    : ""}
-                </div>
-                <div className="flex items-center justify-between gap-1 pt-0.5">
-                  <LicenseBadge compact license={hoverPreview.item.license} />
-                  <span className="text-text-tertiary text-[9px]">点击查看详情</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : null}
 
         {toast ? (
           <div
