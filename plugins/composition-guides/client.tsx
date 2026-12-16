@@ -6,7 +6,7 @@ import type {
   ViewerOverlayProps,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_PLATFORM_ID,
   ICON_PATHS,
@@ -140,6 +140,32 @@ function useElementSize(ref: { current: HTMLElement | null }): {
     return () => observer.disconnect();
   }, [ref]);
   return size;
+}
+
+function useOverlayCssScale(
+  ref: { current: HTMLElement | null },
+  compW: number,
+): number {
+  const [scale, setScale] = useState(0);
+  useLayoutEffect(() => {
+    const read = () => {
+      const el = ref.current;
+      if (!el || !el.isConnected || compW <= 0) return;
+      const rect = el.getBoundingClientRect();
+      const next = rect.width / compW;
+      if (Number.isFinite(next) && next > 0) {
+        setScale((prev) => (Math.abs(prev - next) > 0.002 ? next : prev));
+      }
+    };
+    read();
+    const timer = window.setInterval(read, 200);
+    window.addEventListener("resize", read);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", read);
+    };
+  }, [ref, compW]);
+  return scale;
 }
 
 /**
@@ -1116,11 +1142,18 @@ export function apply(ctx: PluginClientContext) {
       return () => window.removeEventListener("pointerdown", close);
     }, [menuOpen]);
 
+    const cssScale = useOverlayCssScale(rootRef, compW);
     if (!state.visible || compW <= 0 || compH <= 0) return null;
     const layout = computePlaybackLayout(compW, compH, profile);
     // Viewer overlay is laid out in composition pixels and CSS-scaled with the
-    // surface, so size overlay text/widgets relative to a 1920px-wide frame.
-    const u = Math.max(0.4, compW / 1920);
+    // surface. Measure the actual on-screen scale (works for vertical 1080x1920
+    // comps, horizontal comps, and viewer zoom) so overlay UI keeps a stable
+    // readable CSS size instead of shrinking on portrait compositions.
+    const fallbackU = Math.max(0.4, Math.max(compW, compH) / 1920);
+    const u =
+      cssScale > 0
+        ? Math.min(2.6, Math.max(0.45, 0.45 / cssScale))
+        : fallbackU;
     const fs = (px: number) => Math.round(px * u);
     const guide = "rgba(255, 255, 255, 0.72)";
 

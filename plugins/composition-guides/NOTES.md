@@ -18,9 +18,13 @@
    - 原因：Dockview 用 `visibility: hidden` 隐藏面板，而预览屏内联写了 `visibility: visible`，后代显式 `visible` 会覆盖祖先的 `hidden`；面板里其它元素继承 `hidden` 正常隐藏。改为用 `opacity` 控制首帧未测量状态，不再设置 `visibility`。
    - 经验：插件面板内不要对子元素写死 `visibility: visible`，否则会穿透宿主 tab 隐藏。
 
-4. **面板切换标签页后预览 seek 超时（0.2.4 修复）**
+4. **竖屏合成（1080×1920）的 Viewer 叠层文字偏小（0.2.11 修复）**
+   - 原因：`viewer.overlay` 按合成像素渲染再被播放器 CSS 缩放；之前用 `compW / 1920` 估算缩放，竖屏合成 compW 减半但实际显示缩放更小，文字被双重缩小。
+   - 修复：用 overlay 根元素的 `getBoundingClientRect().width / compW` 实测当前屏幕缩放比例，反推合成像素字号/控件尺寸，使竖屏/横屏/Viewer 缩放下的叠加文字和悬浮控件保持稳定的可读 CSS 尺寸。
+
+5. **面板切换标签页后预览 seek 超时（0.2.4 修复）**
    - 现象：在 Viewer 与插件页之间来回切换再 seek，偶发 `Player frame presentation timed out` / 不能正常播放。
    - 原因：Dockview 用 `visibility: hidden` 隐藏面板而不卸载，隐藏的预览 `<Player>` 继续同步会等不到帧呈现；现已检测面板可见性，隐藏时卸载 Player，切回时重新挂载并对齐播放头。可见性判断不要用 `checkVisibility()` 的复杂 options（曾误判隐藏导致预览无画面），改用 `getBoundingClientRect()` + 计算样式 `display/visibility/opacity`。
 
-5. **Viewer overlay 无法画到合成画布之外（契约边界）**
+6. **Viewer overlay 无法画到合成画布之外（契约边界）**
    - `viewer.overlay` 被 `overflow: hidden` 裁剪在合成画布内；完整平台屏幕（含黑边和平台 UI）放在 workspace 面板用 `playback.Player` 渲染。主 Viewer 只投影与视频内容重叠的遮挡区/安全区。
