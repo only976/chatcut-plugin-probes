@@ -23,8 +23,9 @@
 | 15. 多机位手动导播 | Multicam / 导播台 | [multicam-director](plugins/multicam-director) | 中～高 | 已构建 | `workspace.panels`, 多个 `playback.Player` + `createClock()`, `storageDomain`, `project.update` |
 | 16. 成片审阅（时间线原生批注） | Frame.io 评论 → marker | [cut-review](plugins/cut-review) | 低 | 已构建 | `workspace.panels`, `selection`, `playback.editor`, `project.update`（原生 timeline/item marker）, `typert` |
 | 17. 素材审阅（绑定素材的原生意见） | 素材池审片意见 | [asset-review](plugins/asset-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `selection`, `project.update`（原生 asset marker）, `typert` |
+| 18. 外部素材资源库 | 资源库检索与导入 | [resource-library](plugins/resource-library) | 中 | 已构建 | `workspace.panels`, Host `assets.import`（URL/本地 SVG）, `storageDomain`, `TypertRemoteService` |
 
-## 17 个探针插件简介
+## 18 个探针插件简介
 
 ### 1. `cut-fade-review` — 切口爆音审核
 * **用户故事**：把口播长视频剪掉口癖和停顿后，时间线上多了几十个音频硬切口，播放经常“啪”地爆音。我想一键扫描所有音频入/出点电平跳变，在时间线上标出风险并一键批量加 2 帧短淡入淡出，支持一次 `Cmd+Z` 撤销。
@@ -139,6 +140,12 @@
 
 > 说明：本仓库同时保留/新增完整可运行探针，但定位与既有 `frame-review` 审片批注重复的「审片意见台」未纳入本轮提交；新增插件均只使用公开插件契约，未修改 ChatCut 宿主代码。
 > 新审阅拆分：人工审阅按对象拆为 `asset-review`（素材，原生 asset marker）与 `cut-review`（成片，原生时间线/片段 marker）；旧的 `frame-review`（画面坐标气泡 + 私有存储）与 `live-logger`（热键场记事件流）保留作契约探针。
+
+
+### 18. `resource-library` — 外部素材资源库
+* **市场参照**：Cherry Studio 式 Provider 配置 + 外部图库/视频库/音效库检索面板
+* **用户故事**：像 Cherry Studio 管理模型提供商一样在插件里管理外部素材来源：勾选启用 Openverse / Pexels / Pixabay / Freesound / Iconify，填写并测试各自的 API Key（免 Key 来源可直接用），修改自动保存；在搜索页选提供商、搜索关键词、按图片/视频/音频/图标与「仅可商用」筛选，看缩略图、时长、尺寸、作者、许可徽标，点开详情预览并查看建议署名文本，选规格后一键导入素材池，来源与许可快照随项目记录。
+* **能力范围**：`workspace.panels`、Host `assets.import`（URL 下载 / Iconify SVG 临时文件导入）、`storageDomain`（提供商设置与导入许可记录）、`TypertRemoteService`（Host 代理外部 API，避免 Client 跨域与密钥暴露）、`@chatcut/ui/button`
 
 
 ## 功能定位去重记录

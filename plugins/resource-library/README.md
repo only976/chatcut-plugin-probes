@@ -1,0 +1,15 @@
+# resource-library（素材资源库）
+
+- **用户故事**：不想离开 ChatCut 到处切图库/视频库/音效库。面板里像 Cherry Studio 一样管理外部素材提供商：勾选启用来源、填写各自的 API Key、测试连接；在搜索页按关键词 + 类型（图片/视频/音频/图标）+「仅可商用」筛选，查看缩略图/预览/时长/尺寸/作者/许可徽标，点开详情看许可与建议署名文本，选导入规格后一键导入素材池；来源、许可与署名记录随项目保存。
+- **内置提供商**：
+  - `Openverse`（免 Key；图片/音频，CC0/CC-BY/CC-BY-SA/CC-BY-NC 等，逐条返回许可与署名）；
+  - `Pexels`（API Key；图片/视频，Pexels License；默认 200 req/h、20k req/月）；
+  - `Pixabay`（API Key；图片/视频，Pixabay Content License；默认 100 req/60s）；
+  - `Freesound`（API Key；音效/环境声；导入高音质预览 MP3，原始文件需 OAuth2）；
+  - `Iconify`（免 Key；开源图标 SVG，按图标集返回 SPDX 许可）。
+- **设置页体验**：提供商卡片支持开关启用、密码框填写/显示 API Key、直达获取 Key 与接口文档链接、测试连接（显示延迟/错误）、修改自动保存；API Key 只存在本机插件 `storageDomain`，不随插件分发。
+- **检索体验**：供应商 chips 切换；搜索框 Enter/点击搜索；类型分段筛选 + 仅可商用；支持「加载更多」分页；首屏推荐关键词；加载骨架/空结果/错误提示；密钥缺失时一键跳转设置。
+- **素材详情与导入**：图片/视频/音频/图标预览；显示作者、来源页、尺寸/时长/格式/大小、许可徽标、建议署名（可复制）、许可原文链接；多规格素材（Pexels/Pixabay）可选分辨率/规格；导入后保存来源与许可快照到 `imports` 表；Iconify 图标下载 SVG 到临时文件后按本地 svg 导入。
+- **能力范围**：`workspace.panels`、Host `assets.import`（URL / 本地 SVG）、`storageDomain`、`TypertRemoteService`、`@chatcut/ui/button`。
+- **已知边界 / 限流**：各平台接口额度与条款以官方为准（Openverse 匿名约 100/min、1000/day；Pexels 200/h、20k/月；Pixabay 100/60s 且要求缓存 24h；Freesound 60/min、2000/day）；Freesound 原始文件下载需 OAuth2，首版仅导入预览 MP3；平台类授权素材（如 Pexels/Pixabay）不可原样转售；CC-BY-SA/需署名素材请保留署名记录。
+- **安全边界**：外部 API 请求全部走 Host `@Remote`，Client 不直接跨域请求第三方 API；仅允许 `https://` 素材地址，Iconify 仅允许 `api.iconify.design` 下载 SVG；导入时会记录许可快照。
