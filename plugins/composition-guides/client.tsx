@@ -823,8 +823,8 @@ export function apply(ctx: PluginClientContext) {
             padding: stagePad,
             boxSizing: "border-box",
             background:
-              "radial-gradient(circle at 50% 35%, rgba(51,65,85,0.95), #0b1020 72%)",
-            border: "1px solid rgba(148,163,184,0.22)",
+              "linear-gradient(180deg, #f5f7fa 0%, #e8edf3 100%)",
+            border: "1px solid rgba(148,163,184,0.28)",
           }}
         >
           <div
@@ -836,8 +836,8 @@ export function apply(ctx: PluginClientContext) {
               backgroundColor: "#000",
               overflow: "hidden",
               borderRadius: 12,
-              border: "1px solid rgba(148,163,184,0.45)",
-              boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+              border: "1px solid rgba(15,23,42,0.32)",
+              boxShadow: "0 8px 22px rgba(15,23,42,0.2)",
               boxSizing: "border-box",
               visibility: screenW > 0 ? "visible" : "hidden",
             }}
