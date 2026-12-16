@@ -504,12 +504,42 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
 ];
 
 export const DEFAULT_PLATFORM_ID = "douyin";
+export const NO_OCCLUSION_ID = "none";
 
 export function getPlatform(id: string): PlatformProfile {
   return (
     PLATFORM_PROFILES.find((platform) => platform.id === id) ??
     PLATFORM_PROFILES[0]!
   );
+}
+
+/** Resolve a selected platform, including the "无遮挡" pure-source mode. */
+export function resolvePlatformProfile(
+  id: string,
+  compW: number,
+  compH: number,
+): PlatformProfile {
+  if (id !== NO_OCCLUSION_ID) return getPlatform(id);
+  const base = PLATFORM_PROFILES[0]!;
+  const w = Number.isFinite(compW) && compW > 0 ? Math.round(compW) : 1920;
+  const h = Number.isFinite(compH) && compH > 0 ? Math.round(compH) : 1080;
+  return {
+    ...base,
+    id: NO_OCCLUSION_ID,
+    name: "无遮挡",
+    shortName: "无遮挡",
+    ratioLabel: "原始画幅",
+    ratio: w / h,
+    referenceFrame: `${w}×${h}`,
+    dataConfidence: "derived",
+    dataSource: "无遮挡模式：仅显示原始画面，不叠加平台 UI 遮挡与安全区。",
+    dataSourceUrl: "",
+    color: "#64748b",
+    summary: "",
+    safeZone: { x: 0, y: 0, w: 1, h: 1 },
+    zones: [],
+    uiElements: [],
+  };
 }
 
 /** Serialize the profiles for exporting to AI / teammates. */

@@ -3,11 +3,14 @@ import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 import type { PluginHostContext } from "@chatcut/plugin";
 import { z } from "zod";
-import { DEFAULT_PLATFORM_ID, PLATFORM_PROFILES } from "./platforms";
+import { DEFAULT_PLATFORM_ID, NO_OCCLUSION_ID, PLATFORM_PROFILES } from "./platforms";
 
 export const inject = ["project", "storageDomain", "typert"];
 
-const PLATFORM_IDS = PLATFORM_PROFILES.map((platform) => platform.id);
+const PLATFORM_IDS = [
+  ...PLATFORM_PROFILES.map((platform) => platform.id),
+  NO_OCCLUSION_ID,
+];
 const platformSchema = z.enum(PLATFORM_IDS as [string, ...string[]]);
 
 const prefsSchema = z.object({

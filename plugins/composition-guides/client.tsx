@@ -10,8 +10,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   DEFAULT_PLATFORM_ID,
   ICON_PATHS,
+  NO_OCCLUSION_ID,
   PLATFORM_PROFILES,
-  getPlatform,
+  resolvePlatformProfile,
   type NormRect,
   type PlatformProfile,
 } from "./platforms";
@@ -266,8 +267,7 @@ export function apply(ctx: PluginClientContext) {
 
   const zh = {
     标题: "平台安全区参考台",
-    副标题:
-      "按发布平台查看真实播放效果、安全区与 UI 遮挡。",
+    副标题: "",
     空标题: "选择发布平台，查看平台播放效果",
     空说明:
       "不同平台的屏幕比例、黑边策略和简介/评论/点赞/导航栏位置都不同。选一个平台后，可以在平台屏幕播放预览里看到真实播放效果，并在 Viewer 悬浮小窗随时切换平台。",
@@ -284,7 +284,7 @@ export function apply(ctx: PluginClientContext) {
     平台遮挡说明: "平台 UI 遮挡位置（归一化坐标）",
     安全区说明: "保留主要人物/字幕/标题的绿色安全区。",
     碰撞检查: "当前画面碰撞检查",
-    无碰撞: "当前时间线的字幕、文字和 MG 元素没有与视频上实际重叠的平台 UI 遮挡区碰撞。",
+    无碰撞: "",
     无法定位: "无法读取元素位置",
     让AI检查: "让 AI 检查遮挡",
     发送中: "发送中…",
@@ -310,6 +310,14 @@ export function apply(ctx: PluginClientContext) {
   locale.register("chatcut.composition-guides", { en: zh, zh });
   const t = locale.bind("chatcut.composition-guides");
   const Player = playback.Player;
+  const PLATFORM_OPTIONS = [
+    { id: NO_OCCLUSION_ID, name: "无遮挡", ratioLabel: "原始画幅" },
+    ...PLATFORM_PROFILES.map((item) => ({
+      id: item.id,
+      name: item.name,
+      ratioLabel: item.ratioLabel,
+    })),
+  ];
   const CONFIDENCE_LABEL: Record<string, string> = {
     "official-template": "官方模板实测",
     "official-guideline": "官方指南",
@@ -422,7 +430,6 @@ export function apply(ctx: PluginClientContext) {
     snap,
     state,
     warnings,
-    playbackText,
     fps,
   }: {
     profile: PlatformProfile;
@@ -432,7 +439,6 @@ export function apply(ctx: PluginClientContext) {
     snap: Readonly<MemoryProjectModel>;
     state: Prefs;
     warnings: RiskWarning[];
-    playbackText: string;
     fps: number;
   }) {
     const [player, setPlayer] = useState<PlayerController | null>(null);
@@ -636,7 +642,7 @@ export function apply(ctx: PluginClientContext) {
                   pointerEvents: "none",
                 }}
               >
-                ↑ {(layout.letterbox.top * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
+                ↑ 黑边 {(layout.letterbox.top * 100).toFixed(1)}%
               </div>
             )}
             {layout.kind === "letterbox" && layout.letterbox.bottom > 0.03 && (
@@ -655,7 +661,7 @@ export function apply(ctx: PluginClientContext) {
                   pointerEvents: "none",
                 }}
               >
-                ↓ {(layout.letterbox.bottom * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
+                ↓ 黑边 {(layout.letterbox.bottom * 100).toFixed(1)}%
               </div>
             )}
             {layout.kind === "pillarbox" && layout.letterbox.left > 0.04 && (
@@ -675,7 +681,7 @@ export function apply(ctx: PluginClientContext) {
                   pointerEvents: "none",
                 }}
               >
-                左右黑边
+                黑边
                 <br />
                 {(layout.letterbox.left * 100).toFixed(1)}%
               </div>
@@ -728,7 +734,7 @@ export function apply(ctx: PluginClientContext) {
                 </div>
               ))}
 
-            {state.showSafe && (
+            {state.showSafe && profile.id !== NO_OCCLUSION_ID && (
               <div
                 style={{
                   position: "absolute",
@@ -888,9 +894,6 @@ export function apply(ctx: PluginClientContext) {
         {stageError && (
           <div className="text-destructive text-[11px]">{stageError}</div>
         )}
-        <div className="text-text-tertiary bg-background/60 rounded-md border border-divider px-2 py-1.5 text-[11px] leading-relaxed">
-          {playbackText}
-        </div>
       </div>
     );
   }
@@ -899,7 +902,13 @@ export function apply(ctx: PluginClientContext) {
     useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
     const state = useSyncExternalStore(subscribePrefs, () => prefs);
     const snap = useSyncExternalStore(project!.subscribe, project!.getSnapshot);
-    const profile = getPlatform(state.platform);
+    const compW = props.width;
+    const compH = props.height;
+    const profile = resolvePlatformProfile(
+      state.platform,
+      compW > 0 ? compW : 16,
+      compH > 0 ? compH : 9,
+    );
     const warnings = useMemo(
       () => computeWarnings(snap, profile),
       [snap, profile],
@@ -922,11 +931,8 @@ export function apply(ctx: PluginClientContext) {
       return () => window.removeEventListener("pointerdown", close);
     }, [menuOpen]);
 
-    if (!state.visible || props.width <= 0 || props.height <= 0) return null;
-    const compW = props.width;
-    const compH = props.height;
+    if (!state.visible || compW <= 0 || compH <= 0) return null;
     const layout = computePlaybackLayout(compW, compH, profile);
-    const playbackText = playbackSummary(layout, compW, compH, profile);
     // Viewer overlay is laid out in composition pixels and CSS-scaled with the
     // surface, so size overlay text/widgets relative to a 1920px-wide frame.
     const u = Math.max(0.4, compW / 1920);
@@ -1062,7 +1068,7 @@ export function apply(ctx: PluginClientContext) {
           ))}
 
         {/* Platform safe zone clipped to video content */}
-        {state.showSafe && safeCompRect && (
+        {state.showSafe && profile.id !== NO_OCCLUSION_ID && safeCompRect && (
           <div
             style={{
               position: "absolute",
@@ -1291,26 +1297,7 @@ export function apply(ctx: PluginClientContext) {
           />
         ))}
 
-        {/* Playback strategy hint (letterbox / pillarbox info) */}
-        <div
-          style={{
-            position: "absolute",
-            left: fs(24),
-            bottom: fs(24),
-            maxWidth: "78%",
-            padding: `${fs(14)}px ${fs(20)}px`,
-            borderRadius: fs(16),
-            backgroundColor: "rgba(15, 23, 42, 0.86)",
-            border: `${Math.max(1, fs(1.5))}px solid rgba(148,163,184,0.45)`,
-            color: "#e2e8f0",
-            fontSize: fs(34),
-            lineHeight: 1.45,
-          }}
-        >
-          {playbackText}
-        </div>
-
-        {/* IDM-like floating widget on the preview surface */}
+        {/* One-line draggable platform selector on the preview surface */}
         <div
           ref={widgetRef}
           onPointerDown={(event) => event.stopPropagation()}
@@ -1322,20 +1309,21 @@ export function apply(ctx: PluginClientContext) {
               : { right: fs(24), top: fs(24) }),
             pointerEvents: "auto",
             display: "flex",
-            flexDirection: "column",
-            gap: fs(18),
-            width: fs(900),
-            maxWidth: fs(1100),
-            padding: `${fs(24)}px ${fs(28)}px`,
-            borderRadius: fs(24),
+            alignItems: "center",
+            gap: fs(10),
+            width: fs(780),
+            maxWidth: `calc(100% - ${fs(48)}px)`,
+            padding: `${fs(10)}px ${fs(12)}px`,
+            borderRadius: fs(18),
             backgroundColor: "rgba(15, 23, 42, 0.95)",
             border: `${Math.max(1, fs(1.5))}px solid rgba(148, 163, 184, 0.55)`,
-            boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
+            boxShadow: "0 8px 22px rgba(0,0,0,0.5)",
             color: "#f8fafc",
-            fontSize: fs(34),
-            lineHeight: 1.45,
+            fontSize: fs(28),
+            lineHeight: 1.2,
             cursor: "default",
             userSelect: "none",
+            boxSizing: "border-box",
           }}
         >
           <div
@@ -1343,69 +1331,43 @@ export function apply(ctx: PluginClientContext) {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: fs(10),
+              gap: fs(8),
+              flex: 1,
+              minWidth: 0,
               cursor: "grab",
             }}
           >
-            <span style={{ opacity: 0.65, letterSpacing: -1, fontSize: fs(44) }}>⋮⋮</span>
-            <span style={{ fontWeight: 700, fontSize: fs(44) }}>{t("悬浮标题")}</span>
             <span
               style={{
-                marginLeft: "auto",
-                padding: `${fs(4)}px ${fs(10)}px`,
-                borderRadius: 999,
-                backgroundColor:
-                  warnings.length > 0
-                    ? "rgba(239, 68, 68, 0.34)"
-                    : "rgba(16, 185, 129, 0.3)",
-                color: warnings.length > 0 ? "#fecaca" : "#a7f3d0",
-                fontSize: fs(32),
-                fontWeight: 600,
-                whiteSpace: "nowrap",
+                opacity: 0.65,
+                letterSpacing: -1,
+                fontSize: fs(34),
+                flexShrink: 0,
               }}
             >
-              {warnings.length > 0
-                ? `⚠ ${warnings.length} ${t("处遮挡")}`
-                : `✓ ${t("无碰撞短")}`}
+              ⋮⋮
             </span>
-            <button
-              aria-label={t("隐藏参考线")}
-              title={`${t("隐藏参考线")}（插件仍在运行）`}
-              onClick={() => persistPrefs({ ...state, visible: false })}
-              style={{
-                border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.45)`,
-                borderRadius: fs(10),
-                background: "rgba(30,41,59,0.85)",
-                color: "#e2e8f0",
-                cursor: "pointer",
-                fontSize: fs(30),
-                lineHeight: `${fs(40)}px`,
-                padding: `${fs(4)}px ${fs(14)}px`,
-              }}
-              type="button"
-            >
-              − {t("隐藏参考线").replace("参考线", "")}
-            </button>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: fs(12) }}>
             <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
               <button
                 aria-expanded={menuOpen}
                 aria-haspopup="listbox"
-                onClick={() => setMenuOpen((prev) => !prev)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setMenuOpen((prev) => !prev);
+                }}
                 style={{
                   width: "100%",
-                  height: fs(78),
-                  borderRadius: fs(14),
-                  border: `${Math.max(1, fs(1.5))}px solid rgba(148, 163, 184, 0.55)`,
+                  height: fs(56),
+                  borderRadius: fs(12),
+                  border: `${Math.max(1, fs(1.4))}px solid rgba(148, 163, 184, 0.55)`,
                   backgroundColor: "rgba(30, 41, 59, 0.98)",
                   color: "#f8fafc",
-                  fontSize: fs(38),
-                  padding: `0 ${fs(16)}px`,
+                  fontSize: fs(28),
+                  padding: `0 ${fs(12)}px`,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: fs(10),
+                  gap: fs(8),
                   cursor: "pointer",
                   textAlign: "left",
                 }}
@@ -1414,7 +1376,7 @@ export function apply(ctx: PluginClientContext) {
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {profile.name} · {profile.ratioLabel}
                 </span>
-                <span style={{ opacity: 0.7, fontSize: fs(26), flexShrink: 0 }}>▾</span>
+                <span style={{ opacity: 0.7, fontSize: fs(20), flexShrink: 0 }}>▾</span>
               </button>
               {menuOpen && (
                 <div
@@ -1435,7 +1397,7 @@ export function apply(ctx: PluginClientContext) {
                     zIndex: 30,
                   }}
                 >
-                  {PLATFORM_PROFILES.map((item) => {
+                  {PLATFORM_OPTIONS.map((item) => {
                     const active = item.id === state.platform;
                     return (
                       <button
@@ -1452,14 +1414,14 @@ export function apply(ctx: PluginClientContext) {
                           alignItems: "center",
                           justifyContent: "space-between",
                           gap: fs(10),
-                          padding: `${fs(14)}px ${fs(18)}px`,
+                          padding: `${fs(12)}px ${fs(16)}px`,
                           border: "none",
                           borderBottom: `${Math.max(1, fs(1))}px solid rgba(148,163,184,0.18)`,
                           backgroundColor: active
                             ? "rgba(59, 130, 246, 0.32)"
                             : "transparent",
                           color: "#f8fafc",
-                          fontSize: fs(36),
+                          fontSize: fs(28),
                           fontWeight: active ? 700 : 500,
                           textAlign: "left",
                           cursor: "pointer",
@@ -1469,7 +1431,7 @@ export function apply(ctx: PluginClientContext) {
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {item.name}
                         </span>
-                        <span style={{ opacity: 0.75, fontSize: fs(30), flexShrink: 0 }}>
+                        <span style={{ opacity: 0.75, fontSize: fs(24), flexShrink: 0 }}>
                           {item.ratioLabel}
                         </span>
                       </button>
@@ -1478,35 +1440,46 @@ export function apply(ctx: PluginClientContext) {
                 </div>
               )}
             </div>
-            <span
-              style={{
-                padding: `${fs(6)}px ${fs(14)}px`,
-                borderRadius: fs(14),
-                backgroundColor: "rgba(255,255,255,0.14)",
-                fontWeight: 700,
-                fontSize: fs(34),
-                whiteSpace: "nowrap",
-              }}
-            >
-              {profile.ratioLabel}
-            </span>
           </div>
-          <div style={{ opacity: 0.88, fontSize: fs(34), lineHeight: 1.5 }}>
-            {profile.summary}
-          </div>
-          <div
+          <span
             style={{
-              padding: `${fs(12)}px ${fs(16)}px`,
-              borderRadius: fs(12),
-              backgroundColor: "rgba(59, 130, 246, 0.2)",
-              border: `${Math.max(1, fs(1.5))}px solid rgba(96, 165, 250, 0.4)`,
-              color: "#bfdbfe",
-              fontSize: fs(30),
-              lineHeight: 1.5,
+              padding: `${fs(4)}px ${fs(10)}px`,
+              borderRadius: 999,
+              backgroundColor:
+                warnings.length > 0
+                  ? "rgba(239, 68, 68, 0.34)"
+                  : "rgba(16, 185, 129, 0.3)",
+              color: warnings.length > 0 ? "#fecaca" : "#a7f3d0",
+              fontSize: fs(24),
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
-            {playbackText}
-          </div>
+            {warnings.length > 0
+              ? `⚠ ${warnings.length} ${t("处遮挡")}`
+              : `✓ ${t("无碰撞短")}`}
+          </span>
+          <button
+            aria-label={t("隐藏参考线")}
+            title={`${t("隐藏参考线")}（插件仍在运行）`}
+            onClick={() => persistPrefs({ ...state, visible: false })}
+            style={{
+              border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.45)`,
+              borderRadius: fs(10),
+              background: "rgba(30,41,59,0.85)",
+              color: "#e2e8f0",
+              cursor: "pointer",
+              fontSize: fs(24),
+              lineHeight: `${fs(34)}px`,
+              padding: `${fs(2)}px ${fs(10)}px`,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+            type="button"
+          >
+            − {t("隐藏参考线").replace("参考线", "")}
+          </button>
         </div>
       </div>
     );
@@ -1524,13 +1497,13 @@ export function apply(ctx: PluginClientContext) {
     const [note, setNote] = useState<string | null>(null);
     const [aiBusy, setAiBusy] = useState(false);
 
-    const profile = getPlatform(state.platform);
     const fps = toFps(snap.frameRate);
     const timeline =
       snap.timelines[snap.state.timelineId] ??
       Object.values(snap.timelines)[0];
     const compW = Number(timeline?.compositionWidth) || 1920;
     const compH = Number(timeline?.compositionHeight) || 1080;
+    const profile = resolvePlatformProfile(state.platform, compW, compH);
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile);
     const warnings = useMemo(
@@ -1615,16 +1588,18 @@ export function apply(ctx: PluginClientContext) {
                 }
                 value={state.platform}
               >
-                {PLATFORM_PROFILES.map((item) => (
+                {PLATFORM_OPTIONS.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name} · {item.ratioLabel}
                   </option>
                 ))}
               </select>
             </label>
-            <div className="text-text-tertiary text-[11px] leading-relaxed">
-              {profile.summary}
-            </div>
+            {profile.summary && (
+              <div className="text-text-tertiary text-[11px] leading-relaxed">
+                {profile.summary}
+              </div>
+            )}
             <Button
               className="w-full"
               onClick={() =>
@@ -1649,7 +1624,6 @@ export function apply(ctx: PluginClientContext) {
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1">
             <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-            <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
           </div>
           <select
             aria-label={t("平台")}
@@ -1659,14 +1633,14 @@ export function apply(ctx: PluginClientContext) {
             }
             value={state.platform}
           >
-            {PLATFORM_PROFILES.map((item) => (
+            {PLATFORM_OPTIONS.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name} · {item.ratioLabel}
               </option>
             ))}
           </select>
           <Button
-            disabled={aiBusy}
+            disabled={aiBusy || profile.id === NO_OCCLUSION_ID}
             onClick={() => void askAi()}
             size="compact"
             variant="secondary"
@@ -1707,7 +1681,6 @@ export function apply(ctx: PluginClientContext) {
               compW={compW}
               fps={fps}
               layout={layout}
-              playbackText={playbackText}
               profile={profile}
               snap={snap}
               state={state}
@@ -1739,11 +1712,7 @@ export function apply(ctx: PluginClientContext) {
                     : t("无碰撞短")}
                 </span>
               </div>
-              {warnings.length === 0 ? (
-                <div className="text-text-tertiary text-[11px] leading-relaxed">
-                  {t("无碰撞")}
-                </div>
-              ) : (
+              {warnings.length > 0 && (
                 <div className="space-y-1">
                   {warnings.slice(0, 12).map((warning, idx) => (
                     <button
@@ -1848,9 +1817,6 @@ export function apply(ctx: PluginClientContext) {
                   />
                 </label>
               </div>
-              <div className="text-text-tertiary text-[11px] leading-relaxed">
-                {t("UI示意图例")}
-              </div>
             </div>
 
             <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5 text-[11px]">
@@ -1858,49 +1824,45 @@ export function apply(ctx: PluginClientContext) {
                 <span className="text-xs font-medium">
                   {profile.name} · {profile.ratioLabel} · {profile.referenceFrame}
                 </span>
-                <span className="text-text-tertiary bg-surface-elevated rounded px-1.5 py-0.5 text-[10px]">
-                  {CONFIDENCE_LABEL[profile.dataConfidence] ??
-                    profile.dataConfidence}
-                </span>
-                <span className="text-text-tertiary">{profile.summary}</span>
+                {profile.id !== NO_OCCLUSION_ID && (
+                  <span className="text-text-tertiary bg-surface-elevated rounded px-1.5 py-0.5 text-[10px]">
+                    {CONFIDENCE_LABEL[profile.dataConfidence] ??
+                      profile.dataConfidence}
+                  </span>
+                )}
               </div>
-              <div className="text-text-tertiary leading-relaxed">
-                数据口径：{profile.dataSource}
-              </div>
-              <details className="text-text-tertiary">
-                <summary className="cursor-pointer select-none">
-                  {t("平台说明")}（{profile.zones.length}）
-                </summary>
-                <div className="mt-1.5 space-y-1">
-                  {profile.zones.map((zone) => (
-                    <div className="flex items-start gap-1.5" key={zone.id}>
-                      <span
-                        className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor:
-                            zone.severity === "blocking"
-                              ? "#ef4444"
-                              : "#f59e0b",
-                        }}
-                      />
-                      <span>
-                        <span className="text-text-secondary font-medium">
-                          {zone.label}
+              {profile.zones.length > 0 && (
+                <details className="text-text-tertiary">
+                  <summary className="cursor-pointer select-none">
+                    {t("平台说明")}（{profile.zones.length}）
+                  </summary>
+                  <div className="mt-1.5 space-y-1">
+                    {profile.zones.map((zone) => (
+                      <div className="flex items-start gap-1.5" key={zone.id}>
+                        <span
+                          className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor:
+                              zone.severity === "blocking"
+                                ? "#ef4444"
+                                : "#f59e0b",
+                          }}
+                        />
+                        <span>
+                          <span className="text-text-secondary font-medium">
+                            {zone.label}
+                          </span>
+                          <span className="ml-1">{zone.description}</span>
                         </span>
-                        <span className="ml-1">{zone.description}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-1.5">{t("安全区说明")}</div>
-              </details>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="text-text-tertiary text-[11px] leading-relaxed">
-          {t("仅预览")}
-        </div>
       </div>
     );
   }
