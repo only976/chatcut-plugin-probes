@@ -89,3 +89,9 @@
 - **Pixabay 视频全黑根因**：2026-12 实测 `GET /api/videos/` 的每个 hit 不再有顶层 `picture_id`（旧代码用它拼 Vimeo 640×360 缩略图，所以 `thumbnailUrl` 为空 → 卡片黑底图标），改为返回 `videos.{large,medium,small,tiny}.thumbnail`（如 `..._tiny.jpg` 720×1280 264KB，可直接加载）。现在优先取最小清晰度的 `thumbnail`，旧 `picture_id` 保留兜底；所有卡片在无图且有 `previewUrl` 时用 `<video preload="metadata" src="...#t=0.1">` 显示首帧。
 - **预览清晰度策略**：实测 Pixabay 视频 `large` 常为 4K/8K（例：2160×3840 20s 211MB），旧逻辑 `variants.find(width>=640)` 从 large 开始找 → 预览选中超大文件，播放慢/卡顿导致观感差；Pexels 旧逻辑选最小 ≥480 → 常是 640×360 糊。现在 `pickPreviewVariant(targetLongEdge=1280)` 在 MP4 里选长边 ≥1280 的最小档，否则选最大档：Pixabay 通常选中 `tiny`/`small`（720p 级），Pexels 选中 1280×720 HD。
 - **导入默认规格**：视频按长边接近 1920 选默认（Pixabay 即 `small` 1080p 档，而不是默认 4K 大文件），详情下拉仍可手动选任意规格；`importAsset` 记录可选 `previewUrl` 供已导入卡片无缩略图时兜底。
+
+## 0.6.1 原位悬停预览 + 拖拽准备重试
+
+- 悬停预览在 0.4.2 为消除「放大遮挡 + 与拖拽冲突」被整体移除；0.6.1 以不放大、不弹浮层的方式恢复：`HoverableMedia` 包装搜索结果/收藏/已导入三类瓦片，仅视频在悬停 180ms 后在瓦片内原位挂载 `HoverVideo`（muted/loop/playsInline/autoPlay、pointer-events-none、z-10 覆盖在静态缩略图之上、onPlaying 后淡入；离开/出错即卸载或回退缩略图）。不改变瓦片尺寸、不遮住相邻卡片；拖拽手柄在瓦片下方卡片正文中，指针移向手柄即触发父级 pointerleave 停止预览，因此不会与拖拽竞争。
+- `DragToTimelineHandle` 的 `prepare()` 增加最多 12 次 × 250ms 的失败重试：刚导入的素材在 Host 返回 assetId 后可能尚未同步到 renderer project store，旧逻辑一次失败即永久停用拖拽并显示「准备中…」。
+- 拖到时间线仍走公开 `ctx.drag`（与内置 Media Pool 同一条 HTML5 drag 通道：`buildLibraryAssetDrag` + `beginLocalDrag` + `ASSET_DRAG_MIME`）；可拖动的是已进入当前项目素材池的 asset（已导入卡片、详情导入后、搜索结果导入成功后），未导入远程结果受公开契约限制（DragItem 只接受已有项目 asset 或 File）需先导入。

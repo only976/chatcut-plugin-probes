@@ -1,7 +1,15 @@
 import "@chatcut/plugin/remote";
 import type { PluginClientContext, PreparedDrag } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 export const inject = ["slots", "locale", "remote", "drag"];
 
@@ -401,6 +409,101 @@ function VideoFrameThumb({ src }: { src: string }) {
   );
 }
 
+function HoverVideo({
+  src,
+  poster,
+  onError,
+}: {
+  src: string;
+  poster?: string;
+  onError: () => void;
+}) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    video.muted = true;
+    void video.play().catch(() => undefined);
+  }, []);
+  return (
+    <video
+      aria-hidden="true"
+      autoPlay
+      className="pointer-events-none absolute inset-0 z-10 h-full w-full object-cover transition-opacity duration-150"
+      disablePictureInPicture
+      loop
+      muted
+      onError={onError}
+      onLoadedData={() => setVisible(true)}
+      onPlaying={() => setVisible(true)}
+      playsInline
+      poster={poster}
+      preload="metadata"
+      ref={ref}
+      src={src}
+      style={{ opacity: visible ? 1 : 0 }}
+      tabIndex={-1}
+    />
+  );
+}
+
+// In-place hover preview: replaces the tile still with a muted looping video
+// after a short hover delay. It never enlarges/overlays neighbouring cards and
+// is pointer-events-none, so it cannot compete with card clicks or the
+// drag-to-timeline handle (which lives below the tile in the card body).
+function HoverableMedia({
+  kind,
+  previewUrl,
+  poster,
+  className,
+  style,
+  children,
+}: {
+  kind: string;
+  previewUrl?: string;
+  poster?: string;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  const [hovering, setHovering] = useState(false);
+  const [active, setActive] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  useEffect(() => {
+    window.clearTimeout(timerRef.current);
+    if (!hovering || kind !== "video" || !previewUrl || failed) {
+      setActive(false);
+      return;
+    }
+    timerRef.current = window.setTimeout(() => setActive(true), 180);
+    return () => window.clearTimeout(timerRef.current);
+  }, [hovering, kind, previewUrl, failed]);
+  const playable = active && hovering && !failed && Boolean(previewUrl);
+  return (
+    <div
+      className={className}
+      onPointerEnter={() => setHovering(true)}
+      onPointerLeave={() => setHovering(false)}
+      style={style}
+    >
+      {children}
+      {playable ? (
+        <HoverVideo
+          onError={() => {
+            setFailed(true);
+            setActive(false);
+          }}
+          poster={poster || undefined}
+          src={previewUrl!}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 export function apply(ctx: PluginClientContext) {
   const { drag, locale, remote, slots } = ctx;
   if (!locale || !slots) return;
@@ -459,29 +562,44 @@ export function apply(ctx: PluginClientContext) {
       if (!drag || !assetId) return;
       const controller = new AbortController();
       let active = true;
+      let retryTimer: number | undefined;
+      let attempts = 0;
       setReady(false);
-      void drag.actions
-        .prepare([{ kind: "asset", assetId }], controller.signal)
-        .then((prepared) => {
-          if (!active || controller.signal.aborted) {
-            prepared.release();
-            return;
-          }
-          preparedRef.current?.release();
-          preparedRef.current = prepared;
-          setReady(true);
-        })
-        .catch(() => {
-          if (active) setReady(false);
-        });
+      const attempt = () => {
+        drag.actions
+          .prepare([{ kind: "asset", assetId }], controller.signal)
+          .then((prepared) => {
+            if (!active || controller.signal.aborted) {
+              prepared.release();
+              return;
+            }
+            preparedRef.current?.release();
+            preparedRef.current = prepared;
+            setReady(true);
+          })
+          .catch(() => {
+            if (!active || controller.signal.aborted) return;
+            // Right after import the asset can still be propagating from the
+            // host into the project store; retry briefly instead of staying
+            // permanently non-draggable.
+            attempts += 1;
+            if (attempts <= 12) {
+              retryTimer = window.setTimeout(attempt, 250);
+            } else {
+              setReady(false);
+            }
+          });
+      };
+      attempt();
       return () => {
         active = false;
+        window.clearTimeout(retryTimer);
         controller.abort();
         preparedRef.current?.release();
         preparedRef.current = null;
         setReady(false);
       };
-    }, [assetId]);
+    }, [assetId, drag]);
     if (!drag) return null;
     return (
       <span
@@ -1370,7 +1488,7 @@ export function apply(ctx: PluginClientContext) {
             设置
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.6.0
+            v0.6.1
           </span>
         </div>
 
@@ -1785,8 +1903,11 @@ export function apply(ctx: PluginClientContext) {
                       className="group flex min-w-0 flex-col gap-1"
                       key={`${record.assetId}-${record.importedAt}`}
                     >
-                      <div
+                      <HoverableMedia
                         className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
+                        kind={record.kind}
+                        poster={record.thumbnailUrl}
+                        previewUrl={record.previewUrl}
                         style={{
                           border: "1px solid var(--divider)",
                           backgroundColor:
@@ -1847,7 +1968,7 @@ export function apply(ctx: PluginClientContext) {
                         >
                           已在素材池
                         </span>
-                      </div>
+                      </HoverableMedia>
                       <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
                         <div className="truncate text-xs font-medium">
                           {record.title}
@@ -1962,8 +2083,11 @@ export function apply(ctx: PluginClientContext) {
                       role="button"
                       tabIndex={0}
                     >
-                      <div
+                      <HoverableMedia
                         className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
+                        kind={item.kind}
+                        poster={item.thumbnailUrl}
+                        previewUrl={item.previewUrl}
                         style={{
                           border: "1px solid var(--divider)",
                           backgroundColor:
@@ -2030,7 +2154,7 @@ export function apply(ctx: PluginClientContext) {
                             <path d={ICON_PATHS.heart} />
                           </svg>
                         </button>
-                      </div>
+                      </HoverableMedia>
                       <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
                         <div className="truncate text-xs font-medium">
                           {item.title}
@@ -2444,8 +2568,11 @@ export function apply(ctx: PluginClientContext) {
                         role="button"
                         tabIndex={0}
                       >
-                        <div
+                        <HoverableMedia
                           className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
+                          kind={item.kind}
+                          poster={item.thumbnailUrl}
+                          previewUrl={item.previewUrl}
                           style={{
                             border: selectedCard
                               ? "2px solid var(--primary, #2563eb)"
@@ -2564,7 +2691,7 @@ export function apply(ctx: PluginClientContext) {
                               {formatDuration(item.durationMs)}
                             </span>
                           ) : null}
-                        </div>
+                        </HoverableMedia>
                         <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
                           <div className="text-text-primary truncate text-xs font-medium">
                             {item.title}
