@@ -368,6 +368,18 @@ export function apply(ctx: PluginClientContext) {
     const [dragPos, setDragPos] = useState<{ left: number; top: number } | null>(
       null,
     );
+    const [menuOpen, setMenuOpen] = useState(false);
+
+    useEffect(() => {
+      if (!menuOpen) return;
+      const close = (event: PointerEvent) => {
+        if (!widgetRef.current?.contains(event.target as Node)) {
+          setMenuOpen(false);
+        }
+      };
+      window.addEventListener("pointerdown", close);
+      return () => window.removeEventListener("pointerdown", close);
+    }, [menuOpen]);
 
     if (!state.visible || props.width <= 0 || props.height <= 0) return null;
     const compW = props.width;
@@ -488,9 +500,9 @@ export function apply(ctx: PluginClientContext) {
               <span
                 style={{
                   position: "absolute",
-                  left: fs(4),
-                  top: fs(4),
-                  maxWidth: `calc(100% - ${fs(8)}px)`,
+                  left: fs(8),
+                  top: fs(8),
+                  maxWidth: `calc(100% - ${fs(16)}px)`,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -524,14 +536,14 @@ export function apply(ctx: PluginClientContext) {
             <span
               style={{
                 position: "absolute",
-                left: fs(4),
-                top: fs(4),
-                padding: `${fs(3)}px ${fs(8)}px`,
-                borderRadius: fs(6),
+                left: fs(8),
+                top: fs(8),
+                padding: `${fs(6)}px ${fs(14)}px`,
+                borderRadius: fs(10),
                 backgroundColor: "rgba(16, 185, 129, 0.92)",
                 color: "#fff",
-                fontSize: fs(30),
-                lineHeight: `${fs(38)}px`,
+                fontSize: fs(40),
+                lineHeight: `${fs(50)}px`,
                 fontWeight: 700,
               }}
             >
@@ -664,13 +676,13 @@ export function apply(ctx: PluginClientContext) {
                         left: "50%",
                         top: "100%",
                         transform: "translateX(-50%)",
-                        marginTop: fs(2),
-                        padding: `${fs(2)}px ${fs(8)}px`,
-                        borderRadius: fs(6),
-                        backgroundColor: "rgba(15, 23, 42, 0.82)",
+                        marginTop: fs(4),
+                        padding: `${fs(3)}px ${fs(12)}px`,
+                        borderRadius: fs(8),
+                        backgroundColor: "rgba(15, 23, 42, 0.86)",
                         color: "#f8fafc",
-                        fontSize: fs(28),
-                        lineHeight: `${fs(34)}px`,
+                        fontSize: fs(34),
+                        lineHeight: `${fs(42)}px`,
                         fontWeight: 600,
                         whiteSpace: "nowrap",
                         textShadow: "0 1px 2px rgba(0,0,0,0.8)",
@@ -706,11 +718,11 @@ export function apply(ctx: PluginClientContext) {
                   alignItems: "center",
                   justifyContent: "center",
                   boxSizing: "border-box",
-                  padding: `0 ${fs(8)}px`,
+                  padding: `0 ${fs(12)}px`,
                   overflow: "hidden",
                   whiteSpace: "nowrap",
                   textOverflow: "ellipsis",
-                  fontSize: fs(30),
+                  fontSize: fs(34),
                   fontWeight: 600,
                   lineHeight: 1.1,
                   textShadow: "0 1px 2px rgba(0,0,0,0.8)",
@@ -744,14 +756,14 @@ export function apply(ctx: PluginClientContext) {
             position: "absolute",
             left: fs(24),
             bottom: fs(24),
-            maxWidth: "72%",
-            padding: `${fs(10)}px ${fs(16)}px`,
-            borderRadius: fs(14),
-            backgroundColor: "rgba(15, 23, 42, 0.82)",
-            border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.4)`,
+            maxWidth: "78%",
+            padding: `${fs(14)}px ${fs(20)}px`,
+            borderRadius: fs(16),
+            backgroundColor: "rgba(15, 23, 42, 0.86)",
+            border: `${Math.max(1, fs(1.5))}px solid rgba(148,163,184,0.45)`,
             color: "#e2e8f0",
-            fontSize: fs(26),
-            lineHeight: 1.4,
+            fontSize: fs(34),
+            lineHeight: 1.45,
           }}
         >
           {playbackText}
@@ -770,16 +782,16 @@ export function apply(ctx: PluginClientContext) {
             pointerEvents: "auto",
             display: "flex",
             flexDirection: "column",
-            gap: fs(14),
-            width: fs(760),
-            maxWidth: fs(980),
-            padding: `${fs(18)}px ${fs(22)}px`,
-            borderRadius: fs(20),
+            gap: fs(18),
+            width: fs(900),
+            maxWidth: fs(1100),
+            padding: `${fs(24)}px ${fs(28)}px`,
+            borderRadius: fs(24),
             backgroundColor: "rgba(15, 23, 42, 0.95)",
             border: `${Math.max(1, fs(1.5))}px solid rgba(148, 163, 184, 0.55)`,
             boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
             color: "#f8fafc",
-            fontSize: fs(28),
+            fontSize: fs(34),
             lineHeight: 1.45,
             cursor: "default",
             userSelect: "none",
@@ -794,8 +806,8 @@ export function apply(ctx: PluginClientContext) {
               cursor: "grab",
             }}
           >
-            <span style={{ opacity: 0.65, letterSpacing: -1, fontSize: fs(34) }}>⋮⋮</span>
-            <span style={{ fontWeight: 700, fontSize: fs(34) }}>{t("悬浮标题")}</span>
+            <span style={{ opacity: 0.65, letterSpacing: -1, fontSize: fs(44) }}>⋮⋮</span>
+            <span style={{ fontWeight: 700, fontSize: fs(44) }}>{t("悬浮标题")}</span>
             <span
               style={{
                 marginLeft: "auto",
@@ -806,7 +818,7 @@ export function apply(ctx: PluginClientContext) {
                     ? "rgba(239, 68, 68, 0.34)"
                     : "rgba(16, 185, 129, 0.3)",
                 color: warnings.length > 0 ? "#fecaca" : "#a7f3d0",
-                fontSize: fs(26),
+                fontSize: fs(32),
                 fontWeight: 600,
                 whiteSpace: "nowrap",
               }}
@@ -825,65 +837,131 @@ export function apply(ctx: PluginClientContext) {
                 background: "rgba(30,41,59,0.85)",
                 color: "#e2e8f0",
                 cursor: "pointer",
-                fontSize: fs(26),
-                lineHeight: `${fs(34)}px`,
-                padding: `${fs(3)}px ${fs(12)}px`,
+                fontSize: fs(30),
+                lineHeight: `${fs(40)}px`,
+                padding: `${fs(4)}px ${fs(14)}px`,
               }}
               type="button"
             >
               − {t("隐藏参考线").replace("参考线", "")}
             </button>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: fs(10) }}>
-            <select
-              aria-label={t("平台")}
-              value={state.platform}
-              onChange={(event) =>
-                persistPrefs({ ...state, platform: event.target.value })
-              }
-              style={{
-                flex: 1,
-                minWidth: 0,
-                height: fs(64),
-                borderRadius: fs(12),
-                border: `${Math.max(1, fs(1.3))}px solid rgba(148, 163, 184, 0.55)`,
-                backgroundColor: "rgba(30, 41, 59, 0.98)",
-                color: "#f8fafc",
-                fontSize: fs(30),
-                padding: `0 ${fs(14)}px`,
-              }}
-            >
-              {PLATFORM_PROFILES.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.ratioLabel}
-                </option>
-              ))}
-            </select>
+          <div style={{ display: "flex", alignItems: "center", gap: fs(12) }}>
+            <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+              <button
+                aria-expanded={menuOpen}
+                aria-haspopup="listbox"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                style={{
+                  width: "100%",
+                  height: fs(78),
+                  borderRadius: fs(14),
+                  border: `${Math.max(1, fs(1.5))}px solid rgba(148, 163, 184, 0.55)`,
+                  backgroundColor: "rgba(30, 41, 59, 0.98)",
+                  color: "#f8fafc",
+                  fontSize: fs(38),
+                  padding: `0 ${fs(16)}px`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: fs(10),
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+                type="button"
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {profile.name} · {profile.ratioLabel}
+                </span>
+                <span style={{ opacity: 0.7, fontSize: fs(26), flexShrink: 0 }}>▾</span>
+              </button>
+              {menuOpen && (
+                <div
+                  role="listbox"
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    ...(dragPos && dragPos.top > 45
+                      ? { bottom: `calc(100% + ${fs(8)}px)` }
+                      : { top: `calc(100% + ${fs(8)}px)` }),
+                    maxHeight: fs(620),
+                    overflowY: "auto",
+                    borderRadius: fs(14),
+                    border: `${Math.max(1, fs(1.5))}px solid rgba(148,163,184,0.55)`,
+                    backgroundColor: "rgba(15, 23, 42, 0.98)",
+                    boxShadow: "0 12px 30px rgba(0,0,0,0.55)",
+                    zIndex: 30,
+                  }}
+                >
+                  {PLATFORM_PROFILES.map((item) => {
+                    const active = item.id === state.platform;
+                    return (
+                      <button
+                        key={item.id}
+                        aria-selected={active}
+                        onClick={() => {
+                          persistPrefs({ ...state, platform: item.id });
+                          setMenuOpen(false);
+                        }}
+                        role="option"
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: fs(10),
+                          padding: `${fs(14)}px ${fs(18)}px`,
+                          border: "none",
+                          borderBottom: `${Math.max(1, fs(1))}px solid rgba(148,163,184,0.18)`,
+                          backgroundColor: active
+                            ? "rgba(59, 130, 246, 0.32)"
+                            : "transparent",
+                          color: "#f8fafc",
+                          fontSize: fs(36),
+                          fontWeight: active ? 700 : 500,
+                          textAlign: "left",
+                          cursor: "pointer",
+                        }}
+                        type="button"
+                      >
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {item.name}
+                        </span>
+                        <span style={{ opacity: 0.75, fontSize: fs(30), flexShrink: 0 }}>
+                          {item.ratioLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             <span
               style={{
-                padding: `${fs(5)}px ${fs(12)}px`,
-                borderRadius: fs(12),
+                padding: `${fs(6)}px ${fs(14)}px`,
+                borderRadius: fs(14),
                 backgroundColor: "rgba(255,255,255,0.14)",
                 fontWeight: 700,
-                fontSize: fs(30),
+                fontSize: fs(34),
                 whiteSpace: "nowrap",
               }}
             >
               {profile.ratioLabel}
             </span>
           </div>
-          <div style={{ opacity: 0.86, fontSize: fs(26), lineHeight: 1.45 }}>
+          <div style={{ opacity: 0.88, fontSize: fs(34), lineHeight: 1.5 }}>
             {profile.summary}
           </div>
           <div
             style={{
-              padding: `${fs(8)}px ${fs(12)}px`,
-              borderRadius: fs(10),
-              backgroundColor: "rgba(59, 130, 246, 0.18)",
-              border: `${Math.max(1, fs(1.2))}px solid rgba(96, 165, 250, 0.35)`,
+              padding: `${fs(12)}px ${fs(16)}px`,
+              borderRadius: fs(12),
+              backgroundColor: "rgba(59, 130, 246, 0.2)",
+              border: `${Math.max(1, fs(1.5))}px solid rgba(96, 165, 250, 0.4)`,
               color: "#bfdbfe",
-              fontSize: fs(24),
-              lineHeight: 1.45,
+              fontSize: fs(30),
+              lineHeight: 1.5,
             }}
           >
             {playbackText}
