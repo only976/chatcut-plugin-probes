@@ -272,6 +272,10 @@ export function apply(ctx: PluginClientContext) {
     const [importing, setImporting] = useState(false);
     const [importError, setImportError] = useState<string | null>(null);
     const [importedId, setImportedId] = useState<string | null>(null);
+    const [quickImportingKey, setQuickImportingKey] = useState<string | null>(null);
+    const [quickImportedKeys, setQuickImportedKeys] = useState<Set<string>>(
+      () => new Set(),
+    );
     const [toast, setToast] = useState<string | null>(null);
     const [testingId, setTestingId] = useState<string | null>(null);
     const [testResults, setTestResults] = useState<
@@ -520,45 +524,66 @@ export function apply(ctx: PluginClientContext) {
       setImporting(false);
     }
 
+    async function importItem(item: AssetView, index: number): Promise<string> {
+      const variant = item.variants[index] ?? item.variants[0];
+      if (!variant) throw new Error("该素材没有可导入的文件地址");
+      const res = await remote.resourceLibrary.importAsset({
+        provider: item.provider,
+        sourceId: item.id,
+        kind: item.kind,
+        title: item.title,
+        creator: item.creator,
+        creatorUrl: item.creatorUrl,
+        sourcePageUrl: item.sourcePageUrl,
+        url: variant.url,
+        variantLabel: variant.label,
+        mime: variant.mime,
+        format: item.format,
+        licenseId: item.license.id,
+        licenseName: item.license.name,
+        licenseUrl: item.license.url,
+        attributionRequired: item.license.attributionRequired,
+        commercialUse: item.license.commercialUse,
+        derivatives: item.license.derivatives,
+        shareAlike: item.license.shareAlike,
+        attributionText: item.license.attributionText,
+      });
+      if (!res.ok) throw res.error;
+      return res.value.assetId;
+    }
+
     async function importSelected() {
       if (!selected || importing) return;
-      const variant = selected.variants[variantIndex] ?? selected.variants[0];
-      if (!variant) {
-        setImportError("该素材没有可导入的文件地址");
-        return;
-      }
       setImporting(true);
       setImportError(null);
       setImportedId(null);
       try {
-        const res = await remote.resourceLibrary.importAsset({
-          provider: selected.provider,
-          sourceId: selected.id,
-          kind: selected.kind,
-          title: selected.title,
-          creator: selected.creator,
-          creatorUrl: selected.creatorUrl,
-          sourcePageUrl: selected.sourcePageUrl,
-          url: variant.url,
-          variantLabel: variant.label,
-          mime: variant.mime,
-          format: selected.format,
-          licenseId: selected.license.id,
-          licenseName: selected.license.name,
-          licenseUrl: selected.license.url,
-          attributionRequired: selected.license.attributionRequired,
-          commercialUse: selected.license.commercialUse,
-          derivatives: selected.license.derivatives,
-          shareAlike: selected.license.shareAlike,
-          attributionText: selected.license.attributionText,
-        });
-        if (!res.ok) throw res.error;
-        setImportedId(res.value.assetId);
+        const assetId = await importItem(selected, variantIndex);
+        setImportedId(assetId);
         setToast(`已导入「${selected.title}」到素材池`);
       } catch (err) {
         setImportError(err instanceof Error ? err.message : String(err));
       } finally {
         setImporting(false);
+      }
+    }
+
+    async function quickImport(item: AssetView) {
+      const key = `${item.provider}:${item.id}`;
+      if (quickImportingKey) return;
+      setQuickImportingKey(key);
+      try {
+        await importItem(item, 0);
+        setQuickImportedKeys((prev) => {
+          const next = new Set(prev);
+          next.add(key);
+          return next;
+        });
+        setToast(`已导入「${item.title}」到素材池`);
+      } catch (err) {
+        setToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setQuickImportingKey(null);
       }
     }
 
@@ -1067,12 +1092,26 @@ export function apply(ctx: PluginClientContext) {
                       gap: 10,
                     }}
                   >
-                    {results.map((item) => (
-                      <button
-                        className="border-divider bg-surface-overlay hover:border-text-tertiary/50 group flex flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
-                        key={`${item.provider}:${item.id}`}
+                    {results.map((item) => {
+                      const key = `${item.provider}:${item.id}`;
+                      const quickBusy = quickImportingKey === key;
+                      const quickDone = quickImportedKeys.has(key);
+                      return (
+                      <div
+                        className="border-divider bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
+                        key={key}
                         onClick={() => openDetail(item)}
-                        type="button"
+                        onKeyDown={(event) => {
+                          if (
+                            event.target === event.currentTarget &&
+                            (event.key === "Enter" || event.key === " ")
+                          ) {
+                            event.preventDefault();
+                            openDetail(item);
+                          }
+                        }}
+                        role="button"
+                        tabIndex={0}
                       >
                         <div
                           className="relative flex items-center justify-center overflow-hidden"
@@ -1100,6 +1139,9 @@ export function apply(ctx: PluginClientContext) {
                               }
                               draggable={false}
                               loading="lazy"
+                              onError={(event) => {
+                                event.currentTarget.style.opacity = "0";
+                              }}
                               src={item.thumbnailUrl}
                               style={
                                 item.kind === "icon"
@@ -1155,13 +1197,27 @@ export function apply(ctx: PluginClientContext) {
                           </div>
                           <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                             <LicenseBadge compact license={item.license} />
-                            <span className="text-text-tertiary truncate text-[9px] uppercase">
-                              {item.format}
-                            </span>
+                            <button
+                              className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                              disabled={quickBusy || Boolean(quickImportingKey)}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void quickImport(item);
+                              }}
+                              title="使用默认规格直接导入素材池"
+                              type="button"
+                            >
+                              <Icon
+                                name={quickDone ? "check" : "download"}
+                                size={10}
+                              />
+                              {quickBusy ? "导入中…" : quickDone ? "已导入" : "导入"}
+                            </button>
                           </div>
                         </div>
-                      </button>
-                    ))}
+                      </div>
+                      );
+                    })}
                   </div>
                   {searchMeta?.hasMore ? (
                     <div className="mt-4 flex justify-center">
