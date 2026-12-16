@@ -92,30 +92,11 @@ function useElementVisible(ref: { current: HTMLElement | null }): boolean {
       if (el && el.isConnected) {
         const rect = el.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
-          const check = (
-            el as HTMLElement & {
-              checkVisibility?: (options?: Record<string, boolean>) => boolean;
-            }
-          ).checkVisibility;
-          if (typeof check === "function") {
-            try {
-              next = check.call(el, {
-                checkVisibilityCSS: true,
-                visibilityProperty: true,
-                opacityProperty: false,
-              });
-            } catch {
-              next = true;
-            }
-          } else {
-            next = true;
-          }
-        }
-        if (next) {
           const style = window.getComputedStyle(el);
-          if (style.visibility === "hidden" || style.display === "none") {
-            next = false;
-          }
+          next =
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            Number(style.opacity) !== 0;
         }
       }
       setVisible((prev) => (prev === next ? prev : next));
@@ -823,7 +804,7 @@ export function apply(ctx: PluginClientContext) {
             padding: stagePad,
             boxSizing: "border-box",
             background:
-              "linear-gradient(180deg, #f5f7fa 0%, #e8edf3 100%)",
+              "linear-gradient(180deg, #f8fafc 0%, #e9eef4 100%)",
             border: "1px solid rgba(148,163,184,0.28)",
           }}
         >
@@ -890,68 +871,6 @@ export function apply(ctx: PluginClientContext) {
               )}
             </div>
 
-            {/* Black-bar hints (letterbox / pillarbox） */}
-            {layout.kind === "letterbox" && layout.letterbox.top > 0.03 && (
-              <div
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  height: `${layout.letterbox.top * 100}%`,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "rgba(255,255,255,0.55)",
-                  fontSize: 10,
-                  pointerEvents: "none",
-                }}
-              >
-                ↑ 黑边 {(layout.letterbox.top * 100).toFixed(1)}%
-              </div>
-            )}
-            {layout.kind === "letterbox" && layout.letterbox.bottom > 0.03 && (
-              <div
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: `${layout.letterbox.bottom * 100}%`,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "rgba(255,255,255,0.55)",
-                  fontSize: 10,
-                  pointerEvents: "none",
-                }}
-              >
-                ↓ 黑边 {(layout.letterbox.bottom * 100).toFixed(1)}%
-              </div>
-            )}
-            {layout.kind === "pillarbox" && layout.letterbox.left > 0.04 && (
-              <div
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: `${layout.letterbox.left * 100}%`,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "rgba(255,255,255,0.55)",
-                  fontSize: 10,
-                  textAlign: "center",
-                  pointerEvents: "none",
-                }}
-              >
-                黑边
-                <br />
-                {(layout.letterbox.left * 100).toFixed(1)}%
-              </div>
-            )}
-
             {/* Platform viewport overlay: occlusion zones, safe zone, dashed UI icons */}
             {state.showZones &&
               profile.zones.map((zone) => (
@@ -976,26 +895,6 @@ export function apply(ctx: PluginClientContext) {
                     pointerEvents: "none",
                   }}
                 >
-                  <span
-                    style={{
-                      position: "absolute",
-                      left: 3,
-                      top: 3,
-                      maxWidth: "calc(100% - 6px)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      padding: "1px 4px",
-                      borderRadius: 4,
-                      backgroundColor: "rgba(15,23,42,0.88)",
-                      color: "#fecaca",
-                      fontSize: 9,
-                      lineHeight: "12px",
-                      fontWeight: 700,
-                    }}
-                  >
-                    {zone.label.split("：")[0]}
-                  </span>
                 </div>
               ))}
 
@@ -1327,7 +1226,7 @@ export function apply(ctx: PluginClientContext) {
                   fontWeight: 700,
                 }}
               >
-                {zone.label}
+                {zone.label.split("：")[0]}
               </span>
             </div>
           ))}
