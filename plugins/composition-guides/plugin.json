@@ -1,8 +1,8 @@
 {
   "id": "chatcut.composition-guides",
   "name": "平台安全区参考台",
-  "description": "在 Viewer 上叠加目标平台的裁切范围、安全区、三分线与中心线参考，手动构图时实时确认标题/字幕/主体是否会被裁掉。",
-  "version": "0.1.0",
+  "description": "平台播放预览与安全区/遮挡检查：按发布平台展示真实屏幕效果（自动黑边 + 平台 UI 覆盖 + 安全区），跟随时间线播放并检测字幕/文字/MG 遮挡。",
+  "version": "0.2.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

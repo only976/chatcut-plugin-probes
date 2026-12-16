@@ -6,13 +6,12 @@ import type {
   ViewerOverlayProps,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_PLATFORM_ID,
   ICON_PATHS,
   PLATFORM_PROFILES,
   getPlatform,
-  platformProfilesJson,
   type NormRect,
   type PlatformProfile,
 } from "./platforms";
@@ -21,7 +20,6 @@ export const inject = [
   "project",
   "slots",
   "playback",
-  "fileActions",
   "sessions",
   "locale",
   "remote",
@@ -263,19 +261,19 @@ function computeWarnings(
 }
 
 export function apply(ctx: PluginClientContext) {
-  const { fileActions, locale, playback, project, remote, sessions, slots } = ctx;
-  if (!project || !slots || !playback || !fileActions || !sessions || !locale) return;
+  const { locale, playback, project, remote, sessions, slots } = ctx;
+  if (!project || !slots || !playback || !sessions || !locale) return;
 
   const zh = {
     标题: "平台安全区参考台",
     副标题:
-      "平台播放预览：按发布平台展示真实屏幕效果（画幅不同自动补黑边 + 平台 UI 覆盖 + 安全区），并检查字幕/文字/MG 是否被挡住。",
-    空标题: "选择发布平台，查看安全区与遮挡位置",
+      "按发布平台查看真实播放效果、安全区与 UI 遮挡。",
+    空标题: "选择发布平台，查看平台播放效果",
     空说明:
       "不同平台的屏幕比例、黑边策略和简介/评论/点赞/导航栏位置都不同。选一个平台后，可以在平台屏幕播放预览里看到真实播放效果，并在 Viewer 悬浮小窗随时切换平台。",
     隐藏参考线: "隐藏参考线",
     显示参考线: "显示参考线",
-    已隐藏提示: "参考线已隐藏：插件仍在运行，只是不在 Viewer 上叠加参考线；可随时重新显示。",
+    已隐藏提示: "Viewer 参考线已隐藏（插件仍在运行，可勾选上方「在 Viewer 显示参考线」恢复）。",
     平台: "发布平台",
     遮挡区: "平台遮挡区 & UI 图标",
     安全区: "安全区",
@@ -288,15 +286,12 @@ export function apply(ctx: PluginClientContext) {
     碰撞检查: "当前画面碰撞检查",
     无碰撞: "当前时间线的字幕、文字和 MG 元素没有与视频上实际重叠的平台 UI 遮挡区碰撞。",
     无法定位: "无法读取元素位置",
-    导出规范: "导出平台规范 JSON",
     让AI检查: "让 AI 检查遮挡",
     发送中: "发送中…",
-    规范已保存: "平台规范已保存",
-    取消保存: "已取消保存",
     已发送AI: "已把当前平台的遮挡区与碰撞结果发给 AI 检查",
     发送失败: "发送失败",
     保存失败: "保存设置失败",
-    仅预览: "面板上方是完整平台屏幕播放预览（含自动黑边）；主 Viewer 上的参考线只显示与视频画面重叠的部分，不会进入导出。平台 UI 以归一化坐标表示，实际版本可能略有调整。",
+    仅预览: "面板左侧是跟随时间线的完整平台屏幕播放预览（含自动黑边）；主 Viewer 只显示与视频画面重叠的部分，不会进入导出。平台 UI 以归一化坐标表示，实际版本可能略有调整。",
     安全: "安全区",
     遮挡: "被遮挡",
     裁切: "被裁切",
@@ -304,7 +299,11 @@ export function apply(ctx: PluginClientContext) {
     处遮挡: "处碰撞",
     无碰撞短: "无碰撞",
     播放预览: "平台播放预览",
-    同步到播放头: "同步到播放头",
+    跟随时间线: "跟随时间线",
+    开始预览: "开始预览",
+    在Viewer显示: "在 Viewer 显示参考线",
+    平台说明: "平台遮挡位置说明",
+    预览加载失败: "预览加载失败",
     播放: "播放",
     暂停: "暂停",
   };
@@ -352,6 +351,548 @@ export function apply(ctx: PluginClientContext) {
         console.error(t("保存失败"), res.error);
       }
     });
+  }
+
+  function PreviewTransport({ fps }: { fps: number }) {
+    const editor = playback!.editor;
+    const editorSnap = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
+    const [controlError, setControlError] = useState<string | null>(null);
+    const maxFrame = Math.max(0, editorSnap.durationFrames - 1);
+    const frame = Math.min(maxFrame, Math.max(0, Math.round(editorSnap.frame)));
+
+    async function togglePlay() {
+      setControlError(null);
+      try {
+        if (editorSnap.playing) {
+          await editor.pause();
+        } else {
+          if (maxFrame > 0 && frame >= maxFrame) await editor.seek(0);
+          await editor.play();
+        }
+      } catch (err) {
+        setControlError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={() => void togglePlay()}
+            size="compact"
+            variant="outline"
+          >
+            {editorSnap.playing ? t("暂停") : t("播放")}
+          </Button>
+          <span className="text-text-secondary text-ui-caption tabular-nums">
+            {formatTime(frame, fps)} / {formatTime(maxFrame, fps)}
+          </span>
+          <input
+            aria-label="平台预览播放位置"
+            className="min-w-[80px] flex-1"
+            max={maxFrame}
+            min={0}
+            onChange={(event) => {
+              setControlError(null);
+              void editor.seek(Number(event.target.value)).catch((err) => {
+                setControlError(
+                  err instanceof Error ? err.message : String(err),
+                );
+              });
+            }}
+            type="range"
+            value={frame}
+          />
+          <span className="text-text-tertiary text-[10px] whitespace-nowrap">
+            {t("跟随时间线")}
+          </span>
+        </div>
+        {controlError && (
+          <div className="text-destructive text-[11px]">{controlError}</div>
+        )}
+      </div>
+    );
+  }
+
+  function PlatformStage({
+    profile,
+    layout,
+    compW,
+    compH,
+    snap,
+    state,
+    warnings,
+    playbackText,
+    fps,
+  }: {
+    profile: PlatformProfile;
+    layout: PlaybackLayout;
+    compW: number;
+    compH: number;
+    snap: Readonly<MemoryProjectModel>;
+    state: Prefs;
+    warnings: RiskWarning[];
+    playbackText: string;
+    fps: number;
+  }) {
+    const [player, setPlayer] = useState<PlayerController | null>(null);
+    const [stageError, setStageError] = useState<string | null>(null);
+    const bindPlayer = useCallback((node: PlayerController | null) => {
+      setPlayer(node);
+    }, []);
+    const editor = playback!.editor;
+
+    // The preview is a monitor of the main timeline transport: play/pause and
+    // scrubbing control the editor playback, and the independent Player follows
+    // the editor playhead frame by frame (coalescing to the latest target).
+    useEffect(() => {
+      if (!player) return;
+      let disposed = false;
+      let inFlight = false;
+      let pending: number | null = null;
+      let lastApplied = -1;
+      let failures = 0;
+      let retryTimer: number | undefined;
+      let wasReady = false;
+
+      function targetFrame(): number | null {
+        try {
+          const p = player!.getSnapshot();
+          const s = editor.getSnapshot();
+          if (p.durationFrames <= 0) return null;
+          return Math.max(
+            0,
+            Math.min(Math.round(s.frame), p.durationFrames - 1),
+          );
+        } catch {
+          return null;
+        }
+      }
+
+      function requestLatest(reset = false) {
+        if (disposed) return;
+        if (reset) lastApplied = -1;
+        const target = targetFrame();
+        if (target === null) return;
+        if (target === lastApplied && pending === null) return;
+        pending = target;
+        void pump();
+      }
+
+      async function pump() {
+        if (inFlight || disposed) return;
+        inFlight = true;
+        try {
+          while (!disposed && pending !== null) {
+            const target = pending;
+            pending = null;
+            if (target === lastApplied) continue;
+            try {
+              await player!.seek(target);
+              if (disposed) return;
+              lastApplied = target;
+              failures = 0;
+              setStageError(null);
+            } catch (err) {
+              if (disposed) return;
+              failures += 1;
+              if (failures >= 3) {
+                setStageError(
+                  err instanceof Error ? err.message : String(err),
+                );
+                pending = null;
+                break;
+              }
+              if (pending === null) {
+                window.clearTimeout(retryTimer);
+                retryTimer = window.setTimeout(() => {
+                  if (!disposed) requestLatest();
+                }, 180);
+              }
+            }
+          }
+        } finally {
+          inFlight = false;
+        }
+      }
+
+      const offEditor = editor.subscribe(() => {
+        requestLatest();
+      });
+      const offPlayer = player.subscribe(() => {
+        try {
+          const p = player.getSnapshot();
+          const ready = p.status === "ready";
+          if (p.status === "error") {
+            setStageError(p.error?.message ?? t("预览加载失败"));
+          } else if (ready) {
+            setStageError(null);
+            requestLatest(!wasReady);
+          }
+          wasReady = ready;
+        } catch {
+          // Player may be between mounts.
+        }
+      });
+      requestLatest();
+      return () => {
+        disposed = true;
+        window.clearTimeout(retryTimer);
+        offEditor();
+        offPlayer();
+      };
+    }, [player, editor]);
+
+    return (
+      <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5">
+        <div className="text-text-secondary flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-medium">
+            {t("播放预览")} · {profile.name} {profile.ratioLabel}
+          </span>
+          <span className="text-text-tertiary">{profile.referenceFrame}</span>
+        </div>
+        <div className="flex justify-center overflow-hidden rounded-lg bg-[#0b1020] p-2">
+          <div
+            style={{
+              position: "relative",
+              ...(profile.ratio < 1
+                ? {
+                    height: "min(38vh, 380px)",
+                    aspectRatio: String(profile.ratio),
+                    maxWidth: "100%",
+                  }
+                : {
+                    width: "100%",
+                    aspectRatio: String(profile.ratio),
+                    maxHeight: "38vh",
+                  }),
+              backgroundColor: "#000",
+              overflow: "hidden",
+              borderRadius: 10,
+              border: "1px solid rgba(148,163,184,0.35)",
+              boxSizing: "border-box",
+            }}
+          >
+            {/* Actual video content, contain-fitted inside the platform viewport */}
+            <div
+              style={{
+                position: "absolute",
+                left: `${(layout.video.x / layout.viewportW) * 100}%`,
+                top: `${(layout.video.y / layout.viewportH) * 100}%`,
+                width: `${(layout.video.w / layout.viewportW) * 100}%`,
+                height: `${(layout.video.h / layout.viewportH) * 100}%`,
+                overflow: "hidden",
+                backgroundColor: "#000",
+              }}
+            >
+              <Player
+                className="h-full w-full"
+                key={snap.state.timelineId}
+                model={snap as unknown as MemoryProjectModel}
+                ref={bindPlayer}
+              />
+              {state.showGrid && (
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    pointerEvents: "none",
+                  }}
+                >
+                  <div style={{ position: "absolute", left: "33.333%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                  <div style={{ position: "absolute", left: "66.667%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                  <div style={{ position: "absolute", top: "33.333%", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                  <div style={{ position: "absolute", top: "66.667%", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
+                </div>
+              )}
+              {state.showCenter && (
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    pointerEvents: "none",
+                  }}
+                >
+                  <div style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(245,158,11,0.55)" }} />
+                  <div style={{ position: "absolute", top: "50%", left: 0, right: 0, height: 1, backgroundColor: "rgba(245,158,11,0.55)" }} />
+                </div>
+              )}
+            </div>
+
+            {/* Black-bar hints (letterbox / pillarbox） */}
+            {layout.kind === "letterbox" && layout.letterbox.top > 0.03 && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: `${layout.letterbox.top * 100}%`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "rgba(255,255,255,0.55)",
+                  fontSize: 10,
+                  pointerEvents: "none",
+                }}
+              >
+                ↑ {(layout.letterbox.top * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
+              </div>
+            )}
+            {layout.kind === "letterbox" && layout.letterbox.bottom > 0.03 && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: `${layout.letterbox.bottom * 100}%`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "rgba(255,255,255,0.55)",
+                  fontSize: 10,
+                  pointerEvents: "none",
+                }}
+              >
+                ↓ {(layout.letterbox.bottom * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
+              </div>
+            )}
+            {layout.kind === "pillarbox" && layout.letterbox.left > 0.04 && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: `${layout.letterbox.left * 100}%`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "rgba(255,255,255,0.55)",
+                  fontSize: 10,
+                  textAlign: "center",
+                  pointerEvents: "none",
+                }}
+              >
+                左右黑边
+                <br />
+                {(layout.letterbox.left * 100).toFixed(1)}%
+              </div>
+            )}
+
+            {/* Platform viewport overlay: occlusion zones, safe zone, dashed UI icons */}
+            {state.showZones &&
+              profile.zones.map((zone) => (
+                <div
+                  key={zone.id}
+                  title={zone.label}
+                  style={{
+                    position: "absolute",
+                    left: `${zone.rect.x * 100}%`,
+                    top: `${zone.rect.y * 100}%`,
+                    width: `${zone.rect.w * 100}%`,
+                    height: `${zone.rect.h * 100}%`,
+                    backgroundColor:
+                      zone.severity === "blocking"
+                        ? "rgba(239,68,68,0.26)"
+                        : "rgba(245,158,11,0.22)",
+                    border:
+                      zone.severity === "blocking"
+                        ? "1px dashed rgba(248,113,113,0.95)"
+                        : "1px dashed rgba(251,191,36,0.9)",
+                    boxSizing: "border-box",
+                    pointerEvents: "none",
+                  }}
+                >
+                  <span
+                    style={{
+                      position: "absolute",
+                      left: 3,
+                      top: 3,
+                      maxWidth: "calc(100% - 6px)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      padding: "1px 4px",
+                      borderRadius: 4,
+                      backgroundColor: "rgba(15,23,42,0.88)",
+                      color: "#fecaca",
+                      fontSize: 9,
+                      lineHeight: "12px",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {zone.label.split("：")[0]}
+                  </span>
+                </div>
+              ))}
+
+            {state.showSafe && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${profile.safeZone.x * 100}%`,
+                  top: `${profile.safeZone.y * 100}%`,
+                  width: `${profile.safeZone.w * 100}%`,
+                  height: `${profile.safeZone.h * 100}%`,
+                  border: "1.5px solid rgba(16,185,129,0.95)",
+                  boxSizing: "border-box",
+                  pointerEvents: "none",
+                }}
+              >
+                <span
+                  style={{
+                    position: "absolute",
+                    left: 3,
+                    top: 3,
+                    padding: "1px 4px",
+                    borderRadius: 4,
+                    backgroundColor: "rgba(16,185,129,0.92)",
+                    color: "#fff",
+                    fontSize: 9,
+                    lineHeight: "12px",
+                    fontWeight: 700,
+                  }}
+                >
+                  {t("安全区")}
+                </span>
+              </div>
+            )}
+
+            {state.showZones &&
+              profile.uiElements.map((element) => {
+                if (element.kind === "icon") {
+                  return (
+                    <div
+                      key={element.id}
+                      style={{
+                        position: "absolute",
+                        left: `${element.x * 100}%`,
+                        top: `${element.y * 100}%`,
+                        width: `${element.size * 100}%`,
+                        aspectRatio: "1 / 1",
+                        transform: "translate(-50%, -50%)",
+                        color: "rgba(255,255,255,0.96)",
+                        filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.75))",
+                        pointerEvents: "none",
+                      }}
+                    >
+                      <svg
+                        fill="none"
+                        height="100%"
+                        stroke="currentColor"
+                        strokeDasharray="3 2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                        viewBox="0 0 24 24"
+                        width="100%"
+                      >
+                        <path d={ICON_PATHS[element.icon]} />
+                      </svg>
+                      {element.label && (
+                        <span
+                          style={{
+                            position: "absolute",
+                            left: "50%",
+                            top: "100%",
+                            transform: "translateX(-50%)",
+                            marginTop: 1,
+                            padding: "0 3px",
+                            borderRadius: 3,
+                            backgroundColor: "rgba(15,23,42,0.8)",
+                            color: "#f8fafc",
+                            fontSize: 8,
+                            lineHeight: "11px",
+                            fontWeight: 600,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {element.label}
+                        </span>
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={element.id}
+                    style={{
+                      position: "absolute",
+                      left: `${(element.x - element.w / 2) * 100}%`,
+                      top: `${(element.y - element.h / 2) * 100}%`,
+                      width: `${element.w * 100}%`,
+                      height: `${element.h * 100}%`,
+                      border: "1px dashed rgba(255,255,255,0.75)",
+                      borderRadius: 999,
+                      backgroundColor: "rgba(15,23,42,0.38)",
+                      color: "#f8fafc",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      boxSizing: "border-box",
+                      padding: "0 4px",
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
+                      fontSize: 8,
+                      fontWeight: 600,
+                      lineHeight: 1.1,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {element.label}
+                  </div>
+                );
+              })}
+
+            {/* Risk items mapped into platform viewport coordinates */}
+            {[...new Map(
+              warnings.map((warning) => [warning.itemId, warning]),
+            ).values()].map((warning) => {
+              const left =
+                ((layout.video.x + (warning.rect.x / compW) * layout.video.w) /
+                  layout.viewportW) *
+                100;
+              const top =
+                ((layout.video.y + (warning.rect.y / compH) * layout.video.h) /
+                  layout.viewportH) *
+                100;
+              const width =
+                ((warning.rect.w / compW) * layout.video.w / layout.viewportW) *
+                100;
+              const height =
+                ((warning.rect.h / compH) * layout.video.h / layout.viewportH) *
+                100;
+              return (
+                <div
+                  key={`stage-risk-${warning.itemId}`}
+                  style={{
+                    position: "absolute",
+                    left: `${left}%`,
+                    top: `${top}%`,
+                    width: `${width}%`,
+                    height: `${height}%`,
+                    border: "1.5px solid rgba(239,68,68,0.95)",
+                    boxSizing: "border-box",
+                    borderRadius: 3,
+                    pointerEvents: "none",
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+        <PreviewTransport fps={fps} />
+        {stageError && (
+          <div className="text-destructive text-[11px]">{stageError}</div>
+        )}
+        <div className="text-text-tertiary bg-background/60 rounded-md border border-divider px-2 py-1.5 text-[11px] leading-relaxed">
+          {playbackText}
+        </div>
+      </div>
+    );
   }
 
   function GuidesOverlay(props: ViewerOverlayProps) {
@@ -982,7 +1523,6 @@ export function apply(ctx: PluginClientContext) {
     const [error, setError] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [aiBusy, setAiBusy] = useState(false);
-    const [saving, setSaving] = useState(false);
 
     const profile = getPlatform(state.platform);
     const fps = toFps(snap.frameRate);
@@ -997,64 +1537,12 @@ export function apply(ctx: PluginClientContext) {
       () => computeWarnings(snap, profile),
       [snap, profile],
     );
-    const playerRef = useRef<PlayerController | null>(null);
-    const [playerSnap, setPlayerSnap] = useState({
-      frame: 0,
-      durationFrames: 0,
-      playing: false,
-      status: "loading",
-    });
-
-    useEffect(() => {
-      const player = playerRef.current;
-      if (!player) return;
-      const sync = () => {
-        try {
-          const s = player.getSnapshot();
-          setPlayerSnap({
-            frame: s.frame,
-            durationFrames: s.durationFrames,
-            playing: s.playing,
-            status: s.status,
-          });
-        } catch {
-          // player may be between mounts
-        }
-      };
-      sync();
-      return player.subscribe(sync);
-    }, [snap.state.timelineId, state.configured, profile.id]);
 
     async function update(next: Prefs) {
       setError(null);
       setPrefs(next);
       const res = await remote.compositionGuides.savePrefs({ prefs: next });
       if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
-    }
-
-    async function exportProfile() {
-      if (saving) return;
-      setSaving(true);
-      setError(null);
-      try {
-        const saved = await fileActions!.save(
-          {
-            name: `${profile.id}-platform-guide.json`,
-            mediaType: "application/json",
-            read: async () =>
-              new Blob([platformProfilesJson()], {
-                type: "application/json",
-              }),
-          },
-          "saveAs",
-        );
-        if (saved.status === "saved") setNote(`${t("规范已保存")}: ${saved.path}`);
-        else if (saved.status === "cancelled") setNote(t("取消保存"));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSaving(false);
-      }
     }
 
     async function askAi() {
@@ -1097,10 +1585,18 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    async function playbackForFrame(frame: number) {
+      try {
+        await playback!.editor.seek(frame);
+      } catch {
+        // playback may be unavailable while switching projects
+      }
+    }
+
     if (!state.configured) {
       return (
         <div className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center overflow-y-auto p-5">
-          <div className="border-divider bg-surface-overlay w-full max-w-xl space-y-4 rounded-xl border p-5">
+          <div className="border-divider bg-surface-overlay w-full max-w-md space-y-4 rounded-xl border p-5">
             <div className="space-y-1 text-center">
               <div className="bg-surface-elevated text-text-secondary mx-auto flex h-11 w-11 items-center justify-center rounded-full text-lg">
                 ▣
@@ -1110,33 +1606,34 @@ export function apply(ctx: PluginClientContext) {
                 {t("空说明")}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {PLATFORM_PROFILES.map((item) => (
-                <button
-                  className="border-divider bg-background hover:bg-surface-elevated rounded-lg border px-3 py-2.5 text-left text-xs transition-colors"
-                  key={item.id}
-                  onClick={() =>
-                    void update({
-                      ...state,
-                      platform: item.id,
-                      configured: true,
-                      visible: true,
-                    })
-                  }
-                  type="button"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{item.name}</span>
-                    <span className="text-text-tertiary text-[10px] tabular-nums">
-                      {item.ratioLabel}
-                    </span>
-                  </div>
-                  <div className="text-text-tertiary mt-1 line-clamp-2 text-[10px] leading-relaxed">
-                    {item.summary}
-                  </div>
-                </button>
-              ))}
+            <label className="block space-y-1">
+              <span className="text-text-secondary text-[11px]">{t("平台")}</span>
+              <select
+                className="border-divider bg-background text-text-primary focus:border-text-secondary w-full rounded-md border px-2.5 py-2 text-xs outline-none"
+                onChange={(event) =>
+                  void update({ ...state, platform: event.target.value })
+                }
+                value={state.platform}
+              >
+                {PLATFORM_PROFILES.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.ratioLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="text-text-tertiary text-[11px] leading-relaxed">
+              {profile.summary}
             </div>
+            <Button
+              className="w-full"
+              onClick={() =>
+                void update({ ...state, configured: true, visible: true })
+              }
+              variant="default"
+            >
+              {t("开始预览")}
+            </Button>
             {error && (
               <div className="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-2.5 py-1.5 text-left text-xs">
                 {error}
@@ -1148,18 +1645,33 @@ export function apply(ctx: PluginClientContext) {
     }
 
     return (
-      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 space-y-0.5">
+      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-1">
             <h2 className="text-ui-body font-medium">{t("标题")}</h2>
             <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
           </div>
-          <Button
-            onClick={() => void update({ ...state, visible: !state.visible })}
-            size="compact"
-            variant={state.visible ? "ghost" : "default"}
+          <select
+            aria-label={t("平台")}
+            className="border-divider bg-surface-overlay text-text-primary h-7 rounded-md border px-2 text-xs"
+            onChange={(event) =>
+              void update({ ...state, platform: event.target.value })
+            }
+            value={state.platform}
           >
-            {state.visible ? t("隐藏参考线") : t("显示参考线")}
+            {PLATFORM_PROFILES.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.ratioLabel}
+              </option>
+            ))}
+          </select>
+          <Button
+            disabled={aiBusy}
+            onClick={() => void askAi()}
+            size="compact"
+            variant="secondary"
+          >
+            {aiBusy ? t("发送中") : t("让AI检查")}
           </Button>
         </div>
 
@@ -1176,600 +1688,214 @@ export function apply(ctx: PluginClientContext) {
         )}
 
         {!state.visible && (
-          <div className="border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-2 text-[11px] leading-relaxed">
+          <div className="border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-1.5 text-[11px] leading-relaxed">
             {t("已隐藏提示")}
           </div>
         )}
 
-        {/* Full platform-screen playback preview (real Player + black bars + viewport UI). */}
-        <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5">
-          <div className="text-text-secondary flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-medium">
-              {t("播放预览")} · {profile.name} {profile.ratioLabel}
-            </span>
-            <span className="text-text-tertiary">{profile.referenceFrame}</span>
-          </div>
-          <div className="flex justify-center overflow-hidden rounded-lg bg-[#0b1020] p-2">
-            <div
-              style={{
-                position: "relative",
-                ...(profile.ratio < 1
-                  ? {
-                      height: "min(44vh, 430px)",
-                      aspectRatio: String(profile.ratio),
-                      maxWidth: "100%",
-                    }
-                  : {
-                      width: "100%",
-                      aspectRatio: String(profile.ratio),
-                      maxHeight: "44vh",
-                    }),
-                backgroundColor: "#000",
-                overflow: "hidden",
-                borderRadius: 10,
-                border: "1px solid rgba(148,163,184,0.35)",
-                boxSizing: "border-box",
-              }}
-            >
-              {/* Actual video content, contain-fitted inside the platform viewport */}
-              <div
-                style={{
-                  position: "absolute",
-                  left: `${(layout.video.x / layout.viewportW) * 100}%`,
-                  top: `${(layout.video.y / layout.viewportH) * 100}%`,
-                  width: `${(layout.video.w / layout.viewportW) * 100}%`,
-                  height: `${(layout.video.h / layout.viewportH) * 100}%`,
-                  overflow: "hidden",
-                  backgroundColor: "#000",
-                }}
-              >
-                <Player
-                  className="h-full w-full"
-                  key={snap.state.timelineId}
-                  model={snap as unknown as MemoryProjectModel}
-                  ref={playerRef}
-                />
-                {state.showGrid && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <div style={{ position: "absolute", left: "33.333%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
-                    <div style={{ position: "absolute", left: "66.667%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
-                    <div style={{ position: "absolute", top: "33.333%", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
-                    <div style={{ position: "absolute", top: "66.667%", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.45)" }} />
-                  </div>
-                )}
-                {state.showCenter && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <div style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(245,158,11,0.55)" }} />
-                    <div style={{ position: "absolute", top: "50%", left: 0, right: 0, height: 1, backgroundColor: "rgba(245,158,11,0.55)" }} />
-                  </div>
-                )}
-              </div>
-
-              {/* Black-bar hints (letterbox / pillarbox） */}
-              {layout.kind === "letterbox" && layout.letterbox.top > 0.03 && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    height: `${layout.letterbox.top * 100}%`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "rgba(255,255,255,0.55)",
-                    fontSize: 10,
-                    pointerEvents: "none",
-                  }}
-                >
-                  ↑ {(layout.letterbox.top * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
-                </div>
-              )}
-              {layout.kind === "letterbox" && layout.letterbox.bottom > 0.03 && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: `${layout.letterbox.bottom * 100}%`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "rgba(255,255,255,0.55)",
-                    fontSize: 10,
-                    pointerEvents: "none",
-                  }}
-                >
-                  ↓ {(layout.letterbox.bottom * 100).toFixed(1)}% 平台黑边（平台 UI 显示在黑边上）
-                </div>
-              )}
-              {layout.kind === "pillarbox" && layout.letterbox.left > 0.04 && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: `${layout.letterbox.left * 100}%`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "rgba(255,255,255,0.55)",
-                    fontSize: 10,
-                    textAlign: "center",
-                    pointerEvents: "none",
-                  }}
-                >
-                  左右黑边
-                  <br />
-                  {(layout.letterbox.left * 100).toFixed(1)}%
-                </div>
-              )}
-
-              {/* Platform viewport overlay: occlusion zones, safe zone, dashed UI icons */}
-              {state.showZones &&
-                profile.zones.map((zone) => (
-                  <div
-                    key={zone.id}
-                    title={zone.label}
-                    style={{
-                      position: "absolute",
-                      left: `${zone.rect.x * 100}%`,
-                      top: `${zone.rect.y * 100}%`,
-                      width: `${zone.rect.w * 100}%`,
-                      height: `${zone.rect.h * 100}%`,
-                      backgroundColor:
-                        zone.severity === "blocking"
-                          ? "rgba(239,68,68,0.26)"
-                          : "rgba(245,158,11,0.22)",
-                      border:
-                        zone.severity === "blocking"
-                          ? "1px dashed rgba(248,113,113,0.95)"
-                          : "1px dashed rgba(251,191,36,0.9)",
-                      boxSizing: "border-box",
-                      pointerEvents: "none",
-                    }}
-                  >
-                    <span
-                      style={{
-                        position: "absolute",
-                        left: 3,
-                        top: 3,
-                        maxWidth: "calc(100% - 6px)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        padding: "1px 4px",
-                        borderRadius: 4,
-                        backgroundColor: "rgba(15,23,42,0.88)",
-                        color: "#fecaca",
-                        fontSize: 9,
-                        lineHeight: "12px",
-                        fontWeight: 700,
-                      }}
-                    >
-                      {zone.label.split("：")[0]}
-                    </span>
-                  </div>
-                ))}
-
-              {state.showSafe && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${profile.safeZone.x * 100}%`,
-                    top: `${profile.safeZone.y * 100}%`,
-                    width: `${profile.safeZone.w * 100}%`,
-                    height: `${profile.safeZone.h * 100}%`,
-                    border: "1.5px solid rgba(16,185,129,0.95)",
-                    boxSizing: "border-box",
-                    pointerEvents: "none",
-                  }}
-                >
-                  <span
-                    style={{
-                      position: "absolute",
-                      left: 3,
-                      top: 3,
-                      padding: "1px 4px",
-                      borderRadius: 4,
-                      backgroundColor: "rgba(16,185,129,0.92)",
-                      color: "#fff",
-                      fontSize: 9,
-                      lineHeight: "12px",
-                      fontWeight: 700,
-                    }}
-                  >
-                    {t("安全区")}
-                  </span>
-                </div>
-              )}
-
-              {state.showZones &&
-                profile.uiElements.map((element) => {
-                  if (element.kind === "icon") {
-                    return (
-                      <div
-                        key={element.id}
-                        style={{
-                          position: "absolute",
-                          left: `${element.x * 100}%`,
-                          top: `${element.y * 100}%`,
-                          width: `${element.size * 100}%`,
-                          aspectRatio: "1 / 1",
-                          transform: "translate(-50%, -50%)",
-                          color: "rgba(255,255,255,0.96)",
-                          filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.75))",
-                          pointerEvents: "none",
-                        }}
-                      >
-                        <svg
-                          fill="none"
-                          height="100%"
-                          stroke="currentColor"
-                          strokeDasharray="3 2.2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="1.7"
-                          viewBox="0 0 24 24"
-                          width="100%"
-                        >
-                          <path d={ICON_PATHS[element.icon]} />
-                        </svg>
-                        {element.label && (
-                          <span
-                            style={{
-                              position: "absolute",
-                              left: "50%",
-                              top: "100%",
-                              transform: "translateX(-50%)",
-                              marginTop: 1,
-                              padding: "0 3px",
-                              borderRadius: 3,
-                              backgroundColor: "rgba(15,23,42,0.8)",
-                              color: "#f8fafc",
-                              fontSize: 8,
-                              lineHeight: "11px",
-                              fontWeight: 600,
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {element.label}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  }
-                  return (
-                    <div
-                      key={element.id}
-                      style={{
-                        position: "absolute",
-                        left: `${(element.x - element.w / 2) * 100}%`,
-                        top: `${(element.y - element.h / 2) * 100}%`,
-                        width: `${element.w * 100}%`,
-                        height: `${element.h * 100}%`,
-                        border: "1px dashed rgba(255,255,255,0.75)",
-                        borderRadius: 999,
-                        backgroundColor: "rgba(15,23,42,0.38)",
-                        color: "#f8fafc",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        boxSizing: "border-box",
-                        padding: "0 4px",
-                        overflow: "hidden",
-                        whiteSpace: "nowrap",
-                        textOverflow: "ellipsis",
-                        fontSize: 8,
-                        fontWeight: 600,
-                        lineHeight: 1.1,
-                        pointerEvents: "none",
-                      }}
-                    >
-                      {element.label}
-                    </div>
-                  );
-                })}
-
-              {/* Risk items mapped into platform viewport coordinates */}
-              {[...new Map(
-                warnings.map((warning) => [warning.itemId, warning]),
-              ).values()].map((warning) => {
-                const left =
-                  ((layout.video.x + (warning.rect.x / compW) * layout.video.w) /
-                    layout.viewportW) *
-                  100;
-                const top =
-                  ((layout.video.y + (warning.rect.y / compH) * layout.video.h) /
-                    layout.viewportH) *
-                  100;
-                const width =
-                  ((warning.rect.w / compW) * layout.video.w / layout.viewportW) *
-                  100;
-                const height =
-                  ((warning.rect.h / compH) * layout.video.h / layout.viewportH) *
-                  100;
-                return (
-                  <div
-                    key={`stage-risk-${warning.itemId}`}
-                    style={{
-                      position: "absolute",
-                      left: `${left}%`,
-                      top: `${top}%`,
-                      width: `${width}%`,
-                      height: `${height}%`,
-                      border: "1.5px solid rgba(239,68,68,0.95)",
-                      boxSizing: "border-box",
-                      borderRadius: 3,
-                      pointerEvents: "none",
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              onClick={() => {
-                const player = playerRef.current;
-                if (!player) return;
-                if (playerSnap.playing) void player.pause();
-                else void player.play();
-              }}
-              size="compact"
-              variant="outline"
-            >
-              {playerSnap.playing ? t("暂停") : t("播放")}
-            </Button>
-            <span className="text-text-secondary text-ui-caption tabular-nums">
-              {formatTime(playerSnap.frame, fps)} /{" "}
-              {formatTime(Math.max(0, playerSnap.durationFrames - 1), fps)}
-            </span>
-            <input
-              aria-label="平台预览播放位置"
-              className="min-w-[80px] flex-1"
-              max={Math.max(0, playerSnap.durationFrames - 1)}
-              min={0}
-              onChange={(event) =>
-                void playerRef.current?.seek(Number(event.target.value))
-              }
-              type="range"
-              value={Math.min(
-                Math.max(0, playerSnap.durationFrames - 1),
-                Math.max(0, Math.round(playerSnap.frame)),
-              )}
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 10,
+            alignItems: "flex-start",
+          }}
+        >
+          <div style={{ flex: "1 1 320px", minWidth: 0 }}>
+            <PlatformStage
+              compH={compH}
+              compW={compW}
+              fps={fps}
+              layout={layout}
+              playbackText={playbackText}
+              profile={profile}
+              snap={snap}
+              state={state}
+              warnings={warnings}
             />
-            <Button
-              onClick={() =>
-                void playerRef.current?.seek(
-                  playback!.editor.getSnapshot().frame,
-                )
-              }
-              size="compact"
-              variant="ghost"
-            >
-              {t("同步到播放头")}
-            </Button>
           </div>
-          <div className="text-text-tertiary bg-background/60 rounded-md border border-divider px-2 py-1.5 text-[11px] leading-relaxed">
-            {playbackText}
-          </div>
-        </div>
 
-        <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
-          <div className="text-text-tertiary text-[11px] font-medium uppercase tracking-wide">
-            {t("平台")}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {PLATFORM_PROFILES.map((item) => (
-              <button
-                className={
-                  state.platform === item.id
-                    ? "border-text-secondary bg-background rounded-md border px-2.5 py-1.5 text-left text-xs"
-                    : "border-divider text-text-secondary hover:text-text-primary rounded-md border border-transparent px-2.5 py-1.5 text-left text-xs"
-                }
-                key={item.id}
-                onClick={() => void update({ ...state, platform: item.id })}
-                type="button"
-              >
-                <span className="font-medium">{item.name}</span>
-                <span className="text-text-tertiary ml-1.5 text-[10px] tabular-nums">
-                  {item.ratioLabel}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-medium">
-              {profile.name} · {profile.ratioLabel} · {profile.referenceFrame}
-            </span>
-            <span className="text-text-tertiary rounded bg-surface-elevated px-1.5 py-0.5 text-[10px]">
-              {CONFIDENCE_LABEL[profile.dataConfidence] ?? profile.dataConfidence}
-            </span>
-            <span className="text-text-tertiary text-[11px]">
-              {profile.summary}
-            </span>
-          </div>
-          <div className="text-text-tertiary text-[11px] leading-relaxed">
-            数据口径：{profile.dataSource}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-2 text-xs">
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                checked={state.showZones}
-                onChange={(event) =>
-                  void update({ ...state, showZones: event.target.checked })
-                }
-                type="checkbox"
-              />
-              {t("遮挡区")}
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                checked={state.showSafe}
-                onChange={(event) =>
-                  void update({ ...state, showSafe: event.target.checked })
-                }
-                type="checkbox"
-              />
-              {t("安全区")}
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                checked={state.showGrid}
-                onChange={(event) =>
-                  void update({ ...state, showGrid: event.target.checked })
-                }
-                type="checkbox"
-              />
-              {t("三分线")}
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                checked={state.showCenter}
-                onChange={(event) =>
-                  void update({ ...state, showCenter: event.target.checked })
-                }
-                type="checkbox"
-              />
-              {t("中心线")}
-            </label>
-            <label className="text-text-secondary flex items-center gap-2">
-              {t("不透明度")}
-              <input
-                className="w-20"
-                max={100}
-                min={20}
-                onChange={(event) =>
-                  void update({
-                    ...state,
-                    opacity: Number(event.target.value) / 100,
-                  })
-                }
-                type="range"
-                value={Math.round(state.opacity * 100)}
-              />
-            </label>
-          </div>
-        </div>
-
-        <div className="border-divider bg-surface-overlay text-text-tertiary rounded-lg border p-2.5 text-[11px] leading-relaxed">
-          {t("UI示意图例")}
-        </div>
-
-        <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
-          <div className="text-text-tertiary text-[11px] font-medium uppercase tracking-wide">
-            {t("平台遮挡说明")}
-          </div>
-          <div className="space-y-1.5">
-            {profile.zones.map((zone) => (
-              <div className="flex items-start gap-2 text-xs" key={zone.id}>
+          <div
+            style={{
+              flex: "1 1 300px",
+              minWidth: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium">{t("碰撞检查")}</span>
                 <span
-                  className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full"
-                  style={{
-                    backgroundColor:
-                      zone.severity === "blocking" ? "#ef4444" : "#f59e0b",
-                  }}
-                />
-                <div>
-                  <div className="font-medium">{zone.label}</div>
-                  <div className="text-text-tertiary text-[11px] leading-relaxed">
-                    {zone.description}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="text-text-tertiary border-t border-divider pt-2 text-[11px] leading-relaxed">
-            {t("安全区说明")}
-          </div>
-        </div>
-
-        <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium">{t("碰撞检查")}</span>
-            <span
-              className={
-                warnings.length > 0
-                  ? "text-destructive text-[11px] font-medium tabular-nums"
-                  : "text-success text-[11px] font-medium"
-              }
-            >
-              {warnings.length > 0
-                ? `${warnings.length} ${t("处遮挡")}`
-                : t("无碰撞短")}
-            </span>
-          </div>
-          {warnings.length === 0 ? (
-            <div className="text-text-tertiary text-[11px] leading-relaxed">
-              {t("无碰撞")}
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {warnings.slice(0, 12).map((warning, idx) => (
-                <button
-                  className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-[11px]"
-                  key={`${warning.itemId}-${warning.zoneId}-${idx}`}
-                  onClick={() =>
-                    void playbackForFrame(warning.frame)
+                  className={
+                    warnings.length > 0
+                      ? "text-destructive text-[11px] font-medium tabular-nums"
+                      : "text-success text-[11px] font-medium"
                   }
-                  type="button"
                 >
-                  <span className="truncate">
-                    {warning.itemLabel}{" "}
-                    <span
-                      className={
-                        warning.severity === "blocking"
-                          ? "text-destructive"
-                          : "text-amber-500"
-                      }
+                  {warnings.length > 0
+                    ? `${warnings.length} ${t("处遮挡")}`
+                    : t("无碰撞短")}
+                </span>
+              </div>
+              {warnings.length === 0 ? (
+                <div className="text-text-tertiary text-[11px] leading-relaxed">
+                  {t("无碰撞")}
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {warnings.slice(0, 12).map((warning, idx) => (
+                    <button
+                      className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-[11px]"
+                      key={`${warning.itemId}-${warning.zoneId}-${idx}`}
+                      onClick={() => void playbackForFrame(warning.frame)}
+                      type="button"
                     >
-                      与「{warning.zoneLabel}」重叠
-                    </span>
-                  </span>
-                  <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
-                    {formatTime(warning.frame, fps)}
-                  </span>
-                </button>
-              ))}
+                      <span className="truncate">
+                        {warning.itemLabel}{" "}
+                        <span
+                          className={
+                            warning.severity === "blocking"
+                              ? "text-destructive"
+                              : "text-amber-500"
+                          }
+                        >
+                          与「{warning.zoneLabel}」重叠
+                        </span>
+                      </span>
+                      <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
+                        {formatTime(warning.frame, fps)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            disabled={saving}
-            onClick={() => void exportProfile()}
-            size="compact"
-            variant="outline"
-          >
-            {t("导出规范")}
-          </Button>
-          <Button
-            disabled={aiBusy}
-            onClick={() => void askAi()}
-            size="compact"
-            variant="secondary"
-          >
-            {aiBusy ? t("发送中") : t("让AI检查")}
-          </Button>
+            <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    checked={state.visible}
+                    onChange={(event) =>
+                      void update({ ...state, visible: event.target.checked })
+                    }
+                    type="checkbox"
+                  />
+                  {t("在Viewer显示")}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    checked={state.showZones}
+                    onChange={(event) =>
+                      void update({
+                        ...state,
+                        showZones: event.target.checked,
+                      })
+                    }
+                    type="checkbox"
+                  />
+                  {t("遮挡区")}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    checked={state.showSafe}
+                    onChange={(event) =>
+                      void update({ ...state, showSafe: event.target.checked })
+                    }
+                    type="checkbox"
+                  />
+                  {t("安全区")}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    checked={state.showGrid}
+                    onChange={(event) =>
+                      void update({ ...state, showGrid: event.target.checked })
+                    }
+                    type="checkbox"
+                  />
+                  {t("三分线")}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    checked={state.showCenter}
+                    onChange={(event) =>
+                      void update({
+                        ...state,
+                        showCenter: event.target.checked,
+                      })
+                    }
+                    type="checkbox"
+                  />
+                  {t("中心线")}
+                </label>
+                <label className="text-text-secondary flex items-center gap-2">
+                  {t("不透明度")}
+                  <input
+                    className="w-16"
+                    max={100}
+                    min={20}
+                    onChange={(event) =>
+                      void update({
+                        ...state,
+                        opacity: Number(event.target.value) / 100,
+                      })
+                    }
+                    type="range"
+                    value={Math.round(state.opacity * 100)}
+                  />
+                </label>
+              </div>
+              <div className="text-text-tertiary text-[11px] leading-relaxed">
+                {t("UI示意图例")}
+              </div>
+            </div>
+
+            <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium">
+                  {profile.name} · {profile.ratioLabel} · {profile.referenceFrame}
+                </span>
+                <span className="text-text-tertiary bg-surface-elevated rounded px-1.5 py-0.5 text-[10px]">
+                  {CONFIDENCE_LABEL[profile.dataConfidence] ??
+                    profile.dataConfidence}
+                </span>
+                <span className="text-text-tertiary">{profile.summary}</span>
+              </div>
+              <div className="text-text-tertiary leading-relaxed">
+                数据口径：{profile.dataSource}
+              </div>
+              <details className="text-text-tertiary">
+                <summary className="cursor-pointer select-none">
+                  {t("平台说明")}（{profile.zones.length}）
+                </summary>
+                <div className="mt-1.5 space-y-1">
+                  {profile.zones.map((zone) => (
+                    <div className="flex items-start gap-1.5" key={zone.id}>
+                      <span
+                        className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            zone.severity === "blocking"
+                              ? "#ef4444"
+                              : "#f59e0b",
+                        }}
+                      />
+                      <span>
+                        <span className="text-text-secondary font-medium">
+                          {zone.label}
+                        </span>
+                        <span className="ml-1">{zone.description}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1.5">{t("安全区说明")}</div>
+              </details>
+            </div>
+          </div>
         </div>
 
         <div className="text-text-tertiary text-[11px] leading-relaxed">
@@ -1777,14 +1903,6 @@ export function apply(ctx: PluginClientContext) {
         </div>
       </div>
     );
-
-    async function playbackForFrame(frame: number) {
-      try {
-        await playback!.editor.seek(frame);
-      } catch {
-        // playback may be unavailable while switching projects
-      }
-    }
   }
 
   function formatTime(frame: number, fps: number): string {
