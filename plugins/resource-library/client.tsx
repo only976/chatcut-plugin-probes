@@ -209,6 +209,72 @@ function LicenseBadge({
   );
 }
 
+function waveLevels(seed: string, count: number): number[] {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  let state = hash >>> 0;
+  const values: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const random = (state % 1000) / 1000;
+    const envelope =
+      0.42 + 0.58 * Math.sin(((index + 0.5) / count) * Math.PI);
+    values.push(
+      Math.max(0.14, Math.min(1, (0.34 + 0.66 * random) * envelope)),
+    );
+  }
+  return values;
+}
+
+function AudioWave({
+  seed,
+  height = 84,
+  bars = 30,
+  icon = true,
+}: {
+  seed: string;
+  height?: number;
+  bars?: number;
+  icon?: boolean;
+}) {
+  const levels = useMemo(() => waveLevels(seed, bars), [seed, bars]);
+  return (
+    <div
+      className="relative flex w-full items-center justify-center overflow-hidden"
+      style={{ height }}
+    >
+      <div
+        className="flex h-full w-full items-center justify-center gap-[2px] px-4"
+        style={{ paddingLeft: icon ? 44 : 16, paddingRight: icon ? 44 : 16 }}
+      >
+        {levels.map((level, index) => (
+          <span
+            key={index}
+            style={{
+              flex: "1 1 0",
+              maxWidth: 5,
+              minWidth: 2,
+              height: `${Math.round(level * 86)}%`,
+              borderRadius: 999,
+              background:
+                "linear-gradient(180deg, rgba(147,197,253,0.95), rgba(167,139,250,0.88))",
+              opacity: 0.45 + level * 0.5,
+            }}
+          />
+        ))}
+      </div>
+      {icon ? (
+        <span className="absolute flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white ring-1 ring-white/25 backdrop-blur-sm">
+          <Icon name="audio" size={15} />
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function apply(ctx: PluginClientContext) {
   const { locale, remote, slots } = ctx;
   if (!locale || !slots) return;
@@ -1122,14 +1188,21 @@ export function apply(ctx: PluginClientContext) {
                             backgroundImage:
                               item.kind === "icon"
                                 ? "linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%), linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%)"
-                                : undefined,
+                                : item.kind === "audio"
+                                  ? "radial-gradient(circle at 50% 42%, rgba(99,102,241,0.38), rgba(15,23,42,0) 72%)"
+                                  : undefined,
                             backgroundPosition:
                               item.kind === "icon" ? "0 0, 8px 8px" : undefined,
                             backgroundSize:
                               item.kind === "icon" ? "16px 16px" : undefined,
                           }}
                         >
-                          {item.thumbnailUrl ? (
+                          {item.kind === "audio" ? (
+                            <AudioWave
+                              seed={`${item.provider}:${item.id}`}
+                              height={88}
+                            />
+                          ) : item.thumbnailUrl ? (
                             <img
                               alt=""
                               className={
@@ -1309,15 +1382,31 @@ export function apply(ctx: PluginClientContext) {
                       preload="metadata"
                       src={selected.previewUrl}
                     />
-                  ) : selected.kind === "audio" && selected.previewUrl ? (
-                    <div className="flex w-full flex-col items-center gap-3 px-4 py-5">
-                      <div
-                        className="flex h-14 w-14 items-center justify-center rounded-full text-white"
-                        style={{ background: "linear-gradient(135deg,#3b82f6,#8b5cf6)" }}
-                      >
-                        <Icon name="audio" size={24} />
-                      </div>
-                      <audio className="w-full" controls preload="none" src={selected.previewUrl} />
+                  ) : selected.kind === "audio" ? (
+                    <div
+                      className="flex w-full flex-col items-center gap-3 px-4 py-5"
+                      style={{
+                        background:
+                          "radial-gradient(circle at 50% 30%, rgba(99,102,241,0.32), rgba(15,23,42,0) 70%)",
+                      }}
+                    >
+                      <AudioWave
+                        bars={40}
+                        height={108}
+                        seed={`${selected.provider}:${selected.id}`}
+                      />
+                      {selected.previewUrl ? (
+                        <audio
+                          className="w-full"
+                          controls
+                          preload="none"
+                          src={selected.previewUrl}
+                        />
+                      ) : (
+                        <span className="text-[11px] text-white/60">
+                          该素材没有可试听预览
+                        </span>
+                      )}
                     </div>
                   ) : selected.kind === "icon" ? (
                     <img
