@@ -42,7 +42,7 @@ type RiskWarning = {
   itemLabel: string;
   zoneId: string;
   zoneLabel: string;
-  kind: "occlusion";
+  kind: "occlusion" | "safe-zone";
   severity: "blocking" | "caution";
   frame: number;
   rect: { x: number; y: number; w: number; h: number };
@@ -220,24 +220,51 @@ function intersectArea(
   return x * y;
 }
 
-function itemCompositionRect(item: Record<string, unknown>): {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-} | null {
+type ItemRect = { x: number; y: number; w: number; h: number };
+
+type KeyItemInfo = {
+  id: string;
+  type: string;
+  label: string;
+  text: string;
+  startFrame: number;
+  durationFrames: number;
+  rect: ItemRect;
+};
+
+function rotatedBounds(rect: ItemRect, rotationDeg: number): ItemRect {
+  if (!Number.isFinite(rotationDeg) || Math.abs(rotationDeg % 360) < 1e-3) {
+    return rect;
+  }
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const w = rect.w * cos + rect.h * sin;
+  const h = rect.w * sin + rect.h * cos;
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+}
+
+function itemCompositionRect(item: Record<string, unknown>): ItemRect | null {
   if (item.type === "captions") {
     const x = Number(item.left);
     const y = Number(item.top);
     const w = Number(item.width);
     const h = Number(item.height);
     if ([x, y, w, h].every((n) => Number.isFinite(n)) && w > 0 && h > 0) {
-      return { x, y, w, h };
+      return rotatedBounds({ x, y, w, h }, Number(item.rotation) || 0);
     }
     return null;
   }
   const transform = item.transform as
-    | { left?: unknown; top?: unknown; width?: unknown; height?: unknown }
+    | {
+        left?: unknown;
+        top?: unknown;
+        width?: unknown;
+        height?: unknown;
+        rotation?: unknown;
+      }
     | undefined;
   if (!transform) return null;
   const x = Number(transform.left);
@@ -247,7 +274,7 @@ function itemCompositionRect(item: Record<string, unknown>): {
   if (![x, y, w, h].every((n) => Number.isFinite(n)) || w <= 0 || h <= 0) {
     return null;
   }
-  return { x, y, w, h };
+  return rotatedBounds({ x, y, w, h }, Number(transform.rotation) || 0);
 }
 
 const ITEM_TYPE_LABEL: Record<string, string> = {
@@ -256,6 +283,66 @@ const ITEM_TYPE_LABEL: Record<string, string> = {
   "motion-graphic": "MG 元素",
   svg: "SVG",
 };
+
+function itemTextSnippet(item: Record<string, unknown>): string {
+  if (typeof item.text === "string" && item.text.trim()) {
+    return item.text.trim().replace(/\s+/g, " ").slice(0, 36);
+  }
+  const parts: string[] = [];
+  const tracks = item.captionTracks;
+  if (Array.isArray(tracks)) {
+    for (const track of tracks) {
+      const cards = (track as { cards?: unknown } | null)?.cards;
+      if (!Array.isArray(cards)) continue;
+      for (const card of cards) {
+        const tokens = (card as { tokens?: unknown } | null)?.tokens;
+        if (!Array.isArray(tokens)) continue;
+        for (const token of tokens) {
+          const text = (token as { text?: unknown } | null)?.text;
+          if (typeof text === "string" && text.trim()) parts.push(text.trim());
+          if (parts.join(" ").length >= 36) break;
+        }
+        if (parts.join(" ").length >= 36) break;
+      }
+      if (parts.join(" ").length >= 36) break;
+    }
+  }
+  return parts.join(" ").replace(/\s+/g, " ").slice(0, 36);
+}
+
+function collectKeyItems(
+  snapshot: Readonly<MemoryProjectModel>,
+): KeyItemInfo[] {
+  const timeline =
+    snapshot.timelines[snapshot.state.timelineId] ??
+    Object.values(snapshot.timelines)[0];
+  if (!timeline) return [];
+  const items = timeline.items as Record<string, Record<string, unknown>>;
+  const result: KeyItemInfo[] = [];
+  for (const item of Object.values(items)) {
+    const type = String(item.type ?? "");
+    if (!["captions", "text", "motion-graphic", "svg"].includes(type)) continue;
+    if (item.enabled === false) continue;
+    const rect = itemCompositionRect(item);
+    if (!rect) continue;
+    const text = itemTextSnippet(item);
+    const id = String(item.id);
+    const base = ITEM_TYPE_LABEL[type] ?? type;
+    result.push({
+      id,
+      type,
+      label: `${base} ${id.slice(0, 4)}${text ? `「${text}」` : ""}`,
+      text,
+      startFrame: Math.max(0, Math.round(Number(item.startFrame) || 0)),
+      durationFrames: Math.max(
+        0,
+        Math.round(Number(item.durationFrames) || 0),
+      ),
+      rect,
+    });
+  }
+  return result;
+}
 
 function computeWarnings(
   snapshot: Readonly<MemoryProjectModel>,
@@ -280,29 +367,46 @@ function computeWarnings(
         compRect: { x: number; y: number; w: number; h: number };
       } => Boolean(zone.compRect),
     );
+  const safeCompRect =
+    profile.id === NO_OCCLUSION_ID
+      ? null
+      : mapViewportRectToComp(profile.safeZone, layout, compW, compH);
   const warnings: RiskWarning[] = [];
-  const items = timeline.items as Record<string, Record<string, unknown>>;
 
-  for (const item of Object.values(items)) {
-    const type = String(item.type ?? "");
-    if (!["captions", "text", "motion-graphic", "svg"].includes(type)) continue;
-    if (item.enabled === false) continue;
-    const rect = itemCompositionRect(item);
-    if (!rect) continue;
-    const frame = Math.max(0, Math.round(Number(item.startFrame) || 0));
-    const label = `${ITEM_TYPE_LABEL[type] ?? type} ${String(item.id).slice(0, 4)}`;
+  for (const item of collectKeyItems(snapshot)) {
+    let occluded = false;
     for (const zone of zones) {
-      if (intersectArea(rect, zone.compRect) > 6) {
+      if (intersectArea(item.rect, zone.compRect) > 6) {
+        occluded = true;
         warnings.push({
-          itemId: String(item.id),
-          itemLabel: label,
+          itemId: item.id,
+          itemLabel: item.label,
           zoneId: zone.id,
           zoneLabel: zone.label,
           kind: "occlusion",
           severity: zone.severity,
-          frame,
-          rect,
+          frame: item.startFrame,
+          rect: item.rect,
         });
+      }
+    }
+    if (!occluded && safeCompRect) {
+      const area = item.rect.w * item.rect.h;
+      if (area > 0) {
+        const inside = intersectArea(item.rect, safeCompRect);
+        const outsideRatio = 1 - inside / area;
+        if (outsideRatio > 0.08) {
+          warnings.push({
+            itemId: item.id,
+            itemLabel: item.label,
+            zoneId: "safe-zone",
+            zoneLabel: "安全区",
+            kind: "safe-zone",
+            severity: outsideRatio > 0.35 ? "blocking" : "caution",
+            frame: item.startFrame,
+            rect: item.rect,
+          });
+        }
       }
     }
   }
@@ -1624,16 +1728,72 @@ export function apply(ctx: PluginClientContext) {
       try {
         const chats = sessionsSnap.chats;
         const chatId = chats[0]?.chatId ?? (await sessions!.create());
+        const keyItems = collectKeyItems(snap);
+        const keyItemLines = keyItems.length
+          ? keyItems
+              .slice(0, 40)
+              .map(
+                (item) =>
+                  `- ${item.label} id=${item.id} type=${item.type} text=${JSON.stringify(item.text)} 帧 ${item.startFrame}-${item.startFrame + Math.max(0, item.durationFrames - 1)} rect={x:${Math.round(item.rect.x)},y:${Math.round(item.rect.y)},w:${Math.round(item.rect.w)},h:${Math.round(item.rect.h)}}（合成像素）`,
+              )
+              .join("\n")
+          : "- 当前时间线没有字幕/文字/MG/SVG 图层（注意：视频画面内烘焙的文字/人脸插件无法检测，请查看实际帧）";
+        const warningLines = warnings.length
+          ? warnings
+              .map(
+                (w) =>
+                  `- ${w.itemLabel}：${w.kind === "safe-zone" ? "超出安全区" : `与「${w.zoneLabel}」(${w.severity}) 重叠`} @ 帧 ${w.frame} (${formatTime(w.frame, fps)})`,
+              )
+              .join("\n")
+          : "- 插件本地未检测到字幕/文字/MG 元素与遮挡区/安全区的矩形碰撞（不代表画面主体安全，请务必检查实际帧中的人脸/主体/烘焙字幕）";
+        const videoViewport = {
+          x: Number((layout.video.x / layout.viewportW).toFixed(4)),
+          y: Number((layout.video.y / layout.viewportH).toFixed(4)),
+          w: Number((layout.video.w / layout.viewportW).toFixed(4)),
+          h: Number((layout.video.h / layout.viewportH).toFixed(4)),
+        };
+        let playheadFrame = 0;
+        try {
+          playheadFrame = Math.max(
+            0,
+            Math.round(playback!.editor.getSnapshot().frame),
+          );
+        } catch {
+          // playback may be unavailable while switching projects
+        }
         const promptLines = [
-          `请检查当前时间线在「${profile.name}（${profile.ratioLabel}）」发布时的遮挡风险，并给出/执行调整建议。`,
-          `目标平台：${profile.name}（${profile.ratioLabel}）——${profile.summary}`,
-          `平台播放策略：${playbackText}`,
-          `安全区（目标平台视口 0..1 归一化坐标）：${JSON.stringify(profile.safeZone)}`,
-          `平台 UI 遮挡区（视口归一化坐标）：${JSON.stringify(profile.zones.map((z) => ({ id: z.id, label: z.label, severity: z.severity, rect: z.rect })))}`,
-          warnings.length > 0
-            ? `插件当前检测到的碰撞：${warnings.map((w) => `${w.itemLabel} 与「${w.zoneLabel}」重叠`).join("；")}`
-            : "插件当前未检测到字幕/文字/MG 元素与视频上实际重叠的遮挡区碰撞，请人工复核主体是否在安全区内。",
-          "平台不会裁切画面，而是用黑边适配；只调整真正与视频重叠的遮挡区里的字幕/文字/MG 元素，尽量保留原构图与文字内容。",
+          `请对当前时间线发布到「${profile.name} ${profile.ratioLabel}」做平台遮挡审查，并直接执行安全的调整。`,
+          "",
+          "【平台与播放策略】",
+          `- 屏幕：${profile.name} ${profile.ratioLabel}（${profile.referenceFrame}）`,
+          `- 播放适配：${playbackText}`,
+          `- 视频内容在平台视口中的区域（0..1）：${JSON.stringify(videoViewport)}`,
+          `- 安全区（视口 0..1）：${JSON.stringify(profile.safeZone)}`,
+          `- 平台 UI 遮挡区（视口 0..1，blocking 必须避开）：${JSON.stringify(
+            profile.zones.map((z) => ({
+              id: z.id,
+              label: z.label,
+              severity: z.severity,
+              rect: z.rect,
+              description: z.description,
+            })),
+          )}`,
+          "",
+          "【审查重点（按优先级）】",
+          "1. 字幕/标题/文字/MG：是否被 blocking 遮挡区盖住，或超出绿色安全区。",
+          "2. 人脸、人物主体、关键动作/产品：是否被平台 UI 遮挡区覆盖或超出安全区。插件没有本地人脸/主体识别能力；请使用你能访问的项目/时间线/帧工具实际查看画面（至少覆盖当前播放头附近和关键片段），不要只依赖插件的矩形碰撞列表。",
+          "3. 区分平台 UI 与黑边：平台在视频外黑边上的 UI 不会遮挡视频内容，只判断与视频区域重叠的遮挡区。",
+          "",
+          "【插件本地检测结果（仅覆盖字幕/文字/MG/SVG 图层矩形，不含人脸/视频内烘焙内容）】",
+          `- 当前播放头：第 ${playheadFrame} 帧（${formatTime(playheadFrame, fps)}），时间线 ${compW}×${compH} @ ${fps}fps`,
+          `- 碰撞/安全区告警：\n${warningLines}`,
+          `- 关键图层列表（合成像素坐标）：\n${keyItemLines.slice(0, 6000)}`,
+          "",
+          "【执行规则】",
+          "- 可通过移动/缩放字幕、文字、MG 解决的遮挡：直接调整到当前平台安全区内并避开遮挡区；保持文案、字体大小与风格尽量不变，不要盖住人脸/主体。",
+          "- 人脸/人物主体落入遮挡区：不要裁切或简单搬运人物；指出时间段与被覆盖区域，给出取景/构图调整建议；若工具支持且能最小幅度安全调整，可执行并说明。",
+          "- 不要修改音频、时长、字幕文案，不要套用未给出的其他平台规范。",
+          "- 最后输出：①已调整项（图层/时间/调整内容）；②仍需人工确认的人脸/主体遮挡项（时间点+遮挡区）；③无法查看帧时明确说明限制，不要编造人脸检测结果。",
         ];
         await sessions!.using(
           chatId,
@@ -1835,7 +1995,9 @@ export function apply(ctx: PluginClientContext) {
                               : "text-amber-500"
                           }
                         >
-                          与「{warning.zoneLabel}」重叠
+                          {warning.kind === "safe-zone"
+                            ? "超出安全区"
+                            : `与「${warning.zoneLabel}」重叠`}
                         </span>
                       </span>
                       <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
