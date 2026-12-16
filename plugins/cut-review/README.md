@@ -1,8 +1,8 @@
-# cut-review（成片审阅 v0.2.1）
+# cut-review（成片审阅 v0.3.0）
 
 - **定位**：审成片 / 精剪时的批注，和「素材审阅」（`asset-review`）分开；使用主 Viewer + 时间线，不另做独立预览。
 - **核心思路**：不另存私有数据，直接写进**时间线原生 marker**——AI 用现有的 `manage_markers` / `preview_timeline` 就能读到，也能直接改状态和位置。
-- **能力范围**：`workspace.panels`、`viewer.overlay`、`playback.editor`、`selection`、`project.read/update`（Host，经 `typert` Remote）、`locale`
+- **能力范围**：`workspace.panels`、`viewer.overlay`、`playback.editor`、`selection`、`ctx.sessions`（交给 AI 修改）、`project.read/update`（Host，经 `typert` Remote）、`locale`
 
 ## 界面与交互（对标 Frame.io / SyncSketch）
 
@@ -11,6 +11,13 @@
 - **批注编辑**：显示当前播放头时间码/帧号 / 锚定切换（跟随片段 / 时间点）；默认整帧（多行文本，Enter 提交、Shift+Enter 换行）；`◎ 在画面上点位置` 进入画面打点；播放头移动会作废尚未提交的落点，避免批注帧和落点不一致。
 - **键盘快捷键**（焦点不在输入框时）：`↑/↓` 上/下一条意见并跳转 · `N` 聚焦意见输入框。
 - **时间线原生显示**：批注本身就是原生 marker——时间点批注显示为标尺 chip，跟随片段批注显示为片段上的 marker 图标；颜色区分状态（待处理红 / 已处理绿）。
+
+## 交给 AI 按批注修改（0.3.0）
+
+- 头部「交给 AI 修改 (N)」把当前时间线的**待处理批注**打包发送给 ChatCut AI 对话（`ctx.sessions`：可选已有项目对话，或「＋ 新建对话」）。
+- 发送内容包含：时间线名 / timelineId / 帧率；每条批注的锚定方式（跟随片段 + 片段名 / 时间点）、时间线时间码与帧号、归一化画面位置 `pin(x,y)`、是否当前裁剪后不可见、正文与 `markerId`。
+- 指令要求 AI：用原生工具定位并逐条修改；无法完成的说明原因，不删除 marker；完成后用 `manage_markers update` 把 note 前缀「【成片审阅·待处理】」改为「【成片审阅·已处理】」（保留 `#pin=…`、正文），颜色改 `green`，再中文逐条汇报。
+- 原有「AI 直接用 `manage_markers` / `preview_timeline` 读写 marker」的方式保持不变；派单只是把批注清单和回写规则显式交给 AI，避免 AI 需要自己猜哪些批注待处理。
 
 ## 数据约定（AI 可读）
 

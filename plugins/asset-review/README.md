@@ -1,8 +1,8 @@
-# asset-review（素材审阅 v0.3.1）
+# asset-review（素材审阅 v0.4.0）
 
 - **定位**：审素材 / 原片时的逐帧意见，记录**绑定到素材本身**，不随某次剪辑变化；与成片审阅（`cut-review`）分开。
 - **核心思路**：写成原生 asset-target marker（`target: { kind: "asset", assetId }`），不存插件私有存储，AI 可通过原生工具读到。
-- **能力范围**：`workspace.panels`、`timeline.item.overlay`、`playback.Player`（独立素材预览）、`selection`、`project.read/update`（Host，经 `typert` Remote）、Host `assets.readFrames`（缩略图）、`locale`
+- **能力范围**：`workspace.panels`、`timeline.item.overlay`、`playback.Player`（独立素材预览）、`selection`、`ctx.sessions`（交给 AI 修改）、`project.read/update`（Host，经 `typert` Remote）、Host `assets.readFrames`（缩略图）、`locale`
 
 ## 界面与交互（对标 Frame.io / SyncSketch）
 
@@ -16,6 +16,13 @@
 - **意见栏**：状态进度（待处理/已处理/完成进度条）、全部/待处理/已处理筛选、关键词搜索；卡片显示 编号、状态、源时间码、帧号、去重后的序号 / 画面位置标记；点击卡片跳到该帧并选中；支持 标记已处理/重新打开、删除。新增/修改状态后预览不重置位置。
 - **键盘快捷键**（焦点不在输入框时）：`空格` 播放/暂停 · `←/→` 逐帧 · `↑/↓` 上/下一条帧批注 · `N` 聚焦意见输入框。
 - **时间线提示**：有未处理素材意见的片段左上角显示「素审 N」小标（`timeline.item.overlay`）；宿主原生时间线不渲染 asset marker，所以由插件小标提示。
+
+## 交给 AI 按标注修改（0.4.0）
+
+- 面板头部「交给 AI 修改 (N)」把**当前素材的待处理标注**（含整条素材意见）打包发送给 ChatCut AI 对话（`ctx.sessions`：可选已有项目对话，或「＋ 新建对话」）。
+- 发送内容包含：素材名 / assetId / 类型 / 时长 / 分辨率 / 帧率；当前时间线引用该素材的片段与时间线帧范围；每条标注的源时间码、源帧、归一化画面位置 `pin(x,y)`、正文与 `markerId`。
+- 指令要求 AI：用原生工具先按源帧 ↔ 时间线帧定位画面，再逐条修改；无法完成的要说明原因；完成后用 `manage_markers update` 把对应 marker note 前缀「【素材审阅·待处理】」改为「【素材审阅·已处理】」（保留 `@时间码`、`#pin=…`、正文），颜色改 `green`，最后中文逐条汇报。
+- 因此标注本身始终是 AI 可读的原生 marker；即使 AI 不看 marker，派单 prompt 里也带完整标注清单。
 
 ## 数据约定（AI 可读）
 

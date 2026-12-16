@@ -30,6 +30,7 @@ export const inject = [
   "slots",
   "playback",
   "selection",
+  "sessions",
   "locale",
   "remote",
 ];
@@ -310,8 +311,9 @@ function makeAssetPreviewModel(
 }
 
 export function apply(ctx: PluginClientContext) {
-  const { locale, playback, project, remote, selection, slots } = ctx;
-  if (!project || !slots || !playback || !selection || !locale) return;
+  const { locale, playback, project, remote, selection, sessions, slots } = ctx;
+  if (!project || !slots || !playback || !selection || !sessions || !locale)
+    return;
 
   const zh = {
     标题: "素材审阅",
@@ -368,6 +370,13 @@ export function apply(ctx: PluginClientContext) {
     意见: "意见",
     序号: "#",
     含位置: "含位置",
+    交给AI修改: "交给 AI 修改",
+    发送给AI: "发送给 AI",
+    发送中: "发送中…",
+    取消: "取消",
+    新建对话: "＋ 新建对话",
+    目标对话: "目标对话",
+    没有待处理标注: "当前素材没有待处理的标注",
   };
   locale.register("chatcut.asset-review", { en: zh, zh });
   const t = locale.bind("chatcut.asset-review");
@@ -387,6 +396,10 @@ export function apply(ctx: PluginClientContext) {
       selection!.subscribe,
       selection!.getSnapshot,
     ) as readonly SelectionTarget[];
+    const sessionsSnap = useSyncExternalStore(
+      sessions!.list.subscribe,
+      sessions!.list.getSnapshot,
+    );
 
     const timelineId = snap.state.timelineId;
     const timeline = (snap.timelines as Record<string, TimelineLike | undefined>)[
@@ -417,6 +430,16 @@ export function apply(ctx: PluginClientContext) {
       playing: false,
       status: "loading",
     });
+    const [aiOpen, setAiOpen] = useState(false);
+    const [aiChatId, setAiChatId] = useState("");
+    const [aiBusy, setAiBusy] = useState(false);
+
+    useEffect(() => {
+      if (aiChatId) return;
+      if (sessionsSnap.chats.length > 0) {
+        setAiChatId(sessionsSnap.chats[0]!.chatId);
+      }
+    }, [aiChatId, sessionsSnap.chats]);
 
     useEffect(() => {
       const el = rootRef.current;
@@ -608,6 +631,13 @@ export function apply(ctx: PluginClientContext) {
       open: assetItems.filter((item) => !item.resolved).length,
       resolved: assetItems.filter((item) => item.resolved).length,
     };
+    const openItems = assetItems
+      .filter((item) => !item.resolved)
+      .sort(
+        (a, b) =>
+          Number(b.general) - Number(a.general) ||
+          a.sourceFrame - b.sourceFrame,
+      );
     const query = search.trim().toLowerCase();
     const visibleItems = displayItems.filter((item) => {
       if (filter === "open" && item.resolved) return false;
@@ -815,6 +845,111 @@ export function apply(ctx: PluginClientContext) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(null);
+      }
+    }
+
+    function buildAssetReviewPrompt(items: AssetReviewItem[]): string {
+      const asset = activeAsset;
+      const lines: string[] = [
+        "请根据「素材审阅」中的人工标注修改当前项目成片。",
+        "",
+      ];
+      if (asset) {
+        const meta = [
+          TYPE_LABEL[String(asset.type)] ?? asset.type,
+          asset.duration ? formatSeconds(Number(asset.duration)) : null,
+          asset.width && asset.height ? `${asset.width}×${asset.height}` : null,
+        ]
+          .filter(Boolean)
+          .join("，");
+        lines.push(
+          `审阅素材：${assetLabel(asset)}（assetId=${asset.id}${meta ? `，${meta}` : ""}，${fps}fps）`,
+        );
+        const clips = timeline?.items
+          ? Object.values(timeline.items).filter(
+              (item) => item.assetId === asset.id,
+            )
+          : [];
+        if (clips.length > 0) {
+          lines.push(
+            `当前时间线「${timeline?.name || "当前时间线"}」引用该素材的片段：${clips
+              .map(
+                (item) =>
+                  `${item.id ?? "?"}（时间线第 ${item.startFrame} 帧起，持续 ${item.durationFrames} 帧）`,
+              )
+              .join("；")}`,
+          );
+        } else {
+          lines.push("当前时间线暂未引用该素材（如已放入时间线请在修改前自行确认）。");
+        }
+      }
+      lines.push("", `待处理标注共 ${items.length} 条：`);
+      items.forEach((item, index) => {
+        const parts: string[] = [`${index + 1}.`];
+        if (item.general) {
+          parts.push("[整条素材意见]");
+        } else {
+          parts.push(
+            `[源素材 ${formatSourceTimecode(item.sourceFrame, fps)} / 源帧 ${item.sourceFrame}]`,
+          );
+          if (item.pin) {
+            parts.push(
+              `画面位置 pin=(${item.pin.x.toFixed(2)}, ${item.pin.y.toFixed(2)})（归一化坐标，左上角为原点）`,
+            );
+          }
+        }
+        parts.push(`内容：${item.text || "（无文字）"}`);
+        parts.push(`markerId=${item.markerId}`);
+        if (item.timelineId !== timelineId) {
+          parts.push(`（该 marker 存于时间线 ${item.timelineName}）`);
+        }
+        lines.push(parts.join(" "));
+      });
+      lines.push(
+        "",
+        "执行要求：",
+        "1. 先用原生工具查看当前时间线及引用该素材的片段，按源帧 ↔ 时间线帧换算定位到对应画面后再修改；同一素材被多处引用时逐处检查。",
+        "2. 按每条标注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除标注。",
+        "3. 修改完成后用 manage_markers 更新对应 marker 的 note：把前缀「【素材审阅·待处理】」改为「【素材审阅·已处理】」，保留 @时间码、#pin=… 与正文不变；marker 颜色同步改为 green。若 marker 不在当前时间线而工具无法直接更新，请在对应片段所在时间线处理或明确说明。",
+        "4. 完成后用中文逐条汇报处理结果。",
+      );
+      return lines.join("\n");
+    }
+
+    async function sendAssetReviewToAi() {
+      if (aiBusy || !activeAssetId || !activeAsset || openItems.length === 0)
+        return;
+      setAiBusy(true);
+      setError(null);
+      setStatus(null);
+      try {
+        let targetId =
+          aiChatId || sessionsSnap.chats[0]?.chatId || "__new__";
+        if (targetId === "__new__") {
+          targetId = await sessions!.create();
+          setAiChatId(targetId);
+        }
+        const promptText = buildAssetReviewPrompt(openItems);
+        const result = await sessions!.using(
+          targetId,
+          { source: "chatcut.asset-review", signal: ctx.signal },
+          async (reference) => {
+            const binding = await reference.ready;
+            return binding.session.prompt(
+              [{ type: "text", text: promptText }],
+              "queue",
+            );
+          },
+        );
+        if (!result.ok) throw result.error;
+        setAiOpen(false);
+        setStatus(
+          `已把 ${openItems.length} 条待处理标注发送给 AI，它修改后会回写「已处理」状态。`,
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAiBusy(false);
       }
     }
 
@@ -1426,19 +1561,76 @@ export function apply(ctx: PluginClientContext) {
             {error ?? status}
           </div>
         )}
-        <div className="flex shrink-0 items-center justify-between gap-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <h2 className="text-ui-body shrink-0 font-medium">{t("标题")}</h2>
-          <div className="text-text-tertiary flex items-center gap-2 text-[11px] tabular-nums">
-            <span style={{ color: counts.open > 0 ? "#f59e0b" : undefined }}>
-              {t("待处理")} {counts.open}
-            </span>
-            <span
-              style={{ color: counts.resolved > 0 ? "#10b981" : undefined }}
+          <div className="flex items-center gap-2">
+            <div className="text-text-tertiary flex items-center gap-2 text-[11px] tabular-nums">
+              <span style={{ color: counts.open > 0 ? "#f59e0b" : undefined }}>
+                {t("待处理")} {counts.open}
+              </span>
+              <span
+                style={{ color: counts.resolved > 0 ? "#10b981" : undefined }}
+              >
+                {t("已处理")} {counts.resolved}
+              </span>
+            </div>
+            <Button
+              disabled={counts.open === 0 || aiBusy}
+              onClick={() => setAiOpen((prev) => !prev)}
+              size="compact"
+              title={
+                counts.open === 0
+                  ? t("没有待处理标注")
+                  : "把当前素材的待处理标注发送给 AI 修改"
+              }
+              variant={aiOpen ? "secondary" : "outline"}
             >
-              {t("已处理")} {counts.resolved}
-            </span>
+              {t("交给AI修改")}
+              {counts.open > 0 ? ` (${counts.open})` : ""}
+            </Button>
           </div>
         </div>
+        {aiOpen && counts.open > 0 ? (
+          <div className="border-divider bg-surface-overlay flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px]">
+            <span className="text-text-secondary min-w-0 flex-1 leading-snug">
+              AI 将按「{assetLabel(activeAsset)}」的 {counts.open}{" "}
+              条待处理标注修改，并把对应意见回写为已处理
+            </span>
+            <select
+              aria-label={t("目标对话")}
+              className="border-divider bg-background text-text-primary h-6 max-w-[150px] min-w-0 rounded border px-1 text-[11px]"
+              onChange={(event) => setAiChatId(event.target.value)}
+              value={
+                aiChatId ||
+                sessionsSnap.chats[0]?.chatId ||
+                "__new__"
+              }
+            >
+              {sessionsSnap.chats.map((chat, index) => (
+                <option key={chat.chatId} value={chat.chatId}>
+                  {chat.label?.trim() || `项目对话 #${index + 1}`}
+                </option>
+              ))}
+              <option value="__new__">{t("新建对话")}</option>
+            </select>
+            <Button
+              disabled={aiBusy || counts.open === 0}
+              onClick={() => void sendAssetReviewToAi()}
+              size="compact"
+              variant="secondary"
+            >
+              {aiBusy ? t("发送中") : t("发送给AI")}
+            </Button>
+            <Button
+              disabled={aiBusy}
+              onClick={() => setAiOpen(false)}
+              size="compact"
+              variant="ghost"
+            >
+              {t("取消")}
+            </Button>
+          </div>
+        ) : null}
 
         {threeCol ? (
           <div className="grid min-h-0 flex-1 grid-cols-[170px_minmax(0,1fr)_280px] gap-2 overflow-hidden">

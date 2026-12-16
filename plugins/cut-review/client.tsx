@@ -31,6 +31,7 @@ export const inject = [
   "slots",
   "playback",
   "selection",
+  "sessions",
   "locale",
   "remote",
 ];
@@ -153,8 +154,9 @@ function readCutItems(
 }
 
 export function apply(ctx: PluginClientContext) {
-  const { locale, playback, project, remote, selection, slots } = ctx;
-  if (!project || !slots || !playback || !selection || !locale) return;
+  const { locale, playback, project, remote, selection, sessions, slots } = ctx;
+  if (!project || !slots || !playback || !selection || !sessions || !locale)
+    return;
 
   const zh = {
     标题: "成片审阅",
@@ -204,6 +206,13 @@ export function apply(ctx: PluginClientContext) {
     上一条: "上一条意见 (↑)",
     下一条: "下一条意见 (↓)",
     当前时间线: "当前时间线",
+    交给AI修改: "交给 AI 修改",
+    发送给AI: "发送给 AI",
+    发送中: "发送中…",
+    取消: "取消",
+    新建对话: "＋ 新建对话",
+    目标对话: "目标对话",
+    没有待处理标注: "当前时间线没有待处理的批注",
   };
   locale.register("chatcut.cut-review", { en: zh, zh });
   const t = locale.bind("chatcut.cut-review");
@@ -241,6 +250,10 @@ export function apply(ctx: PluginClientContext) {
       selection!.subscribe,
       selection!.getSnapshot,
     ) as readonly SelectionTarget[];
+    const sessionsSnap = useSyncExternalStore(
+      sessions!.list.subscribe,
+      sessions!.list.getSnapshot,
+    );
     const cut = useSyncExternalStore(subscribeStore, getStore);
 
     const timelineId = snap.state.timelineId;
@@ -258,6 +271,16 @@ export function apply(ctx: PluginClientContext) {
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [panelWidth, setPanelWidth] = useState(0);
+    const [aiOpen, setAiOpen] = useState(false);
+    const [aiChatId, setAiChatId] = useState("");
+    const [aiBusy, setAiBusy] = useState(false);
+
+    useEffect(() => {
+      if (aiChatId) return;
+      if (sessionsSnap.chats.length > 0) {
+        setAiChatId(sessionsSnap.chats[0]!.chatId);
+      }
+    }, [aiChatId, sessionsSnap.chats]);
 
     useEffect(() => {
       const el = rootRef.current;
@@ -300,6 +323,9 @@ export function apply(ctx: PluginClientContext) {
       open: items.filter((item) => !item.resolved).length,
       resolved: items.filter((item) => item.resolved).length,
     };
+    const openItems = items
+      .filter((item) => !item.resolved)
+      .sort((a, b) => a.frame - b.frame);
     const query = search.trim().toLowerCase();
     const visibleItems = items.filter((item) => {
       if (filter === "open" && item.resolved) return false;
@@ -519,6 +545,80 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    function buildCutReviewPrompt(pending: CutReviewItem[]): string {
+      const lines: string[] = [
+        "请根据「成片审阅」中的人工批注修改当前时间线成片。",
+        "",
+        `时间线：${timeline?.name || "当前时间线"}（timelineId=${timelineId}，${fps}fps）`,
+        `待处理批注共 ${pending.length} 条：`,
+      ];
+      pending.forEach((item, index) => {
+        const parts = [`${index + 1}.`];
+        if (item.anchor === "item") {
+          parts.push(`[跟随片段${item.itemLabel ? `：${item.itemLabel}` : ""}]`);
+        } else {
+          parts.push("[时间点]");
+        }
+        parts.push(
+          `时间线 ${formatTimelineTimecode(item.frame, fps)}（第 ${item.frame} 帧）`,
+        );
+        if (item.pin) {
+          parts.push(
+            `画面位置 pin=(${item.pin.x.toFixed(2)}, ${item.pin.y.toFixed(2)})（归一化坐标，左上角为原点）`,
+          );
+        }
+        if (item.hidden) parts.push("（当前片段裁剪/变速后该批注位置不可见）");
+        parts.push(`内容：${item.text || "（无文字）"}`);
+        parts.push(`markerId=${item.markerId}`);
+        lines.push(parts.join(" "));
+      });
+      lines.push(
+        "",
+        "执行要求：",
+        "1. 用原生工具查看当前时间线与 markers，定位每条批注对应画面（跟随片段的 marker 会随片段移动/裁剪；如批注在当前片段上不可见，请说明）。",
+        "2. 按每条批注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除 marker。",
+        "3. 修改完成后用 manage_markers update 把对应 marker 的 note 前缀「【成片审阅·待处理】」改为「【成片审阅·已处理】」，保留 #pin=… 与正文不变；marker 颜色同步改为 green。",
+        "4. 完成后用中文逐条汇报处理结果。",
+      );
+      return lines.join("\n");
+    }
+
+    async function sendCutReviewToAi() {
+      if (aiBusy || openItems.length === 0) return;
+      setAiBusy(true);
+      setError(null);
+      setStatus(null);
+      try {
+        let targetId =
+          aiChatId || sessionsSnap.chats[0]?.chatId || "__new__";
+        if (targetId === "__new__") {
+          targetId = await sessions!.create();
+          setAiChatId(targetId);
+        }
+        const promptText = buildCutReviewPrompt(openItems);
+        const result = await sessions!.using(
+          targetId,
+          { source: "chatcut.cut-review", signal: ctx.signal },
+          async (reference) => {
+            const binding = await reference.ready;
+            return binding.session.prompt(
+              [{ type: "text", text: promptText }],
+              "queue",
+            );
+          },
+        );
+        if (!result.ok) throw result.error;
+        setAiOpen(false);
+        setStatus(
+          `已把 ${openItems.length} 条待处理批注发送给 AI，它修改后会回写「已处理」状态。`,
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAiBusy(false);
+      }
+    }
+
     const wide = panelWidth >= 720;
     const resolvedPercent =
       counts.all > 0 ? (counts.resolved / counts.all) * 100 : 0;
@@ -542,6 +642,21 @@ export function apply(ctx: PluginClientContext) {
             <div className="text-[10px]">
               {t("进度")} {counts.resolved}/{counts.all}
             </div>
+            <Button
+              className="mt-1"
+              disabled={counts.open === 0 || aiBusy}
+              onClick={() => setAiOpen((prev) => !prev)}
+              size="compact"
+              title={
+                counts.open === 0
+                  ? t("没有待处理标注")
+                  : "把当前时间线的待处理批注发送给 AI 修改"
+              }
+              variant={aiOpen ? "secondary" : "outline"}
+            >
+              {t("交给AI修改")}
+              {counts.open > 0 ? ` (${counts.open})` : ""}
+            </Button>
           </div>
         </div>
         {counts.all > 0 && (
@@ -557,6 +672,48 @@ export function apply(ctx: PluginClientContext) {
         )}
       </div>
     );
+
+    const aiBar =
+      aiOpen && counts.open > 0 ? (
+        <div className="border-divider bg-surface-overlay flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px]">
+          <span className="text-text-secondary min-w-0 flex-1 leading-snug">
+            AI 将按 {counts.open} 条待处理批注修改当前时间线，并把对应批注回写为已处理
+          </span>
+          <select
+            aria-label={t("目标对话")}
+            className="border-divider bg-background text-text-primary h-6 max-w-[150px] min-w-0 rounded border px-1 text-[11px]"
+            onChange={(event) => setAiChatId(event.target.value)}
+            value={
+              aiChatId ||
+              sessionsSnap.chats[0]?.chatId ||
+              "__new__"
+            }
+          >
+            {sessionsSnap.chats.map((chat, index) => (
+              <option key={chat.chatId} value={chat.chatId}>
+                {chat.label?.trim() || `项目对话 #${index + 1}`}
+              </option>
+            ))}
+            <option value="__new__">{t("新建对话")}</option>
+          </select>
+          <Button
+            disabled={aiBusy || counts.open === 0}
+            onClick={() => void sendCutReviewToAi()}
+            size="compact"
+            variant="secondary"
+          >
+            {aiBusy ? t("发送中") : t("发送给AI")}
+          </Button>
+          <Button
+            disabled={aiBusy}
+            onClick={() => setAiOpen(false)}
+            size="compact"
+            variant="ghost"
+          >
+            {t("取消")}
+          </Button>
+        </div>
+      ) : null;
 
     const alert = (error || status) && (
       <div
@@ -804,6 +961,7 @@ export function apply(ctx: PluginClientContext) {
       >
         {header}
         {alert}
+        {aiBar}
         {wide ? (
           <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] gap-2.5">
             <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col rounded-lg border">
