@@ -83,6 +83,54 @@ function formatRatio(w: number, h: number): string {
   return `${(w / h).toFixed(2)}:1`;
 }
 
+function useElementVisible(ref: { current: HTMLElement | null }): boolean {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const read = () => {
+      const el = ref.current;
+      let next = false;
+      if (el && el.isConnected) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const check = (
+            el as HTMLElement & {
+              checkVisibility?: (options?: Record<string, boolean>) => boolean;
+            }
+          ).checkVisibility;
+          if (typeof check === "function") {
+            try {
+              next = check.call(el, {
+                checkVisibilityCSS: true,
+                visibilityProperty: true,
+                opacityProperty: false,
+              });
+            } catch {
+              next = true;
+            }
+          } else {
+            next = true;
+          }
+        }
+        if (next) {
+          const style = window.getComputedStyle(el);
+          if (style.visibility === "hidden" || style.display === "none") {
+            next = false;
+          }
+        }
+      }
+      setVisible((prev) => (prev === next ? prev : next));
+    };
+    read();
+    const timer = window.setInterval(read, 120);
+    window.addEventListener("resize", read);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", read);
+    };
+  }, [ref]);
+  return visible;
+}
+
 /**
  * Platforms play a source video inside their fixed viewport using "contain":
  * when the aspect differs, the player adds black bars (letterbox top/bottom for
@@ -448,6 +496,7 @@ export function apply(ctx: PluginClientContext) {
   }
 
   function PlatformStage({
+    active,
     profile,
     layout,
     compW,
@@ -457,6 +506,7 @@ export function apply(ctx: PluginClientContext) {
     warnings,
     fps,
   }: {
+    active: boolean;
     profile: PlatformProfile;
     layout: PlaybackLayout;
     compW: number;
@@ -478,7 +528,7 @@ export function apply(ctx: PluginClientContext) {
     // the editor playhead frame by frame (always coalescing to the latest
     // target, including changes that arrive while a seek is in flight).
     useEffect(() => {
-      if (!player) return;
+      if (!player || !active) return;
       let disposed = false;
       let inFlight = false;
       let lastApplied = -1;
@@ -591,7 +641,7 @@ export function apply(ctx: PluginClientContext) {
         offEditor();
         offPlayer();
       };
-    }, [player, editor]);
+    }, [active, player, editor]);
 
     return (
       <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5">
@@ -635,12 +685,14 @@ export function apply(ctx: PluginClientContext) {
                 backgroundColor: "#000",
               }}
             >
-              <Player
-                className="h-full w-full"
-                key={snap.state.timelineId}
-                model={snap as unknown as MemoryProjectModel}
-                ref={bindPlayer}
-              />
+              {active && (
+                <Player
+                  className="h-full w-full"
+                  key={snap.state.timelineId}
+                  model={snap as unknown as MemoryProjectModel}
+                  ref={bindPlayer}
+                />
+              )}
               {state.showGrid && (
                 <div
                   style={{
@@ -1540,6 +1592,8 @@ export function apply(ctx: PluginClientContext) {
     const [error, setError] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [aiBusy, setAiBusy] = useState(false);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const panelActive = useElementVisible(rootRef);
 
     const fps = toFps(snap.frameRate);
     const timeline =
@@ -1612,7 +1666,10 @@ export function apply(ctx: PluginClientContext) {
 
     if (!state.configured) {
       return (
-        <div className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center overflow-y-auto p-5">
+        <div
+          className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center overflow-y-auto p-5"
+          ref={rootRef}
+        >
           <div className="border-divider bg-surface-overlay w-full max-w-md space-y-4 rounded-xl border p-5">
             <div className="space-y-1 text-center">
               <div className="bg-surface-elevated text-text-secondary mx-auto flex h-11 w-11 items-center justify-center rounded-full text-lg">
@@ -1664,7 +1721,10 @@ export function apply(ctx: PluginClientContext) {
     }
 
     return (
-      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3">
+      <div
+        className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3"
+        ref={rootRef}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1">
             <h2 className="text-ui-body font-medium">{t("标题")}</h2>
@@ -1721,6 +1781,7 @@ export function apply(ctx: PluginClientContext) {
         >
           <div style={{ flex: "1 1 320px", minWidth: 0 }}>
             <PlatformStage
+              active={panelActive}
               compH={compH}
               compW={compW}
               fps={fps}
