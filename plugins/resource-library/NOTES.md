@@ -82,3 +82,10 @@
 - 现场核查（2026-12-16）：`https://pixabay.com/api/docs/` 返回 200 且页面仍显示登录后可见 key；`https://pixabay.com/accounts/login/?next=/api/docs/`、`https://pixabay.com/zh/api/docs/`、`https://pixabay.com/` 对非浏览器请求返回 403 `Just a moment...`（Cloudflare 挑战）。`https://pixabay.com/api/?key=invalid...` 返回 400 `[ERROR 400] Invalid or missing API key`。公开 issue（MoneyPrinterTurbo #1136）也报告 Pixabay API 返回 429 + Cloudflare `Just a moment...` HTML。
 - 结论：用户看到的「访问受限」不是插件封禁也不是 Key 失效，而是 Pixabay 的 Cloudflare 人机验证/区域网络限制，浏览器登录/注册页与 API 请求都可能被临时拦截；图片 CDN `cdn.pixabay.com` 正常。
 - 修复：`fetchJson` 改为先读文本再解析 JSON，识别 Cloudflare 挑战页（403/429/200 HTML）并给出明确中文提示（含域名与 HTTP 状态，说明不是 Key 问题）；`invalid api key` 类 400 统一提示「API Key 无效或未填写」。设置页 Pixabay 卡片增加取 Key 路径与受限说明。`plugin.json` 描述补上 Unsplash。
+
+## 0.6.0 视频缩略图/预览策略 + 来源筛选语义
+
+- **来源 chips 是筛选器**：`selectProvider` 不再清空 `query/kind/orientation/duration/commercialOnly`；移除 `[activeId]` 重置 effect；点击来源时若已有搜索结果，按新来源范围（`performSearch({ providerId })`）保留关键词与筛选重跑搜索；新来源不支持当前 kind 时才回退 `all`。最近搜索、切类型、切筛选行为不变。
+- **Pixabay 视频全黑根因**：2026-12 实测 `GET /api/videos/` 的每个 hit 不再有顶层 `picture_id`（旧代码用它拼 Vimeo 640×360 缩略图，所以 `thumbnailUrl` 为空 → 卡片黑底图标），改为返回 `videos.{large,medium,small,tiny}.thumbnail`（如 `..._tiny.jpg` 720×1280 264KB，可直接加载）。现在优先取最小清晰度的 `thumbnail`，旧 `picture_id` 保留兜底；所有卡片在无图且有 `previewUrl` 时用 `<video preload="metadata" src="...#t=0.1">` 显示首帧。
+- **预览清晰度策略**：实测 Pixabay 视频 `large` 常为 4K/8K（例：2160×3840 20s 211MB），旧逻辑 `variants.find(width>=640)` 从 large 开始找 → 预览选中超大文件，播放慢/卡顿导致观感差；Pexels 旧逻辑选最小 ≥480 → 常是 640×360 糊。现在 `pickPreviewVariant(targetLongEdge=1280)` 在 MP4 里选长边 ≥1280 的最小档，否则选最大档：Pixabay 通常选中 `tiny`/`small`（720p 级），Pexels 选中 1280×720 HD。
+- **导入默认规格**：视频按长边接近 1920 选默认（Pixabay 即 `small` 1080p 档，而不是默认 4K 大文件），详情下拉仍可手动选任意规格；`importAsset` 记录可选 `previewUrl` 供已导入卡片无缩略图时兜底。

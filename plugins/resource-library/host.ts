@@ -51,6 +51,7 @@ const importRecordSchema = z.object({
   assetId: z.string().optional(),
   cacheKey: z.string().optional(),
   thumbnailUrl: z.string().optional(),
+  previewUrl: z.string().optional(),
   creatorUrl: z.string().optional(),
   mime: z.string().optional(),
 });
@@ -660,6 +661,32 @@ async function pexelsSearchPhotos(
   };
 }
 
+function variantLongEdge(variant: Variant): number {
+  return Math.max(variant.width || 0, variant.height || 0);
+}
+
+// Pick a balanced streaming preview: the smallest variant whose long edge is at
+// least `targetLongEdge` (about 720p), falling back to the largest available.
+// Prefer MP4 so the preview plays in every Chromium build.
+function pickPreviewVariant(
+  variants: Variant[],
+  targetLongEdge = 1280,
+): Variant | undefined {
+  if (variants.length === 0) return undefined;
+  const mp4 = variants.filter((variant) => variant.mime.includes("mp4"));
+  const pool = mp4.length > 0 ? mp4 : variants;
+  const sized = pool.filter((variant) => variantLongEdge(variant) > 0);
+  const sorted = [...(sized.length > 0 ? sized : pool)].sort(
+    (a, b) =>
+      variantLongEdge(a) - variantLongEdge(b) ||
+      a.fileSizeBytes - b.fileSizeBytes,
+  );
+  return (
+    sorted.find((variant) => variantLongEdge(variant) >= targetLongEdge) ??
+    sorted[sorted.length - 1]
+  );
+}
+
 async function pexelsSearchVideos(
   query: string,
   apiKey: string,
@@ -701,12 +728,7 @@ async function pexelsSearchVideos(
         if (mp4a !== mp4b) return mp4a - mp4b;
         return Math.abs(a.width - 1920) - Math.abs(b.width - 1920);
       });
-    const previewVariant =
-      [...variants]
-        .filter((variant) => variant.mime.includes("mp4"))
-        .sort((a, b) => a.width - b.width)
-        .find((variant) => variant.width >= 480) ??
-      variants[0];
+    const previewVariant = pickPreviewVariant(variants);
     const license = pexelsLicense();
     license.attributionText = `"${video.url || `Pexels video ${video.id}`}" by ${video.user?.name || "Pexels creator"} on Pexels`;
     return {
@@ -1004,7 +1026,22 @@ async function pixabaySearchVideos(
         fileSizeBytes: Number(entry.size) || 0,
       });
     }
-    const previewVariant = variants.find((variant) => variant.width >= 640) ?? variants[0];
+    const previewVariant = pickPreviewVariant(variants);
+    // Pixabay now exposes a dedicated still per variant (`videos.<size>.thumbnail`)
+    // and no longer returns top-level `picture_id`. Prefer the smallest variant's
+    // still for fast card loading; keep the old Vimeo picture_id as fallback.
+    let thumbnailUrl = "";
+    for (const key of ["tiny", "small", "medium", "large"]) {
+      const entry = videoMap[key];
+      if (entry && typeof entry.thumbnail === "string" && entry.thumbnail) {
+        thumbnailUrl = entry.thumbnail;
+        break;
+      }
+    }
+    if (!thumbnailUrl && hit.picture_id) {
+      thumbnailUrl = `https://i.vimeocdn.com/video/${hit.picture_id}_640x360.jpg`;
+    }
+    const sourceVariant = variants[0];
     const license = pixabayLicense();
     license.attributionText = `"${String(hit.tags || `Pixabay video ${hit.id}`)}" by ${hit.user || "Pixabay creator"} on Pixabay`;
     return {
@@ -1021,13 +1058,14 @@ async function pixabaySearchVideos(
       creator: String(hit.user || ""),
       creatorUrl: hit.user_id ? `https://pixabay.com/users/${hit.user_id}/` : "",
       sourcePageUrl: String(hit.pageURL || ""),
-      thumbnailUrl: hit.picture_id ? `https://i.vimeocdn.com/video/${hit.picture_id}_640x360.jpg` : "",
+      thumbnailUrl,
       previewUrl: previewVariant?.url || "",
       license,
-      width: Number(previewVariant?.width) || 0,
-      height: Number(previewVariant?.height) || 0,
+      width: Number(sourceVariant?.width) || 0,
+      height: Number(sourceVariant?.height) || 0,
       durationMs: (Number(hit.duration) || 0) * 1000,
-      format: previewVariant?.url ? extFromUrl(previewVariant.url) || "mp4" : "mp4",
+      format:
+        extFromUrl(previewVariant?.url || sourceVariant?.url || "") || "mp4",
       variants,
       importNote: "",
     };
@@ -1604,6 +1642,7 @@ export class ResourceLibraryService extends TypertRemoteService {
       creatorUrl: string;
       sourcePageUrl: string;
       thumbnailUrl: string;
+      previewUrl: string;
       licenseId: string;
       licenseName: string;
       licenseUrl: string;
@@ -1641,6 +1680,7 @@ export class ResourceLibraryService extends TypertRemoteService {
         creatorUrl: String(row.creatorUrl || ""),
         sourcePageUrl: String(row.sourcePageUrl || ""),
         thumbnailUrl: String(row.thumbnailUrl || ""),
+        previewUrl: String(row.previewUrl || ""),
         licenseId: String(row.licenseId || ""),
         licenseName: String(row.licenseName || ""),
         licenseUrl: String(row.licenseUrl || ""),
@@ -2001,6 +2041,7 @@ export class ResourceLibraryService extends TypertRemoteService {
     creatorUrl: string;
     sourcePageUrl: string;
     thumbnailUrl: string;
+    previewUrl?: string;
     url: string;
     variantLabel: string;
     mime: string;
@@ -2105,6 +2146,7 @@ export class ResourceLibraryService extends TypertRemoteService {
         creatorUrl: input.creatorUrl,
         sourcePageUrl: input.sourcePageUrl,
         thumbnailUrl: input.thumbnailUrl,
+        previewUrl: input.previewUrl || "",
         licenseId: input.licenseId,
         licenseName: input.licenseName,
         licenseUrl: input.licenseUrl,

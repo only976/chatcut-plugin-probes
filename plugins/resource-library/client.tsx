@@ -142,6 +142,7 @@ type ImportRecord = {
   creatorUrl: string;
   sourcePageUrl: string;
   thumbnailUrl: string;
+  previewUrl: string;
   licenseId: string;
   licenseName: string;
   licenseUrl: string;
@@ -365,6 +366,38 @@ function AudioWave({
         </span>
       ) : null}
     </div>
+  );
+}
+
+function preferredVariantIndex(item: AssetView): number {
+  if (item.kind !== "video" || item.variants.length <= 1) return 0;
+  let best = 0;
+  let bestScore = Number.POSITIVE_INFINITY;
+  item.variants.forEach((variant, index) => {
+    const long = Math.max(variant.width || 0, variant.height || 0);
+    if (!long) return;
+    const score = Math.abs(long - 1920);
+    if (score < bestScore) {
+      bestScore = score;
+      best = index;
+    }
+  });
+  return best;
+}
+
+// Fallback poster for videos whose provider gave no still image: let the browser
+// decode a frame at 0.1s and show it as the thumbnail.
+function VideoFrameThumb({ src }: { src: string }) {
+  return (
+    <video
+      aria-hidden="true"
+      className="pointer-events-none h-full w-full object-cover"
+      muted
+      playsInline
+      preload="metadata"
+      src={`${src}#t=0.1`}
+      tabIndex={-1}
+    />
   );
 }
 
@@ -683,12 +716,16 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       if (!loaded) return;
       if (enabledProviders.length === 0) {
-        if (activeId !== "") setActiveId("");
+        if (activeId !== "") {
+          setActiveId("");
+          resetSearchState();
+        }
         return;
       }
       const valid =
         activeId === ALL_PROVIDERS_ID || Boolean(activeProvider);
       if (!valid) {
+        if (activeId !== "") resetSearchState();
         setActiveId(
           enabledProviders.length > 1
             ? ALL_PROVIDERS_ID
@@ -698,17 +735,6 @@ export function apply(ctx: PluginClientContext) {
       }
       if (!kindTabs.includes(kind)) setKind("all");
     }, [loaded, enabledProviders, activeProvider, activeId, kind, kindTabs]);
-
-    useEffect(() => {
-      searchSeq.current += 1;
-      setResults([]);
-      setSearchMeta(null);
-      setSelected(null);
-      setSelectedKeys(new Set());
-      setError(null);
-      setNotice("");
-      setImportedId(null);
-    }, [activeId]);
 
     useEffect(() => {
       if (!toast) return;
@@ -761,6 +787,17 @@ export function apply(ctx: PluginClientContext) {
       return () => observer.disconnect();
     }, [searchMeta, loading, loadingMore]);
 
+
+    function resetSearchState() {
+      searchSeq.current += 1;
+      setResults([]);
+      setSearchMeta(null);
+      setSelected(null);
+      setSelectedKeys(new Set());
+      setError(null);
+      setNotice("");
+      setImportedId(null);
+    }
 
     function rememberSearch(value: string) {
       const normalized = value.trim();
@@ -816,6 +853,7 @@ export function apply(ctx: PluginClientContext) {
       duration?: DurationFilter;
       page?: number;
       append?: boolean;
+      providerId?: string;
     }) {
       const q = (options?.query ?? query).trim();
       const nextKind = options?.kind ?? kind;
@@ -824,12 +862,19 @@ export function apply(ctx: PluginClientContext) {
       const nextDuration = options?.duration ?? duration;
       const page = options?.page ?? 1;
       const append = Boolean(options?.append);
+      const scopeId = options?.providerId ?? activeId;
+      const scopeIsAll = scopeId === ALL_PROVIDERS_ID;
+      const scopeProvider = scopeIsAll
+        ? null
+        : (providers.find(
+            (provider) => provider.id === scopeId && provider.enabled,
+          ) ?? null);
       if (!q) {
         setError("请输入搜索关键词");
         return;
       }
       let providerPool: ProviderInfo[];
-      if (isAllProviders) {
+      if (scopeIsAll) {
         providerPool = enabledProviders.filter(
           (provider) => !provider.requiresKey || Boolean(provider.apiKey.trim()),
         );
@@ -837,12 +882,12 @@ export function apply(ctx: PluginClientContext) {
           setError("请先在「提供商设置」中启用至少一个可用来源并填写 API Key");
           return;
         }
-      } else if (activeProvider) {
-        if (activeProvider.requiresKey && !activeProvider.apiKey.trim()) {
-          setError(`请先在「提供商设置」中填写 ${activeProvider.name} API Key`);
+      } else if (scopeProvider) {
+        if (scopeProvider.requiresKey && !scopeProvider.apiKey.trim()) {
+          setError(`请先在「提供商设置」中填写 ${scopeProvider.name} API Key`);
           return;
         }
-        providerPool = [activeProvider];
+        providerPool = [scopeProvider];
       } else {
         setError("请先在「提供商设置」中启用至少一个素材提供商");
         return;
@@ -925,7 +970,7 @@ export function apply(ctx: PluginClientContext) {
         const merged = interleaveLists(lists);
         setResults((prev) => (append ? [...prev, ...merged] : merged));
         setSearchMeta({
-          providerId: isAllProviders ? ALL_PROVIDERS_ID : activeProvider!.id,
+          providerId: scopeIsAll ? ALL_PROVIDERS_ID : scopeProvider!.id,
           query: q,
           kind: nextKind,
           commercialOnly: nextCommercial,
@@ -999,15 +1044,48 @@ export function apply(ctx: PluginClientContext) {
     }
 
     function selectProvider(id: string) {
+      if (id === activeId) {
+        setView("search");
+        return;
+      }
       setActiveId(id);
       setView("search");
-      setQuery("");
-      setKind("all");
-      setOrientation("");
-      setDuration("");
-      setCommercialOnly(false);
+      // Source chips are filters: keep the search term and all active filters.
+      // Only clamp the kind when the newly selected scope cannot serve it.
+      const scopeIsAll = id === ALL_PROVIDERS_ID;
+      const scopeProvider = scopeIsAll
+        ? null
+        : (providers.find(
+            (provider) => provider.id === id && provider.enabled,
+          ) ?? null);
+      const supported = new Set<string>();
+      if (scopeIsAll) {
+        for (const provider of enabledProviders) {
+          for (const item of provider.kinds) supported.add(item);
+        }
+      } else if (scopeProvider) {
+        for (const item of scopeProvider.kinds) supported.add(item);
+      }
+      const nextKind: SearchKind =
+        kind === "all" || supported.has(kind) ? kind : "all";
+      if (nextKind !== kind) setKind(nextKind);
+      const term = query.trim() || searchMeta?.query.trim() || "";
       setError(null);
       setNotice("");
+      if (searchMeta && term) {
+        // Re-run the current search under the selected source scope so the
+        // chip behaves like a filter over the aggregated search.
+        if (!query.trim()) setQuery(term);
+        void performSearch({
+          providerId: id,
+          query: term,
+          kind: nextKind,
+          commercialOnly,
+          orientation,
+          duration,
+          page: 1,
+        });
+      }
     }
 
     function patchProvider(id: string, patch: Partial<ProviderInfo>) {
@@ -1052,7 +1130,7 @@ export function apply(ctx: PluginClientContext) {
 
     function openDetail(item: AssetView) {
       setSelected(item);
-      setVariantIndex(0);
+      setVariantIndex(preferredVariantIndex(item));
       setImportError(null);
       setImportedId(null);
       setImportedReused(false);
@@ -1074,6 +1152,7 @@ export function apply(ctx: PluginClientContext) {
         creatorUrl: item.creatorUrl,
         sourcePageUrl: item.sourcePageUrl,
         thumbnailUrl: item.thumbnailUrl,
+        previewUrl: item.previewUrl,
         url: variant.url,
         variantLabel: variant.label,
         mime: variant.mime,
@@ -1140,7 +1219,7 @@ export function apply(ctx: PluginClientContext) {
       const current = importStates[key];
       if (current?.status === "importing" || current?.status === "done") return;
       markImportState(key, { status: "importing" });
-      void importItem(item, 0)
+      void importItem(item, preferredVariantIndex(item))
         .then((result) => {
           markImportState(key, {
             status: "done",
@@ -1190,7 +1269,7 @@ export function apply(ctx: PluginClientContext) {
           const key = `${item.provider}:${item.id}`;
           markImportState(key, { status: "importing" });
           try {
-            const result = await importItem(item, 0);
+            const result = await importItem(item, preferredVariantIndex(item));
             success += 1;
             markImportState(key, {
               status: "done",
@@ -1291,7 +1370,7 @@ export function apply(ctx: PluginClientContext) {
             设置
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.5.1
+            v0.6.0
           </span>
         </div>
 
@@ -1744,6 +1823,8 @@ export function apply(ctx: PluginClientContext) {
                                 : undefined
                             }
                           />
+                        ) : record.kind === "video" && record.previewUrl ? (
+                          <VideoFrameThumb src={record.previewUrl} />
                         ) : (
                           <span className="text-white/50">
                             <Icon
@@ -1919,9 +2000,14 @@ export function apply(ctx: PluginClientContext) {
                                 : undefined
                             }
                           />
+                        ) : item.kind === "video" && item.previewUrl ? (
+                          <VideoFrameThumb src={item.previewUrl} />
                         ) : (
                           <span className="text-white/50">
-                            <Icon name="image" size={22} />
+                            <Icon
+                              name={item.kind === "video" ? "video" : "image"}
+                              size={22}
+                            />
                           </span>
                         )}
                         <span
@@ -2404,6 +2490,8 @@ export function apply(ctx: PluginClientContext) {
                                   : undefined
                               }
                             />
+                          ) : item.kind === "video" && item.previewUrl ? (
+                            <VideoFrameThumb src={item.previewUrl} />
                           ) : (
                             <span
                               style={{
@@ -2612,13 +2700,18 @@ export function apply(ctx: PluginClientContext) {
                 >
                   {selected.kind === "video" && selected.previewUrl ? (
                     <video
-                      className="max-h-[260px] w-full bg-black"
+                      className="max-h-[260px] w-full bg-black object-contain"
                       controls
+                      key={`${selected.provider}:${selected.id}:${selected.previewUrl}`}
                       muted
                       playsInline
                       poster={selected.thumbnailUrl || undefined}
                       preload="metadata"
-                      src={selected.previewUrl}
+                      src={
+                        selected.thumbnailUrl
+                          ? selected.previewUrl
+                          : `${selected.previewUrl}#t=0.1`
+                      }
                     />
                   ) : selected.kind === "audio" ? (
                     <div
