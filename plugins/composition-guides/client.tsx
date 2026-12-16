@@ -461,28 +461,57 @@ export function apply(ctx: PluginClientContext) {
       let retryTimer: number | undefined;
       let wasReady = false;
 
-      function targetFrame(): number | null {
+      function previewFrame(): number | null {
         try {
           const p = player!.getSnapshot();
-          const s = editor.getSnapshot();
           if (p.durationFrames <= 0) return null;
           return Math.max(
             0,
-            Math.min(Math.round(s.frame), p.durationFrames - 1),
+            Math.min(Math.round(p.frame), p.durationFrames - 1),
           );
         } catch {
           return null;
         }
       }
 
-      function requestLatest(reset = false) {
+      function targetFrame(current: number): number | null {
+        try {
+          const s = editor.getSnapshot();
+          return Math.max(0, Math.min(Math.round(s.frame), current));
+        } catch {
+          return null;
+        }
+      }
+
+      function requestLatest() {
         if (disposed) return;
-        if (reset) lastApplied = -1;
-        const target = targetFrame();
+        const p = currentPreview();
+        if (!p) return;
+        const target = targetFrame(p.max);
         if (target === null) return;
-        if (target === lastApplied && pending === null) return;
+        if (target === lastApplied || target === p.frame) {
+          lastApplied = target;
+          return;
+        }
+        if (pending === target) return;
         pending = target;
         void pump();
+      }
+
+      function currentPreview(): { frame: number; max: number } | null {
+        try {
+          const p = player!.getSnapshot();
+          if (p.durationFrames <= 0) return null;
+          return {
+            frame: Math.max(
+              0,
+              Math.min(Math.round(p.frame), p.durationFrames - 1),
+            ),
+            max: p.durationFrames - 1,
+          };
+        } catch {
+          return null;
+        }
       }
 
       async function pump() {
@@ -492,7 +521,15 @@ export function apply(ctx: PluginClientContext) {
           while (!disposed && pending !== null) {
             const target = pending;
             pending = null;
-            if (target === lastApplied) continue;
+            const p = currentPreview();
+            if (!p) break;
+            // Seeking to the frame that is already presented never produces a
+            // new presented-frame callback, so the native seek waits until the
+            // presentation timeout. Skip no-op seeks.
+            if (target === p.frame || target === lastApplied) {
+              lastApplied = target;
+              continue;
+            }
             try {
               await player!.seek(target);
               if (disposed) return;
@@ -533,13 +570,20 @@ export function apply(ctx: PluginClientContext) {
             setStageError(p.error?.message ?? t("预览加载失败"));
           } else if (ready) {
             setStageError(null);
-            requestLatest(!wasReady);
+            if (!wasReady) {
+              // A (re)loaded model may already present a valid current frame;
+              // align the recorded frame before requesting any seek.
+              lastApplied = previewFrame() ?? -1;
+              failures = 0;
+            }
+            requestLatest();
           }
           wasReady = ready;
         } catch {
           // Player may be between mounts.
         }
       });
+      lastApplied = previewFrame() ?? -1;
       requestLatest();
       return () => {
         disposed = true;
