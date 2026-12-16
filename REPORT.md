@@ -232,8 +232,9 @@
    - 契约：`workspace.panels`、`playback.editor`、`storageDomain`、`fileActions.save`。
    - 观察：通过 `playback.editor` 的 snapshot/subscribe 可以读取当前播放帧并实时记录事件；热键监听走面板内 window keydown，缺少宿主级快捷键作用域（切换焦点到其他面板后仍会响应，需要插件自行处理输入框等场景）；事件/标签持久化到 `storageDomain` 正常。
 4. **`composition-guides`（平台安全区参考台）**
-   - 契约：`workspace.panels`、`viewer.overlay`、`storageDomain`。
-   - 观察：`viewer.overlay` 提供合成像素坐标系 `{width,height,frame}`，可直接按百分比绘制目标画幅裁切框/安全区/三分线；overlay 仅在 Viewer 呈现帧后渲染；开关和预设存 `storageDomain`。无法从 overlay 直接拿到帧像素或字幕/元素包围盒，当前版本做纯参考线。
+   - 契约：`workspace.panels`、`viewer.overlay`、`playback.Player`、`ctx.sessions`、`storageDomain`。
+   - 观察：`viewer.overlay` 提供合成像素坐标系 `{width,height,frame}`，受合成画布 `overflow: hidden` 裁剪，无法直接绘制画布外的平台屏幕黑边（完整平台屏幕改用面板内 `playback.Player` 渲染；`preview` 按 contain 自动补黑边，只检测与视频区域相交的 UI 遮挡区）。`ctx.sessions` 仅接受文本 prompt，插件拿不到帧像素/人脸检测接口；AI 审查依赖会话自身工具查看帧。
+   - **实测缺陷（0.2.9 缓解）**：全屏 HTML MG 字卡只有整层 `transform` 外框（如 1080×1920），内部文字可能只占一小块；按矩形求交会稳定误报顶部/右侧/底部/导航栏 4 处碰撞。插件无法读取 MG 内部 DOM 布局，0.2.9 起跳过全屏 MG（≥85% 画布）的矩形碰撞并在 AI prompt 标注需实帧复核；精确检测需宿主暴露 MG 子元素几何或视觉主体检测。详见 `plugins/composition-guides/NOTES.md`。
 5. **`multicam-director`（多机位手动导播台）**
    - 契约：`workspace.panels`、多个 `playback.Player` + `playback.createClock()`、`storageDomain`、`project.update`。
    - 观察：共享时钟允许同屏挂载多个独立 `Player` 预览不同机位草稿模型；`createClock()` 说明为 silent shared preview（多画面预览无音频），真实导播监听需要依赖宿主主播放器或后续契约；切换切点存 `storageDomain`，生成切换剪辑通过 `project.update` 克隆/切分各机位视频项并保留原音频轨，仍是裸改 `MemoryProjectModel`，缺少原生“按切点拆分机位”编辑命令。

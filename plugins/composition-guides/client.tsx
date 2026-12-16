@@ -241,6 +241,7 @@ type KeyItemInfo = {
   startFrame: number;
   durationFrames: number;
   rect: ItemRect;
+  fullCanvas: boolean;
 };
 
 function rotatedBounds(rect: ItemRect, rotationDeg: number): ItemRect {
@@ -321,6 +322,22 @@ function itemTextSnippet(item: Record<string, unknown>): string {
   return parts.join(" ").replace(/\s+/g, " ").slice(0, 36);
 }
 
+function isFullCanvasLayer(
+  type: string,
+  rect: ItemRect,
+  compW: number,
+  compH: number,
+): boolean {
+  // HTML MG cards commonly render on a full-size composition canvas while
+  // drawing actual text/graphics in a small sub-region. Treating the outer
+  // rect as visible content produces false collisions against every edge zone.
+  return (
+    type === "motion-graphic" &&
+    rect.w >= compW * 0.85 &&
+    rect.h >= compH * 0.85
+  );
+}
+
 function collectKeyItems(
   snapshot: Readonly<MemoryProjectModel>,
 ): KeyItemInfo[] {
@@ -328,6 +345,8 @@ function collectKeyItems(
     snapshot.timelines[snapshot.state.timelineId] ??
     Object.values(snapshot.timelines)[0];
   if (!timeline) return [];
+  const compW = Number(timeline.compositionWidth) || 1920;
+  const compH = Number(timeline.compositionHeight) || 1080;
   const items = timeline.items as Record<string, Record<string, unknown>>;
   const result: KeyItemInfo[] = [];
   for (const item of Object.values(items)) {
@@ -350,6 +369,7 @@ function collectKeyItems(
         Math.round(Number(item.durationFrames) || 0),
       ),
       rect,
+      fullCanvas: isFullCanvasLayer(type, rect, compW, compH),
     });
   }
   return result;
@@ -385,6 +405,7 @@ function computeWarnings(
   const warnings: RiskWarning[] = [];
 
   for (const item of collectKeyItems(snapshot)) {
+    if (item.fullCanvas) continue;
     let occluded = false;
     for (const zone of zones) {
       if (intersectArea(item.rect, zone.compRect) > 6) {
@@ -1676,6 +1697,10 @@ export function apply(ctx: PluginClientContext) {
       () => computeWarnings(snap, profile),
       [snap, profile],
     );
+    const fullCanvasCount = useMemo(
+      () => collectKeyItems(snap).filter((item) => item.fullCanvas).length,
+      [snap],
+    );
 
     async function update(next: Prefs) {
       setError(null);
@@ -1693,12 +1718,13 @@ export function apply(ctx: PluginClientContext) {
         const chats = sessionsSnap.chats;
         const chatId = chats[0]?.chatId ?? (await sessions!.create());
         const keyItems = collectKeyItems(snap);
+        const fullCanvasItems = keyItems.filter((item) => item.fullCanvas);
         const keyItemLines = keyItems.length
           ? keyItems
               .slice(0, 40)
               .map(
                 (item) =>
-                  `- ${item.label} id=${item.id} type=${item.type} text=${JSON.stringify(item.text)} 帧 ${item.startFrame}-${item.startFrame + Math.max(0, item.durationFrames - 1)} rect={x:${Math.round(item.rect.x)},y:${Math.round(item.rect.y)},w:${Math.round(item.rect.w)},h:${Math.round(item.rect.h)}}（合成像素）`,
+                  `- ${item.label} id=${item.id} type=${item.type} text=${JSON.stringify(item.text)} 帧 ${item.startFrame}-${item.startFrame + Math.max(0, item.durationFrames - 1)} rect={x:${Math.round(item.rect.x)},y:${Math.round(item.rect.y)},w:${Math.round(item.rect.w)},h:${Math.round(item.rect.h)}}（合成像素）${item.fullCanvas ? "【全屏 MG 画布：矩形未参与碰撞计算，请以实际帧内部文字/图形位置为准】" : ""}`,
               )
               .join("\n")
           : "- 当前时间线没有字幕/文字/MG/SVG 图层（注意：视频画面内烘焙的文字/人脸插件无法检测，请查看实际帧）";
@@ -1751,6 +1777,9 @@ export function apply(ctx: PluginClientContext) {
           "【插件本地检测结果（仅覆盖字幕/文字/MG/SVG 图层矩形，不含人脸/视频内烘焙内容）】",
           `- 当前播放头：第 ${playheadFrame} 帧（${formatTime(playheadFrame, fps)}），时间线 ${compW}×${compH} @ ${fps}fps`,
           `- 碰撞/安全区告警：\n${warningLines}`,
+          fullCanvasItems.length > 0
+            ? `- 全屏 MG 提示：检测到 ${fullCanvasItems.length} 个全屏 MG 画布，插件不把整个画布矩形当作可见内容（因此不会据此报遮挡）；请务必查看实际帧确认其内部文字/图形是否被平台 UI 遮挡。`
+            : null,
           `- 关键图层列表（合成像素坐标）：\n${keyItemLines.slice(0, 6000)}`,
           "",
           "【执行规则】",
@@ -1758,7 +1787,7 @@ export function apply(ctx: PluginClientContext) {
           "- 人脸/人物主体落入遮挡区：不要裁切或简单搬运人物；指出时间段与被覆盖区域，给出取景/构图调整建议；若工具支持且能最小幅度安全调整，可执行并说明。",
           "- 不要修改音频、时长、字幕文案，不要套用未给出的其他平台规范。",
           "- 最后输出：①已调整项（图层/时间/调整内容）；②仍需人工确认的人脸/主体遮挡项（时间点+遮挡区）；③无法查看帧时明确说明限制，不要编造人脸检测结果。",
-        ];
+        ].filter((line): line is string => line !== null);
         await sessions!.using(
           chatId,
           { source: "chatcut.composition-guides" },
@@ -1984,7 +2013,11 @@ export function apply(ctx: PluginClientContext) {
               ) : (
                 <div className="text-text-tertiary flex flex-1 flex-col items-center justify-center gap-1 text-[11px]">
                   <span className="text-success text-sm leading-none">✓</span>
-                  <span>未发现字幕/文字/MG 遮挡</span>
+                  <span>
+                    {fullCanvasCount > 0
+                      ? `全屏 MG ×${fullCanvasCount} 需看预览确认`
+                      : "未发现字幕/文字/MG 遮挡"}
+                  </span>
                 </div>
               )}
             </div>
