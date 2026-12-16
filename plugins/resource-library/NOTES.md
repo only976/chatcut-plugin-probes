@@ -27,3 +27,21 @@
    - 原因：之前每次导入都直接走宿主 URL 下载 + 每次新 assetId 插入；插件侧没有缓存索引/项目去重，也没有“已导入”可追溯列表。
    - 方案（0.2.0）：Host 自己下载到平台缓存目录（`~/Library/Caches/ChatCut/resource-library` 等），流式计算 SHA-256、写 `<sha256>.<ext>` + `<sha256>.json` sidecar，storageDomain `cache` 表按 provider/sourceId/url 建索引；导入时先查 `imports` 表项目键 `${projectId}:${cacheKey}`，命中且 assetId 仍在项目内则返回 `reused: true`，不再下载也不再插入；未命中则用缓存本地文件 `assets.import({source:{type:"file", path}})` 进入素材池并写入导入记录。设置页显示缓存目录/占用/清空；新增「已导入」页展示当前项目导入记录（缩略图、许可、署名、assetId）。
    - 仍待在真实 app 中验证：`storageDomain` 新增 `cache` 表与旧 `imports` 记录的兼容读写、清除缓存后再次导入行为、并行 4 路导入本地文件时的宿主队列表现。
+
+## 业界开源参考与 v0.3.0 能力补齐
+
+调研了以下开源/公开仓库的交互能力（2026-12 查看 README/源码结构）：
+
+- **BlenderKit/BlenderKit**（GPL，Blender 资产商店插件）：搜索/分类/许可筛选、收藏与评分、下载队列与步骤进度/取消重试、变体规格、拖拽落地、错误诊断与日志。
+- **iconify/iconify-figma**（公开代码/文档）：图标集列表、收藏与最近、按分类/网格/许可过滤、无限滚动虚拟列表、多选与快速导入、许可/署名详情、颜色样式与拖放。
+- **rubix-studios-pty-ltd/payload-media**（MIT，CMS 素材插件）：多提供商（Unsplash/Pexels/Pixabay/Openverse）统一搜索、按提供商/许可过滤、可选保存作者/来源/许可元数据、服务端密钥/限流/缓存、Unsplash 下载追踪、Openverse OAuth 注册。
+- **cosmicjs/cosmic-media-extension**（MIT）：Photos/Videos/Vectors/Illustrations/GIFs 多 Tab 搜索、服务密钥配置、结果保存到项目。
+- **aivrar/mediabuddy**（MIT）：多源搜索、按提供商游标分页、批量并发下载、本地库 SQLite、元数据/标签/来源记录、设置里 Test & save。
+- **Erehr/curio**（GPL，Eagle 风格本地资产库）：网格/瀑布流/列表、收藏/标签/智能文件夹、哈希/感知去重、批量导入、收藏/最近、缺失/离线状态。
+
+据此 v0.3.0 补齐的「成熟产品基础面」：
+1. 多来源聚合搜索（「全部来源」与单提供商切换，部分来源失败不拖垮其它来源，结果交错排序）；
+2. 类型 + 仅可商用 + 构图方向 + 时长范围筛选；搜索历史；无限滚动自动加载；
+3. 收藏系统（卡片/详情爱心，持久化到 localStorage）+「素材库」页（已导入 / 收藏双 Tab）；
+4. 并保持 0.2.0 已有：Provider 开关/Key/Test & save/自动保存、下载缓存目录与 SHA-256 索引、项目内去重复用、4 路并行导入/多选批量、悬浮预览、音频波形占位、备案许可/署名复制。
+5. 明确不纳入本轮：AI 视觉打标（Florence-2 等本地模型）、本地 REST/MCP 自动化接口、素材上传/社区评分、Premiere/Figma 式画布拖放（ChatCut 插件 slot 当前不提供素材池/时间线拖放目标），以及付费商业图库接入。

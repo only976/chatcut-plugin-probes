@@ -1477,6 +1477,52 @@ export class ResourceLibraryService extends TypertRemoteService {
     return promise;
   }
 
+  private filterOutput(
+    output: SearchOutput,
+    orientation: string,
+    duration: string,
+  ): SearchOutput {
+    const wantedOrientation = ["landscape", "portrait", "square"].includes(orientation)
+      ? orientation
+      : "";
+    const wantedDuration = ["short", "medium", "long"].includes(duration)
+      ? duration
+      : "";
+    if (!wantedOrientation && !wantedDuration) return output;
+    const results = output.results.filter((item) => {
+      if (
+        wantedOrientation &&
+        (item.kind === "image" || item.kind === "video") &&
+        item.width > 0 &&
+        item.height > 0
+      ) {
+        const ratio = item.width / item.height;
+        if (wantedOrientation === "landscape" && ratio < 1.08) return false;
+        if (wantedOrientation === "portrait" && ratio > 0.92) return false;
+        if (
+          wantedOrientation === "square" &&
+          (ratio < 0.92 || ratio > 1.08)
+        )
+          return false;
+      }
+      if (
+        wantedDuration &&
+        (item.kind === "audio" || item.kind === "video") &&
+        item.durationMs > 0
+      ) {
+        if (wantedDuration === "short" && item.durationMs > 15000) return false;
+        if (
+          wantedDuration === "medium" &&
+          (item.durationMs < 15000 || item.durationMs > 60000)
+        )
+          return false;
+        if (wantedDuration === "long" && item.durationMs < 60000) return false;
+      }
+      return true;
+    });
+    return { ...output, results };
+  }
+
   private async runSearch(input: {
     providerId: string;
     query: string;
@@ -1484,6 +1530,8 @@ export class ResourceLibraryService extends TypertRemoteService {
     commercialOnly: boolean;
     page: number;
     perPage: number;
+    orientation?: string;
+    duration?: string;
   }): Promise<SearchOutput> {
     const provider = PROVIDERS.find((item) => item.id === input.providerId);
     if (!provider) throw new Error("未知的素材提供商");
@@ -1496,6 +1544,7 @@ export class ResourceLibraryService extends TypertRemoteService {
       : "all";
     const apiKey = await this.keyFor(provider.id);
 
+    let output: SearchOutput;
     switch (provider.id) {
       case "openverse":
         if (kind === "all") {
@@ -1504,31 +1553,68 @@ export class ResourceLibraryService extends TypertRemoteService {
             searchOpenverse(query, "image", input.commercialOnly, page, each),
             searchOpenverse(query, "audio", input.commercialOnly, page, each),
           ]);
-          return {
+          output = {
             results: interleave(images.results, audio.results),
             total: images.total + audio.total,
             hasMore: images.hasMore || audio.hasMore,
             notice: "",
           };
+        } else {
+          output = await searchOpenverse(
+            query,
+            kind,
+            input.commercialOnly,
+            page,
+            perPage,
+          );
         }
-        return searchOpenverse(query, kind, input.commercialOnly, page, perPage);
+        break;
       case "pexels":
-        return searchPexels(query, apiKey, kind, page, perPage);
+        output = await searchPexels(query, apiKey, kind, page, perPage);
+        break;
       case "pixabay":
-        return searchPixabay(query, apiKey, kind, page, perPage);
+        output = await searchPixabay(query, apiKey, kind, page, perPage);
+        break;
       case "freesound":
         if (kind !== "all" && kind !== "audio") {
-          return { results: [], total: 0, hasMore: false, notice: "Freesound 仅支持音频检索" };
+          output = {
+            results: [],
+            total: 0,
+            hasMore: false,
+            notice: "Freesound 仅支持音频检索",
+          };
+        } else {
+          output = await searchFreesound(
+            query,
+            apiKey,
+            input.commercialOnly,
+            page,
+            perPage,
+          );
         }
-        return searchFreesound(query, apiKey, input.commercialOnly, page, perPage);
+        break;
       case "iconify":
         if (kind !== "all" && kind !== "icon") {
-          return { results: [], total: 0, hasMore: false, notice: "Iconify 仅支持图标检索" };
+          output = {
+            results: [],
+            total: 0,
+            hasMore: false,
+            notice: "Iconify 仅支持图标检索",
+          };
+        } else {
+          output = await searchIconify(query, page, perPage, (prefix) =>
+            this.getCollection(prefix),
+          );
         }
-        return searchIconify(query, page, perPage, (prefix) => this.getCollection(prefix));
+        break;
       default:
         throw new Error("未知的素材提供商");
     }
+    return this.filterOutput(
+      output,
+      input.orientation ?? "",
+      input.duration ?? "",
+    );
   }
 
   @Remote async getSettings(): Promise<{
@@ -1636,6 +1722,8 @@ export class ResourceLibraryService extends TypertRemoteService {
     commercialOnly: boolean;
     page: number;
     perPage?: number;
+    orientation?: string;
+    duration?: string;
   }): Promise<{
     providerId: string;
     page: number;
@@ -1689,6 +1777,8 @@ export class ResourceLibraryService extends TypertRemoteService {
       commercialOnly: input.commercialOnly,
       page,
       perPage,
+      orientation: input.orientation,
+      duration: input.duration,
     });
     return {
       providerId: input.providerId,

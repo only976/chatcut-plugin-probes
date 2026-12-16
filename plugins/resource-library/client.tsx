@@ -63,15 +63,36 @@ type AssetView = {
 
 type SearchKind = "all" | "image" | "video" | "audio" | "icon";
 
+type Orientation = "" | "landscape" | "portrait" | "square";
+type DurationFilter = "" | "short" | "medium" | "long";
+
 type SearchMeta = {
   providerId: string;
   query: string;
   kind: SearchKind;
   commercialOnly: boolean;
+  orientation: Orientation;
+  duration: DurationFilter;
   page: number;
   hasMore: boolean;
   total: number;
 };
+
+const ALL_PROVIDERS_ID = "__all__";
+const FAVORITES_STORAGE_KEY = "chatcut.resource-library.favorites.v1";
+const RECENT_STORAGE_KEY = "chatcut.resource-library.recent-searches.v1";
+
+function interleaveLists(lists: AssetView[][]): AssetView[] {
+  const out: AssetView[] = [];
+  const max = Math.max(0, ...lists.map((list) => list.length));
+  for (let index = 0; index < max; index += 1) {
+    for (const list of lists) {
+      const item = list[index];
+      if (item) out.push(item);
+    }
+  }
+  return out;
+}
 
 type ImportRecord = {
   assetId: string;
@@ -128,6 +149,7 @@ const ICON_PATHS: Record<string, string> = {
     "M12 3l7 3v5c0 4.5-2.8 8.2-7 10-4.2-1.8-7-5.5-7-10V6l7-3z M9 12l2 2 4-4",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   chevron: "M6 9l6 6 6-6",
+  heart: "M12 20.5S4 16 2.7 10.7C1.7 6.8 5 4 8.2 4.8c1.6.4 2.9 1.5 3.8 2.9 0.9-1.4 2.2-2.5 3.8-2.9C19 4 22.3 6.8 21.3 10.7 20 16 12 20.5 12 20.5z",
 };
 
 function Icon({
@@ -354,11 +376,34 @@ export function apply(ctx: PluginClientContext) {
     const [loadError, setLoadError] = useState<string | null>(null);
     const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
     const firstLoadRef = useRef(true);
-    const [view, setView] = useState<"search" | "imports" | "settings">("search");
+    const [view, setView] = useState<"search" | "library" | "settings">("search");
+    const [libraryTab, setLibraryTab] = useState<"imports" | "favorites">("imports");
     const [activeId, setActiveId] = useState("");
     const [query, setQuery] = useState("");
     const [kind, setKind] = useState<SearchKind>("all");
     const [commercialOnly, setCommercialOnly] = useState(false);
+    const [orientation, setOrientation] = useState<Orientation>("");
+    const [duration, setDuration] = useState<DurationFilter>("");
+    const [recentSearches, setRecentSearches] = useState<string[]>(() => {
+      try {
+        const raw = localStorage.getItem(RECENT_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed)
+          ? parsed.filter((item): item is string => typeof item === "string").slice(0, 10)
+          : [];
+      } catch {
+        return [];
+      }
+    });
+    const [favorites, setFavorites] = useState<Record<string, AssetView>>(() => {
+      try {
+        const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? (parsed as Record<string, AssetView>) : {};
+      } catch {
+        return {};
+      }
+    });
     const [results, setResults] = useState<AssetView[]>([]);
     const [searchMeta, setSearchMeta] = useState<SearchMeta | null>(null);
     const [loading, setLoading] = useState(false);
@@ -390,6 +435,7 @@ export function apply(ctx: PluginClientContext) {
     );
     const [bulkBusy, setBulkBusy] = useState(false);
     const panelRef = useRef<HTMLDivElement | null>(null);
+    const loadMoreRef = useRef<HTMLDivElement | null>(null);
     const hoverTimer = useRef<number | undefined>(undefined);
     const [hoverPreview, setHoverPreview] = useState<{
       item: AssetView;
@@ -447,8 +493,10 @@ export function apply(ctx: PluginClientContext) {
           if (!res.ok) throw res.error;
           if (cancelled) return;
           setProviders(res.value.providers);
+          const enabledCount = res.value.providers.filter((provider) => provider.enabled).length;
           const firstEnabled = res.value.providers.find((provider) => provider.enabled);
-          if (firstEnabled) setActiveId(firstEnabled.id);
+          if (enabledCount > 1) setActiveId(ALL_PROVIDERS_ID);
+          else if (firstEnabled) setActiveId(firstEnabled.id);
           void refreshImports();
           void refreshCacheInfo();
         } catch (err) {
@@ -493,20 +541,58 @@ export function apply(ctx: PluginClientContext) {
       () => providers.filter((provider) => provider.enabled),
       [providers],
     );
+    const isAllProviders = activeId === ALL_PROVIDERS_ID;
     const activeProvider = useMemo(
       () =>
         providers.find((provider) => provider.id === activeId && provider.enabled) ??
-        enabledProviders[0] ??
         null,
-      [providers, activeId, enabledProviders],
+      [providers, activeId],
     );
+    const kindTabs = useMemo(() => {
+      const supported = new Set<string>();
+      if (isAllProviders) {
+        for (const provider of enabledProviders) {
+          for (const item of provider.kinds) supported.add(item);
+        }
+      } else if (activeProvider) {
+        for (const item of activeProvider.kinds) supported.add(item);
+      }
+      return [
+        "all",
+        ...(["image", "video", "audio", "icon"].filter((item) =>
+          supported.has(item),
+        ) as SearchKind[]),
+      ] as SearchKind[];
+    }, [isAllProviders, enabledProviders, activeProvider]);
+
+    const readyEnabledCount = enabledProviders.filter(
+      (provider) => !provider.requiresKey || Boolean(provider.apiKey.trim()),
+    ).length;
+    const showOrientationFilter =
+      (kind === "all" || kind === "image" || kind === "video") &&
+      (kindTabs.includes("image") || kindTabs.includes("video"));
+    const showDurationFilter =
+      (kind === "all" || kind === "audio" || kind === "video") &&
+      (kindTabs.includes("audio") || kindTabs.includes("video"));
 
     useEffect(() => {
-      if (!loaded || !activeProvider) return;
-      if (activeProvider.id !== activeId) setActiveId(activeProvider.id);
-      const allowed = ["all", ...activeProvider.kinds];
-      if (!allowed.includes(kind)) setKind("all");
-    }, [loaded, activeProvider, activeId, kind]);
+      if (!loaded) return;
+      if (enabledProviders.length === 0) {
+        if (activeId !== "") setActiveId("");
+        return;
+      }
+      const valid =
+        activeId === ALL_PROVIDERS_ID || Boolean(activeProvider);
+      if (!valid) {
+        setActiveId(
+          enabledProviders.length > 1
+            ? ALL_PROVIDERS_ID
+            : enabledProviders[0]!.id,
+        );
+        return;
+      }
+      if (!kindTabs.includes(kind)) setKind("all");
+    }, [loaded, enabledProviders, activeProvider, activeId, kind, kindTabs]);
 
     useEffect(() => {
       searchSeq.current += 1;
@@ -518,7 +604,7 @@ export function apply(ctx: PluginClientContext) {
       setError(null);
       setNotice("");
       setImportedId(null);
-    }, [activeProvider?.id]);
+    }, [activeId]);
 
     useEffect(() => {
       if (!toast) return;
@@ -534,39 +620,140 @@ export function apply(ctx: PluginClientContext) {
     );
 
     useEffect(() => {
-      if (view === "imports") void refreshImports();
+      if (view === "library") void refreshImports();
       if (view === "settings") void refreshCacheInfo();
     }, [view]);
 
-    const kindTabs: SearchKind[] = activeProvider
-      ? (["all", ...activeProvider.kinds] as SearchKind[])
-      : ["all"];
+    useEffect(() => {
+      const node = loadMoreRef.current;
+      if (
+        !node ||
+        !searchMeta?.hasMore ||
+        loading ||
+        loadingMore ||
+        typeof IntersectionObserver === "undefined"
+      ) {
+        return;
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (!entries[0]?.isIntersecting) return;
+          if (loading || loadingMore) return;
+          void performSearch({
+            query: searchMeta.query,
+            kind: searchMeta.kind,
+            commercialOnly: searchMeta.commercialOnly,
+            orientation: searchMeta.orientation,
+            duration: searchMeta.duration,
+            page: searchMeta.page + 1,
+            append: true,
+          });
+        },
+        { rootMargin: "160px" },
+      );
+      observer.observe(node);
+      return () => observer.disconnect();
+    }, [searchMeta, loading, loadingMore]);
+
+
+    function rememberSearch(value: string) {
+      const normalized = value.trim();
+      if (!normalized) return;
+      setRecentSearches((prev) => {
+        const next = [
+          normalized,
+          ...prev.filter(
+            (item) => item.toLowerCase() !== normalized.toLowerCase(),
+          ),
+        ].slice(0, 10);
+        try {
+          localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage failure
+        }
+        return next;
+      });
+    }
+
+    function clearRecentSearches() {
+      setRecentSearches([]);
+      try {
+        localStorage.removeItem(RECENT_STORAGE_KEY);
+      } catch {
+        // ignore storage failure
+      }
+    }
+
+    function toggleFavorite(item: AssetView) {
+      const key = `${item.provider}:${item.id}`;
+      const exists = Boolean(favorites[key]);
+      const next = { ...favorites };
+      if (exists) delete next[key];
+      else next[key] = item;
+      setFavorites(next);
+      try {
+        localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        setToast("收藏保存失败：本地存储不可用");
+        return;
+      }
+      setToast(
+        exists ? `已取消收藏「${item.title}」` : `已收藏「${item.title}」`,
+      );
+    }
 
     async function performSearch(options?: {
       query?: string;
       kind?: SearchKind;
       commercialOnly?: boolean;
+      orientation?: Orientation;
+      duration?: DurationFilter;
       page?: number;
       append?: boolean;
     }) {
-      const provider = activeProvider;
-      if (!provider) {
-        setError("请先在「提供商设置」中启用至少一个素材提供商");
-        return;
-      }
       const q = (options?.query ?? query).trim();
       const nextKind = options?.kind ?? kind;
       const nextCommercial = options?.commercialOnly ?? commercialOnly;
+      const nextOrientation = options?.orientation ?? orientation;
+      const nextDuration = options?.duration ?? duration;
       const page = options?.page ?? 1;
       const append = Boolean(options?.append);
       if (!q) {
         setError("请输入搜索关键词");
         return;
       }
-      if (provider.requiresKey && !provider.apiKey.trim()) {
-        setError(`请先在「提供商设置」中填写 ${provider.name} API Key`);
+      let providerPool: ProviderInfo[];
+      if (isAllProviders) {
+        providerPool = enabledProviders.filter(
+          (provider) => !provider.requiresKey || Boolean(provider.apiKey.trim()),
+        );
+        if (providerPool.length === 0) {
+          setError("请先在「提供商设置」中启用至少一个可用来源并填写 API Key");
+          return;
+        }
+      } else if (activeProvider) {
+        if (activeProvider.requiresKey && !activeProvider.apiKey.trim()) {
+          setError(`请先在「提供商设置」中填写 ${activeProvider.name} API Key`);
+          return;
+        }
+        providerPool = [activeProvider];
+      } else {
+        setError("请先在「提供商设置」中启用至少一个素材提供商");
         return;
       }
+      const capableProviders = providerPool.filter(
+        (provider) =>
+          nextKind === "all" || provider.kinds.includes(nextKind),
+      );
+      if (capableProviders.length === 0) {
+        setError(`所选来源不支持「${KIND_LABEL[nextKind] ?? nextKind}」类型检索`);
+        return;
+      }
+      const skippedCount = providerPool.length - capableProviders.length;
+      const perProvider =
+        capableProviders.length > 1
+          ? Math.max(6, Math.ceil(24 / capableProviders.length))
+          : 24;
       const seq = ++searchSeq.current;
       setError(null);
       if (append) {
@@ -580,30 +767,71 @@ export function apply(ctx: PluginClientContext) {
         clearHoverPreview();
       }
       try {
-        const res = await remote.resourceLibrary.search({
-          providerId: provider.id,
-          query: q,
-          kind: nextKind,
-          commercialOnly: nextCommercial,
-          page,
-          perPage: 24,
-        });
-        if (seq !== searchSeq.current) return;
-        if (!res.ok) throw res.error;
-        const value = res.value;
-        setResults((prev) =>
-          append ? [...prev, ...(value.results as AssetView[])] : (value.results as AssetView[]),
+        const settled = await Promise.allSettled(
+          capableProviders.map((provider) =>
+            remote.resourceLibrary.search({
+              providerId: provider.id,
+              query: q,
+              kind: nextKind,
+              commercialOnly: nextCommercial,
+              page,
+              perPage: perProvider,
+              orientation: nextOrientation,
+              duration: nextDuration,
+            }),
+          ),
         );
+        if (seq !== searchSeq.current) return;
+        const lists: AssetView[][] = [];
+        const notices: string[] = [];
+        const failures: string[] = [];
+        let total = 0;
+        let hasMore = false;
+        capableProviders.forEach((provider, index) => {
+          const settledItem = settled[index];
+          if (!settledItem || settledItem.status === "rejected") {
+            failures.push(
+              `${provider.name}: ${settledItem?.reason instanceof Error ? settledItem.reason.message : String(settledItem?.reason)}`,
+            );
+            return;
+          }
+          const res = settledItem.value;
+          if (!res.ok) {
+            failures.push(`${provider.name}: ${res.error.message}`);
+            return;
+          }
+          const value = res.value;
+          lists.push(value.results as AssetView[]);
+          total += value.total;
+          hasMore = hasMore || value.hasMore;
+          if (value.notice) notices.push(value.notice);
+        });
+        if (lists.length === 0) {
+          throw new Error(failures.join("；") || "检索失败");
+        }
+        if (skippedCount > 0) {
+          notices.unshift(
+            `已跳过 ${skippedCount} 个不支持「${KIND_LABEL[nextKind] ?? nextKind}」的来源`,
+          );
+        }
+        if (failures.length > 0) {
+          notices.push(`${failures.length} 个来源失败：${failures.join("；")}`);
+        }
+        const merged = interleaveLists(lists);
+        setResults((prev) => (append ? [...prev, ...merged] : merged));
         setSearchMeta({
-          providerId: provider.id,
+          providerId: isAllProviders ? ALL_PROVIDERS_ID : activeProvider!.id,
           query: q,
           kind: nextKind,
           commercialOnly: nextCommercial,
-          page: value.page,
-          hasMore: value.hasMore,
-          total: value.total,
+          orientation: nextOrientation,
+          duration: nextDuration,
+          page,
+          hasMore,
+          total,
         });
-        setNotice(value.notice || "");
+        setNotice(notices.join("；"));
+        rememberSearch(q);
       } catch (err) {
         if (seq === searchSeq.current) {
           setError(err instanceof Error ? err.message : String(err));
@@ -641,11 +869,38 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    function changeOrientation(next: Orientation) {
+      setOrientation(next);
+      if (searchMeta) {
+        void performSearch({
+          query: query.trim() || searchMeta.query,
+          kind,
+          page: 1,
+          orientation: next,
+        });
+      }
+    }
+
+    function changeDuration(next: DurationFilter) {
+      setDuration(next);
+      if (searchMeta) {
+        void performSearch({
+          query: query.trim() || searchMeta.query,
+          kind,
+          page: 1,
+          duration: next,
+        });
+      }
+    }
+
     function selectProvider(id: string) {
       setActiveId(id);
       setView("search");
       setQuery("");
       setKind("all");
+      setOrientation("");
+      setDuration("");
+      setCommercialOnly(false);
       setError(null);
       setNotice("");
     }
@@ -913,9 +1168,12 @@ export function apply(ctx: PluginClientContext) {
     const selectedVariant = selected
       ? (selected.variants[variantIndex] ?? selected.variants[0])
       : undefined;
-    const suggestions =
-      (activeProvider && (SUGGESTIONS[activeProvider.id]?.[kind] ?? SUGGESTIONS[activeProvider.id]?.all)) ||
-      ["nature", "city", "music"];
+    const suggestions = isAllProviders
+      ? ["nature", "city", "music", "home", "heart"]
+      : (activeProvider &&
+          (SUGGESTIONS[activeProvider.id]?.[kind] ??
+            SUGGESTIONS[activeProvider.id]?.all)) ||
+        ["nature", "city", "music"];
     const showResults = results.length > 0;
     const showInitial = !loading && !showResults && !error && !searchMeta;
 
@@ -939,15 +1197,15 @@ export function apply(ctx: PluginClientContext) {
               <div className="truncate text-sm font-semibold leading-tight">
                 {view === "settings"
                   ? t("提供商设置")
-                  : view === "imports"
-                    ? "已导入素材"
+                  : view === "library"
+                    ? "素材库"
                     : t("标题")}
               </div>
               <div className="text-text-tertiary truncate text-[10px] leading-tight">
                 {view === "settings"
                   ? "勾选启用的来源并填写 API Key，修改自动保存"
-                  : view === "imports"
-                    ? "当前项目素材池里来自资源库的素材与许可记录"
+                  : view === "library"
+                    ? "当前项目已导入素材与本地收藏"
                     : "检索外部开放素材，查看许可并导入素材池"}
               </div>
             </div>
@@ -964,12 +1222,15 @@ export function apply(ctx: PluginClientContext) {
           ) : (
             <div className="flex shrink-0 items-center gap-1.5">
               <Button
-                onClick={() => setView("imports")}
+                onClick={() => setView("library")}
                 size="compact"
                 variant="outline"
               >
                 <Icon name="download" size={12} />
-                已导入{importsList.length > 0 ? ` ${importsList.length}` : ""}
+                素材库
+                {importsList.length + Object.keys(favorites).length > 0
+                  ? ` ${importsList.length + Object.keys(favorites).length}`
+                  : ""}
               </Button>
               <Button
                 onClick={() => setView("settings")}
@@ -1236,9 +1497,34 @@ export function apply(ctx: PluginClientContext) {
               </div>
             </div>
           </div>
-        ) : view === "imports" ? (
+        ) : view === "library" ? (
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {importsList.length === 0 ? (
+            <div className="border-divider bg-surface-overlay mb-3 inline-flex rounded-lg border p-0.5">
+              <button
+                className={
+                  libraryTab === "imports"
+                    ? "bg-surface-elevated text-text-primary rounded-md px-2.5 py-1 text-[11px] font-medium shadow-sm"
+                    : "text-text-tertiary hover:text-text-primary rounded-md px-2.5 py-1 text-[11px]"
+                }
+                onClick={() => setLibraryTab("imports")}
+                type="button"
+              >
+                已导入 {importsList.length}
+              </button>
+              <button
+                className={
+                  libraryTab === "favorites"
+                    ? "bg-surface-elevated text-text-primary rounded-md px-2.5 py-1 text-[11px] font-medium shadow-sm"
+                    : "text-text-tertiary hover:text-text-primary rounded-md px-2.5 py-1 text-[11px]"
+                }
+                onClick={() => setLibraryTab("favorites")}
+                type="button"
+              >
+                收藏 {Object.keys(favorites).length}
+              </button>
+            </div>
+            {libraryTab === "imports" ? (
+              importsList.length === 0 ? (
               <div className="border-divider bg-surface-overlay flex flex-col items-center gap-3 rounded-xl border px-4 py-10 text-center">
                 <div className="bg-surface-elevated text-text-secondary flex h-10 w-10 items-center justify-center rounded-full">
                   <Icon name="download" size={18} />
@@ -1401,9 +1687,171 @@ export function apply(ctx: PluginClientContext) {
                   );
                 })}
               </div>
+            )
+            ) : Object.keys(favorites).length === 0 ? (
+              <div className="border-divider bg-surface-overlay flex flex-col items-center gap-3 rounded-xl border px-4 py-10 text-center">
+                <div className="bg-surface-elevated text-text-secondary flex h-10 w-10 items-center justify-center rounded-full">
+                  <svg fill="none" height="18" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="18">
+                    <path d={ICON_PATHS.heart} />
+                  </svg>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-medium">还没有收藏素材</div>
+                  <div className="text-text-tertiary text-[11px] leading-relaxed">
+                    在搜索结果卡片或详情里点爱心即可收藏，方便之后反复导入或对比。
+                  </div>
+                </div>
+                <Button
+                  onClick={() => setView("search")}
+                  size="compact"
+                  variant="secondary"
+                >
+                  去搜索素材
+                </Button>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(176px, 1fr))",
+                  gap: 10,
+                }}
+              >
+                {Object.entries(favorites).map(([favKey, item]) => {
+                  const importState = importStates[favKey];
+                  const quickBusy = importState?.status === "importing";
+                  const quickDone = importState?.status === "done";
+                  const quickFailed = importState?.status === "error";
+                  return (
+                    <div
+                      className="border-divider bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
+                      key={favKey}
+                      onClick={() => openDetail(item)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.target === event.currentTarget &&
+                          (event.key === "Enter" || event.key === " ")
+                        ) {
+                          event.preventDefault();
+                          openDetail(item);
+                        }
+                      }}
+                      onMouseEnter={(event) => handleCardEnter(event, item)}
+                      onMouseLeave={handleCardLeave}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      <div
+                        className="relative flex items-center justify-center overflow-hidden"
+                        style={{
+                          aspectRatio: "16 / 10",
+                          backgroundColor:
+                            item.kind === "icon" ? "#f1f5f9" : "#0f172a",
+                          backgroundImage:
+                            item.kind === "icon"
+                              ? "linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%), linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%)"
+                              : item.kind === "audio"
+                                ? "radial-gradient(circle at 50% 42%, rgba(99,102,241,0.38), rgba(15,23,42,0) 72%)"
+                                : undefined,
+                          backgroundPosition:
+                            item.kind === "icon" ? "0 0, 8px 8px" : undefined,
+                          backgroundSize:
+                            item.kind === "icon" ? "16px 16px" : undefined,
+                        }}
+                      >
+                        {item.kind === "audio" ? (
+                          <AudioWave
+                            height={88}
+                            seed={`${item.provider}:${item.id}`}
+                          />
+                        ) : item.thumbnailUrl ? (
+                          <img
+                            alt=""
+                            className={
+                              item.kind === "icon"
+                                ? "h-14 w-14 object-contain"
+                                : "h-full w-full object-cover"
+                            }
+                            src={item.thumbnailUrl}
+                            style={
+                              item.kind === "icon"
+                                ? { filter: "brightness(0.2)" }
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <span className="text-white/50">
+                            <Icon name="image" size={22} />
+                          </span>
+                        )}
+                        <span
+                          className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white"
+                          style={{ backgroundColor: "rgba(15,23,42,0.62)" }}
+                        >
+                          {KIND_LABEL[item.kind] ?? item.kind}
+                        </span>
+                        <button
+                          aria-label="取消收藏"
+                          className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full text-rose-400 shadow-sm"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleFavorite(item);
+                          }}
+                          style={{ backgroundColor: "rgba(15,23,42,0.62)" }}
+                          type="button"
+                        >
+                          <svg fill="currentColor" height="12" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24" width="12">
+                            <path d={ICON_PATHS.heart} />
+                          </svg>
+                        </button>
+                      </div>
+                      <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
+                        <div className="line-clamp-2 text-[11px] font-medium leading-snug">
+                          {item.title}
+                        </div>
+                        <div className="text-text-tertiary truncate text-[10px]">
+                          {item.creator || item.provider}
+                        </div>
+                        <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
+                          <LicenseBadge compact license={item.license} />
+                          <button
+                            className={
+                              quickFailed
+                                ? "border-destructive/40 text-destructive inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                                : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                            }
+                            disabled={quickBusy || quickDone}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              quickImport(item);
+                            }}
+                            type="button"
+                          >
+                            <Icon
+                              name={quickDone ? "check" : "download"}
+                              size={10}
+                            />
+                            {quickBusy
+                              ? "导入中…"
+                              : quickDone
+                                ? importState?.reused
+                                  ? "已复用"
+                                  : "已导入"
+                                : quickFailed
+                                  ? "重试"
+                                  : "导入"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
             <div className="text-text-tertiary mt-5 text-center text-[10px] leading-relaxed">
-              已导入素材同时存在于当前项目素材池中；来源、许可与署名记录随项目保存。
+              {libraryTab === "imports"
+                ? "已导入素材同时存在于当前项目素材池中；来源、许可与署名记录随项目保存。"
+                : "收藏保存在本机插件配置中，可随时导入到当前项目素材池。"}
             </div>
           </div>
         ) : (
@@ -1428,8 +1876,34 @@ export function apply(ctx: PluginClientContext) {
                     </button>
                   </div>
                 ) : (
-                  enabledProviders.map((provider) => {
-                    const active = activeProvider?.id === provider.id;
+                  <>
+                    {enabledProviders.length > 1 ? (
+                      <button
+                        className={
+                          isAllProviders
+                            ? "border-divider bg-surface-elevated text-text-primary flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium shadow-sm"
+                            : "border-divider bg-surface-overlay text-text-secondary hover:text-text-primary flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs"
+                        }
+                        onClick={() => selectProvider(ALL_PROVIDERS_ID)}
+                        type="button"
+                      >
+                        <span
+                          className="inline-block h-1.5 w-1.5 rounded-full"
+                          style={{
+                            background:
+                              "linear-gradient(135deg, #2563eb, #8b5cf6)",
+                          }}
+                        />
+                        全部来源
+                        {enabledProviders.length - readyEnabledCount > 0 ? (
+                          <span className="text-amber-500 text-[10px]">
+                            {enabledProviders.length - readyEnabledCount} 个未配置 Key
+                          </span>
+                        ) : null}
+                      </button>
+                    ) : null}
+                    {enabledProviders.map((provider) => {
+                    const active = activeId === provider.id && !isAllProviders;
                     return (
                       <button
                         className={
@@ -1451,7 +1925,8 @@ export function apply(ctx: PluginClientContext) {
                         ) : null}
                       </button>
                     );
-                  })
+                  })}
+                  </>
                 )}
               </div>
 
@@ -1487,7 +1962,7 @@ export function apply(ctx: PluginClientContext) {
                   ) : null}
                 </div>
                 <Button
-                  disabled={loading || !activeProvider}
+                  disabled={loading || (!activeProvider && !isAllProviders)}
                   onClick={() => void performSearch({ page: 1 })}
                   size="compact"
                   variant="secondary"
@@ -1495,6 +1970,32 @@ export function apply(ctx: PluginClientContext) {
                   {loading ? "搜索中…" : "搜索"}
                 </Button>
               </div>
+
+              {recentSearches.length > 0 ? (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span className="text-text-tertiary">最近搜索</span>
+                  {recentSearches.slice(0, 6).map((term) => (
+                    <button
+                      className="border-divider bg-surface-overlay hover:bg-surface-elevated text-text-secondary hover:text-text-primary rounded-full border px-2 py-0.5 text-[10px]"
+                      key={term}
+                      onClick={() => {
+                        setQuery(term);
+                        void performSearch({ query: term, page: 1 });
+                      }}
+                      type="button"
+                    >
+                      {term}
+                    </button>
+                  ))}
+                  <button
+                    className="text-text-tertiary hover:text-text-primary ml-auto text-[10px]"
+                    onClick={clearRecentSearches}
+                    type="button"
+                  >
+                    清除
+                  </button>
+                </div>
+              ) : null}
 
               {/* Filters */}
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -1522,14 +2023,46 @@ export function apply(ctx: PluginClientContext) {
                   />
                   仅可商用
                 </label>
+                {showOrientationFilter ? (
+                  <select
+                    aria-label="构图方向"
+                    className="border-divider bg-surface-overlay text-text-secondary h-6 rounded-md border px-1.5 text-[10px]"
+                    onChange={(event) =>
+                      changeOrientation(event.target.value as Orientation)
+                    }
+                    value={orientation}
+                  >
+                    <option value="">方向：全部</option>
+                    <option value="landscape">横向</option>
+                    <option value="portrait">竖向</option>
+                    <option value="square">方形</option>
+                  </select>
+                ) : null}
+                {showDurationFilter ? (
+                  <select
+                    aria-label="时长范围"
+                    className="border-divider bg-surface-overlay text-text-secondary h-6 rounded-md border px-1.5 text-[10px]"
+                    onChange={(event) =>
+                      changeDuration(event.target.value as DurationFilter)
+                    }
+                    value={duration}
+                  >
+                    <option value="">时长：全部</option>
+                    <option value="short">15 秒内</option>
+                    <option value="medium">15–60 秒</option>
+                    <option value="long">60 秒以上</option>
+                  </select>
+                ) : null}
                 <span className="text-text-tertiary ml-auto text-[10px] tabular-nums">
                   {searchMeta
                     ? `约 ${searchMeta.total} 条结果`
-                    : activeProvider
-                      ? `${activeProvider.name} · ${activeProvider.kinds
-                          .map((item) => KIND_LABEL[item] ?? item)
-                          .join(" / ")}`
-                      : ""}
+                    : isAllProviders
+                      ? `全部来源 · ${enabledProviders.length} 个已启用`
+                      : activeProvider
+                        ? `${activeProvider.name} · ${activeProvider.kinds
+                            .map((item) => KIND_LABEL[item] ?? item)
+                            .join(" / ")}`
+                        : ""}
                 </span>
               </div>
 
@@ -1584,14 +2117,16 @@ export function apply(ctx: PluginClientContext) {
               )}
 
               {/* Initial state */}
-              {showInitial && activeProvider && (
+              {showInitial && (activeProvider || isAllProviders) && (
                 <div className="border-divider bg-surface-overlay mt-3 flex flex-col items-center gap-3 rounded-xl border px-4 py-8 text-center">
                   <div className="bg-surface-elevated text-text-secondary flex h-10 w-10 items-center justify-center rounded-full">
                     <Icon name="search" size={18} />
                   </div>
                   <div className="space-y-1">
                     <div className="text-sm font-medium">
-                      搜索 {activeProvider.name} 素材
+                      {isAllProviders
+                        ? `搜索全部来源素材（${enabledProviders.length} 个已启用）`
+                        : `搜索 ${activeProvider?.name ?? ""} 素材`}
                     </div>
                     <div className="text-text-tertiary text-[11px] leading-relaxed">
                       输入关键词，查看预览、许可与署名信息后导入素材池
@@ -1781,6 +2316,38 @@ export function apply(ctx: PluginClientContext) {
                             onClick={(event) => event.stopPropagation()}
                             type="checkbox"
                           />
+                          {(() => {
+                            const favorite = Boolean(favorites[key]);
+                            return (
+                              <button
+                                aria-label={favorite ? "取消收藏" : "收藏"}
+                                className="absolute bottom-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full shadow-sm"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  toggleFavorite(item);
+                                }}
+                                style={{
+                                  backgroundColor: "rgba(15,23,42,0.62)",
+                                  color: favorite ? "#fb7185" : "#ffffff",
+                                }}
+                                title={favorite ? "取消收藏" : "收藏"}
+                                type="button"
+                              >
+                                <svg
+                                  fill={favorite ? "currentColor" : "none"}
+                                  height="12"
+                                  stroke="currentColor"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  strokeWidth="1.6"
+                                  viewBox="0 0 24 24"
+                                  width="12"
+                                >
+                                  <path d={ICON_PATHS.heart} />
+                                </svg>
+                              </button>
+                            );
+                          })()}
                           {item.durationMs > 0 ? (
                             <span
                               className="absolute bottom-1.5 right-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] text-white tabular-nums"
@@ -1841,6 +2408,8 @@ export function apply(ctx: PluginClientContext) {
                     })}
                   </div>
                   {searchMeta?.hasMore ? (
+                    <>
+                    <div ref={loadMoreRef} style={{ height: 1 }} />
                     <div className="mt-4 flex justify-center">
                       <Button
                         disabled={loadingMore}
@@ -1849,6 +2418,8 @@ export function apply(ctx: PluginClientContext) {
                             query: searchMeta.query,
                             kind: searchMeta.kind,
                             commercialOnly: searchMeta.commercialOnly,
+                            orientation: searchMeta.orientation,
+                            duration: searchMeta.duration,
                             page: searchMeta.page + 1,
                             append: true,
                           })
@@ -1859,6 +2430,7 @@ export function apply(ctx: PluginClientContext) {
                         {loadingMore ? "加载中…" : "加载更多"}
                       </Button>
                     </div>
+                    </>
                   ) : searchMeta ? (
                     <div className="text-text-tertiary mt-4 text-center text-[10px]">
                       已显示全部结果
@@ -2132,6 +2704,36 @@ export function apply(ctx: PluginClientContext) {
                     : ""}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    onClick={() => toggleFavorite(selected)}
+                    size="compact"
+                    variant="outline"
+                  >
+                    <svg
+                      fill={
+                        favorites[`${selected.provider}:${selected.id}`]
+                          ? "currentColor"
+                          : "none"
+                      }
+                      height="12"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.6"
+                      viewBox="0 0 24 24"
+                      width="12"
+                      style={{
+                        color: favorites[`${selected.provider}:${selected.id}`]
+                          ? "#fb7185"
+                          : undefined,
+                      }}
+                    >
+                      <path d={ICON_PATHS.heart} />
+                    </svg>
+                    {favorites[`${selected.provider}:${selected.id}`]
+                      ? "已收藏"
+                      : "收藏"}
+                  </Button>
                   <Button
                     disabled={importing}
                     onClick={() => setSelected(null)}
