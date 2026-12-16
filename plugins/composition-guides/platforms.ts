@@ -1,12 +1,35 @@
 /**
  * Platform UI occlusion profiles.
  *
- * All coordinates are normalized (0..1) inside the *target platform frame*
- * (the cropped output frame, not the composition canvas). They describe where
- * platform-rendered UI (navigation, interaction rails, captions, comment bars,
- * player controls) commonly covers the picture. Platform apps change their UI
- * over time, so these are practical presets, not a guarantee of exact pixel
- * geometry for every app version.
+ * Coordinate system: normalized 0..1 inside the *target platform frame*
+ * (the cropped output frame, not the composition canvas).
+ *
+ * Data provenance:
+ * - TikTok / Douyin: TikTok's official In-Feed ad safe-zone template (scaled to
+ *   1080x1920: 240 top, 660 bottom, 120 sides, 300px right button column from
+ *   y=840) is the only platform-published pixel template found. Douyin itself
+ *   publishes no official numbers; its profile uses the public Chinese-source
+ *   consensus ranges (hubStudio 2026-09: top 220-288px, bottom 200-380px) and
+ *   a TikTok-compatible right rail approximation.
+ * - YouTube Shorts: Google Ads vertical ad margins, 1080x1920: 288 top,
+ *   672 bottom, 48 left, 192 right (safe 840x960). Element locations
+ *   (right action buttons x907 y806 162x960; title+handle x32 y1517 853x288)
+ *   are from published guides measured against the official overlay.
+ * - Instagram Reels: Meta ads guide: leave 14% top, 35% bottom, 6% each side
+ *   (1080x1920 => 269 / 672 / 65 px; safe 950x979).
+ * - Xiaohongshu 3:4 (1080x1440): no official numbers; third-party measured
+ *   guides report ~150px top, ~200px bottom, ~60px sides and ~120px right
+ *   action rail.
+ * - WeChat Channels: no official pixel numbers; third-party guides report no
+ *   right vertical rail (actions at bottom), ~450px bottom reserve and ~100px
+ *   side margins; an older cover guide mentions centered 6:7 (1080x1260).
+ * - Bilibili 16:9: no official pixel numbers; practitioner measurement reports
+ *   bottom control bar 8-10% height and ~80px side margins.
+ * - YouTube 16:9 (1920x1080): safe area 1728x778 starting 96px left / 140px
+ *   top (162px bottom, 96px sides); end-screen cards use the 10% outer margin.
+ *
+ * Platform apps change their UIs frequently. These profiles are dated presets
+ * (checked Dec 2026) rather than a promise of exact live-app geometry.
  */
 export type NormRect = { x: number; y: number; w: number; h: number };
 
@@ -18,16 +41,94 @@ export type OcclusionZone = {
   rect: NormRect;
 };
 
+export type UiIconName =
+  | "avatar"
+  | "heart"
+  | "comment"
+  | "star"
+  | "share"
+  | "more"
+  | "music"
+  | "home"
+  | "search"
+  | "plus"
+  | "user"
+  | "play"
+  | "volume"
+  | "fullscreen"
+  | "settings"
+  | "danmaku"
+  | "thumbsUp";
+
+export type UiMockElement =
+  | {
+      id: string;
+      kind: "icon";
+      icon: UiIconName;
+      /** Center point (0..1) inside target platform frame. */
+      x: number;
+      y: number;
+      /** Square icon side as a fraction of the target frame *width*. */
+      size: number;
+      label?: string;
+      zoneId?: string;
+    }
+  | {
+      id: string;
+      kind: "pill";
+      /** Center point (0..1) inside target platform frame. */
+      x: number;
+      y: number;
+      /** Pill width/height as fractions of the target frame width/height. */
+      w: number;
+      h: number;
+      label: string;
+      zoneId?: string;
+    };
+
+export type DataConfidence = "official-template" | "official-guideline" | "third-party" | "derived";
+
 export type PlatformProfile = {
   id: string;
   name: string;
   shortName: string;
   ratioLabel: string;
   ratio: number; // width / height
+  referenceFrame: string;
+  dataConfidence: DataConfidence;
+  dataSource: string;
+  dataSourceUrl: string;
   color: string;
   summary: string;
   safeZone: NormRect;
   zones: OcclusionZone[];
+  uiElements: UiMockElement[];
+};
+
+/** Simple 24x24 outline paths drawn with dashed strokes as platform UI placeholders. */
+export const ICON_PATHS: Record<UiIconName, string> = {
+  avatar: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 20c1.2-3.4 4-5.2 7.5-5.2s6.3 1.8 7.5 5.2",
+  heart:
+    "M12 20.5S4 16 2.7 10.7C1.7 6.8 5 4 8.2 4.8c1.6.4 2.9 1.5 3.8 2.9 0.9-1.4 2.2-2.5 3.8-2.9C19 4 22.3 6.8 21.3 10.7 20 16 12 20.5 12 20.5z",
+  comment:
+    "M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-3.5 2.5v-3.2A7.5 7.5 0 0 1 3.5 11.5 7.5 7.5 0 0 1 11 4h2a7.5 7.5 0 0 1 7.5 7.5z",
+  star: "M12 3.5l2.6 5.4 5.9 0.8-4.3 4.2 1 6-5.2-2.8-5.2 2.8 1-6L3.5 9.7l5.9-0.8z",
+  share: "M12 15V4 M8 8l4-4 4 4 M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6",
+  more: "M6 12h.01 M12 12h.01 M18 12h.01",
+  music: "M9 18V6l11-2v12 M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z M20 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
+  home: "M3 11l9-8 9 8 M5 10v10h5v-6h4v6h5V10",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M16.5 16.5L21 21",
+  plus: "M12 5v14 M5 12h14",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M5 20c1-3.2 3.6-5 7-5s6 1.8 7 5",
+  play: "M8 5l11 7-11 7z",
+  volume: "M4 9v6h4l5 4V5L8 9H4z M16 9a4 4 0 0 1 0 6 M18.5 6.5a8 8 0 0 1 0 11",
+  fullscreen: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
+  settings:
+    "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M12 3v2.5 M12 18.5V21 M3 12h2.5 M18.5 12H21 M5.6 5.6l1.8 1.8 M16.6 16.6l1.8 1.8 M18.4 5.6l-1.8 1.8 M7.4 16.6l-1.8 1.8",
+  danmaku:
+    "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-4 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M7 9h10 M7 12.5h7",
+  thumbsUp:
+    "M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3z M7 11l4-7a2 2 0 0 1 2 2v4h5.2a1.8 1.8 0 0 1 1.7 2.3l-1.5 6A1.8 1.8 0 0 1 16.7 20H7",
 };
 
 export const PLATFORM_PROFILES: PlatformProfile[] = [
@@ -37,38 +138,62 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "抖音",
     ratioLabel: "9:16",
     ratio: 9 / 16,
+    referenceFrame: "1080×1920",
+    dataConfidence: "derived",
+    dataSource:
+      "抖音官方未公布安全区像素；采用公开中文来源汇总（hubStudio 2026-09：顶部 220–288px、底部 200–380px、左右最大 108px）+ 同源 TikTok 信息流模板右侧 300px 互动栏作为保守近似。",
+    dataSourceUrl:
+      "https://www.hubstudio.ai/zh/resources/insights/douyin-video-specs-safe-zones",
     color: "#111827",
-    summary: "全屏竖版；右侧互动栏、底部作者/文案/音乐区和最底部导航最容易遮挡画面。",
-    safeZone: { x: 0.06, y: 0.1, w: 0.72, h: 0.6 },
+    summary: "全屏竖版；顶部频道栏、右侧互动栏、底部作者/文案/音乐和导航最容易遮挡。",
+    // Conservative box avoiding all public Douyin margins + right action rail:
+    // x: 108..800 (10%..74%), y: 288..1536 (15%..80%)
+    safeZone: { x: 0.1, y: 0.15, w: 0.7, h: 0.65 },
     zones: [
       {
         id: "top-status",
-        label: "顶部状态/频道栏",
-        description: "状态栏与顶部频道切换区，避免放关键标题或人脸上半部。",
+        label: "顶部状态/频道栏（约 288px）",
+        description: "公开资料顶部边距最大 288px（15%）：状态栏与关注/推荐切换区。",
         severity: "blocking",
-        rect: { x: 0, y: 0, w: 1, h: 0.08 },
+        rect: { x: 0, y: 0, w: 1, h: 0.15 },
       },
       {
         id: "right-actions",
         label: "右侧互动栏：头像/点赞/评论/收藏/分享",
-        description: "竖排按钮固定在右侧中下部，主体和字幕尽量留在左侧安全区。",
+        description: "公开实测约从画面 52% 高度开始、占右侧约 18% 宽（约 200px 按钮列）。",
         severity: "blocking",
-        rect: { x: 0.82, y: 0.43, w: 0.18, h: 0.4 },
+        rect: { x: 0.82, y: 0.46, w: 0.18, h: 0.36 },
       },
       {
         id: "bottom-info",
-        label: "底部作者/文案/音乐/标签",
-        description: "作者名、视频文案、话题和音乐信息会覆盖底部左侧。",
+        label: "底部作者/文案/音乐（约 200–380px）",
+        description: "公开资料底部边距 200–380px（取保守上限 380px，约从 80% 高度开始）。",
         severity: "blocking",
-        rect: { x: 0.03, y: 0.77, w: 0.79, h: 0.15 },
+        rect: { x: 0, y: 0.8, w: 1, h: 0.13 },
       },
       {
         id: "bottom-nav",
-        label: "底部导航/输入区",
-        description: "底部导航栏与评论输入入口。",
+        label: "底部导航栏",
+        description: "底部导航与评论输入区。",
         severity: "blocking",
-        rect: { x: 0, y: 0.92, w: 1, h: 0.08 },
+        rect: { x: 0, y: 0.93, w: 1, h: 0.07 },
       },
+    ],
+    uiElements: [
+      { id: "dy-tabs", kind: "pill", x: 0.3, y: 0.055, w: 0.34, h: 0.032, label: "关注 · 推荐", zoneId: "top-status" },
+      { id: "dy-search", kind: "icon", icon: "search", x: 0.91, y: 0.055, size: 0.06, zoneId: "top-status" },
+      { id: "dy-avatar", kind: "icon", icon: "avatar", x: 0.91, y: 0.5, size: 0.095, zoneId: "right-actions" },
+      { id: "dy-like", kind: "icon", icon: "heart", x: 0.91, y: 0.585, size: 0.078, label: "点赞", zoneId: "right-actions" },
+      { id: "dy-comment", kind: "icon", icon: "comment", x: 0.91, y: 0.665, size: 0.078, label: "评论", zoneId: "right-actions" },
+      { id: "dy-star", kind: "icon", icon: "star", x: 0.91, y: 0.74, size: 0.078, label: "收藏", zoneId: "right-actions" },
+      { id: "dy-share", kind: "icon", icon: "share", x: 0.91, y: 0.81, size: 0.075, label: "分享", zoneId: "right-actions" },
+      { id: "dy-author", kind: "pill", x: 0.34, y: 0.835, w: 0.52, h: 0.036, label: "@创作者名", zoneId: "bottom-info" },
+      { id: "dy-caption", kind: "pill", x: 0.35, y: 0.882, w: 0.60, h: 0.04, label: "视频文案 / 话题标签…", zoneId: "bottom-info" },
+      { id: "dy-music", kind: "icon", icon: "music", x: 0.08, y: 0.905, size: 0.05, zoneId: "bottom-info" },
+      { id: "dy-nav-home", kind: "icon", icon: "home", x: 0.14, y: 0.965, size: 0.058, zoneId: "bottom-nav" },
+      { id: "dy-nav-search", kind: "icon", icon: "search", x: 0.38, y: 0.965, size: 0.055, zoneId: "bottom-nav" },
+      { id: "dy-nav-plus", kind: "icon", icon: "plus", x: 0.62, y: 0.965, size: 0.058, zoneId: "bottom-nav" },
+      { id: "dy-nav-user", kind: "icon", icon: "user", x: 0.86, y: 0.965, size: 0.055, zoneId: "bottom-nav" },
     ],
   },
   {
@@ -77,38 +202,49 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "小红书",
     ratioLabel: "3:4",
     ratio: 3 / 4,
+    referenceFrame: "1080×1440",
+    dataConfidence: "third-party",
+    dataSource:
+      "小红书未公布官方安全区像素；综合第三方指南（resouci 2026 / lunxiao 2026）：顶部约 150px（10.4%）、底部约 200px（13.9%）、两侧约 60px（5.6%）、右侧互动按钮列约 120px（11.1%）。",
+    dataSourceUrl: "https://resouci.com/xiaohongshu-image-size-guide-2026",
     color: "#ff2442",
-    summary: "3:4 笔记信息流；右侧互动栏 + 底部标题/作者/评论入口 + 底部输入条。",
-    safeZone: { x: 0.06, y: 0.1, w: 0.72, h: 0.56 },
+    summary: "3:4 笔记信息流；顶部约 150px、底部约 200px、右侧互动栏约 120px 宽。",
+    // x: 65..950 (6%..88%), y: 158..1231 (11%..85.5%)
+    safeZone: { x: 0.06, y: 0.11, w: 0.82, h: 0.74 },
     zones: [
       {
         id: "top-bar",
-        label: "顶部状态/搜索栏",
-        description: "状态栏和搜索/关注入口。",
+        label: "顶部状态/搜索栏（约 150px）",
+        description: "顶部约 150px（10.4%）被头像/昵称或搜索栏遮挡。",
         severity: "blocking",
-        rect: { x: 0, y: 0, w: 1, h: 0.09 },
+        rect: { x: 0, y: 0, w: 1, h: 0.105 },
       },
       {
         id: "right-actions",
-        label: "右侧互动栏：赞/藏/评/享",
-        description: "点赞、收藏、评论、分享按钮在右侧中下部。",
+        label: "右侧互动栏：赞/藏/评/享（约 120px 宽）",
+        description: "右侧互动按钮约 120px（11.1%）宽，从中部延伸到下方。",
         severity: "blocking",
-        rect: { x: 0.82, y: 0.48, w: 0.18, h: 0.4 },
+        rect: { x: 0.88, y: 0.44, w: 0.12, h: 0.42 },
       },
       {
-        id: "bottom-caption",
-        label: "底部标题/作者/评论入口",
-        description: "笔记标题、作者信息与评论区入口覆盖底部。",
+        id: "bottom-info",
+        label: "底部标题/文案/作者/评论入口（约 200px）",
+        description: "底部约 200px（13.9%）为标题、文案、作者与评论/输入条。",
         severity: "blocking",
-        rect: { x: 0.04, y: 0.75, w: 0.78, h: 0.18 },
+        rect: { x: 0, y: 0.86, w: 1, h: 0.14 },
       },
-      {
-        id: "bottom-comments",
-        label: "评论区/输入条",
-        description: "最底部的评论输入与互动条。",
-        severity: "blocking",
-        rect: { x: 0, y: 0.93, w: 1, h: 0.07 },
-      },
+    ],
+    uiElements: [
+      { id: "xhs-tabs", kind: "pill", x: 0.26, y: 0.045, w: 0.28, h: 0.038, label: "关注 · 发现", zoneId: "top-bar" },
+      { id: "xhs-search", kind: "icon", icon: "search", x: 0.92, y: 0.045, size: 0.06, zoneId: "top-bar" },
+      { id: "xhs-avatar", kind: "icon", icon: "avatar", x: 0.94, y: 0.47, size: 0.09, zoneId: "right-actions" },
+      { id: "xhs-like", kind: "icon", icon: "heart", x: 0.94, y: 0.565, size: 0.075, label: "赞", zoneId: "right-actions" },
+      { id: "xhs-star", kind: "icon", icon: "star", x: 0.94, y: 0.65, size: 0.075, label: "收藏", zoneId: "right-actions" },
+      { id: "xhs-comment", kind: "icon", icon: "comment", x: 0.94, y: 0.735, size: 0.075, label: "评论", zoneId: "right-actions" },
+      { id: "xhs-share", kind: "icon", icon: "share", x: 0.94, y: 0.815, size: 0.07, label: "分享", zoneId: "right-actions" },
+      { id: "xhs-title", kind: "pill", x: 0.36, y: 0.89, w: 0.56, h: 0.045, label: "笔记标题 / 正文摘要…", zoneId: "bottom-info" },
+      { id: "xhs-author", kind: "pill", x: 0.28, y: 0.94, w: 0.4, h: 0.038, label: "作者 · 关注", zoneId: "bottom-info" },
+      { id: "xhs-commentbar", kind: "pill", x: 0.5, y: 0.98, w: 0.84, h: 0.032, label: "说点什么… / 评论入口", zoneId: "bottom-info" },
     ],
   },
   {
@@ -117,38 +253,41 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "视频号",
     ratioLabel: "9:16",
     ratio: 9 / 16,
+    referenceFrame: "1080×1920",
+    dataConfidence: "third-party",
+    dataSource:
+      "视频号未公布官方安全区像素；第三方实测指南（mtbyy / NoobClaw）称互动按钮在底部无右侧竖排栏、底部预留约 450px（23.4%）、左右约 100px（9.3%）、右上角有关注按钮；早年封面口径为居中 6:7（1080×1260）。",
+    dataSourceUrl: "https://mtbyy.com/cpzbdzandzzmyzplqdpt.html",
     color: "#07c160",
-    summary: "全屏竖版；右侧点赞/评论/转发/推荐与底部作者/文案/音乐遮挡区。",
-    safeZone: { x: 0.06, y: 0.1, w: 0.72, h: 0.62 },
+    summary: "全屏竖版；没有右侧竖排互动栏，互动按钮/文案/评论都在底部（约 450px），右上角有关注按钮。",
+    // Avoid 100px sides, 150px top, 450px bottom:
+    // x: 100..980 (9.3%..90.7%), y: 154..1470 (8%..76.6%)
+    safeZone: { x: 0.093, y: 0.08, w: 0.814, h: 0.686 },
     zones: [
       {
-        id: "top-status",
-        label: "顶部状态栏",
-        description: "系统状态与顶部入口。",
+        id: "top-bar",
+        label: "顶部状态栏/右上角关注按钮",
+        description: "顶部状态与右上角关注按钮；避免把人物脸顶在右上角。",
         severity: "blocking",
-        rect: { x: 0, y: 0, w: 1, h: 0.07 },
+        rect: { x: 0, y: 0, w: 1, h: 0.08 },
       },
       {
-        id: "right-actions",
-        label: "右侧互动栏：赞/评/转/荐",
-        description: "点赞、评论、转发、推荐按钮固定在右侧中下部。",
+        id: "bottom-interactions",
+        label: "底部互动按钮/账号文案/评论输入（约 450px）",
+        description: "第三方实测底部需预留约 450px（23.4%）：点赞、评论、转发、推荐按钮与账号文案、评论输入都在底部。",
         severity: "blocking",
-        rect: { x: 0.82, y: 0.45, w: 0.18, h: 0.39 },
+        rect: { x: 0, y: 0.766, w: 1, h: 0.234 },
       },
-      {
-        id: "bottom-info",
-        label: "底部作者/文案/音乐",
-        description: "作者、视频描述和音乐信息。",
-        severity: "blocking",
-        rect: { x: 0.04, y: 0.78, w: 0.78, h: 0.14 },
-      },
-      {
-        id: "bottom-bar",
-        label: "底部输入/推荐条",
-        description: "底部评论输入与推荐入口。",
-        severity: "blocking",
-        rect: { x: 0, y: 0.93, w: 1, h: 0.07 },
-      },
+    ],
+    uiElements: [
+      { id: "wx-top-title", kind: "pill", x: 0.3, y: 0.045, w: 0.28, h: 0.032, label: "视频号", zoneId: "top-bar" },
+      { id: "wx-follow", kind: "pill", x: 0.86, y: 0.055, w: 0.2, h: 0.035, label: "关注", zoneId: "top-bar" },
+      { id: "wx-author", kind: "pill", x: 0.3, y: 0.80, w: 0.44, h: 0.036, label: "@视频号作者", zoneId: "bottom-interactions" },
+      { id: "wx-caption", kind: "pill", x: 0.34, y: 0.85, w: 0.52, h: 0.038, label: "视频描述 / 话题…", zoneId: "bottom-interactions" },
+      { id: "wx-like", kind: "icon", icon: "heart", x: 0.2, y: 0.915, size: 0.078, label: "赞", zoneId: "bottom-interactions" },
+      { id: "wx-comment", kind: "icon", icon: "comment", x: 0.4, y: 0.915, size: 0.078, label: "评论", zoneId: "bottom-interactions" },
+      { id: "wx-share", kind: "icon", icon: "share", x: 0.6, y: 0.915, size: 0.078, label: "转发", zoneId: "bottom-interactions" },
+      { id: "wx-star", kind: "icon", icon: "star", x: 0.8, y: 0.915, size: 0.078, label: "推荐", zoneId: "bottom-interactions" },
     ],
   },
   {
@@ -157,31 +296,48 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "B站",
     ratioLabel: "16:9",
     ratio: 16 / 9,
+    referenceFrame: "1920×1080",
+    dataConfidence: "third-party",
+    dataSource:
+      "B站未公布官方安全区像素；从业者实测（lunxiao 2026）：PC 播放器底部控制条约占画面高度 8–10%，字幕放底部 5% 内会与进度条/音量按钮重叠，左右各留约 80px（4.2%）安全边距；弹幕区按常见覆盖上半部示意。",
+    dataSourceUrl: "https://lunxiao.com/article.html?id=24023",
     color: "#00a1d6",
-    summary: "横屏播放页；底部进度条/控制栏与顶部标题栏，以及可能飘过的弹幕层。",
-    safeZone: { x: 0.05, y: 0.08, w: 0.9, h: 0.78 },
+    summary: "横屏播放页；底部约 10% 控制栏、左右约 80px 边距、顶部标题栏，以及可能飘过的弹幕层。",
+    // x: 80..1840 (4.17%..95.83%), y: 54..972 (5%..90%)
+    safeZone: { x: 0.042, y: 0.05, w: 0.916, h: 0.85 },
     zones: [
       {
         id: "top-bar",
         label: "顶部标题/状态/弹幕按钮",
-        description: "标题栏与顶部悬浮入口。",
+        description: "播放器顶部标题栏与悬浮入口。",
         severity: "blocking",
-        rect: { x: 0, y: 0, w: 1, h: 0.08 },
+        rect: { x: 0, y: 0, w: 1, h: 0.06 },
       },
       {
         id: "danmaku",
-        label: "弹幕悬浮区",
-        description: "弹幕可能覆盖画面上半部，关键文字尽量避开。",
+        label: "弹幕悬浮区（示意）",
+        description: "弹幕通常覆盖画面上半部，关键文字尽量避开此区域。",
         severity: "caution",
-        rect: { x: 0.02, y: 0.08, w: 0.96, h: 0.22 },
+        rect: { x: 0.02, y: 0.06, w: 0.96, h: 0.24 },
       },
       {
         id: "bottom-controls",
-        label: "底部进度条/控制栏",
-        description: "播放进度条、清晰度、全屏等控制条。",
+        label: "底部进度条/控制栏（约 8–10% 高）",
+        description: "PC 播放器悬浮控制条约占画面高度 8–10%（底部 5% 内字幕必被进度条/按钮遮挡）。",
         severity: "blocking",
-        rect: { x: 0, y: 0.88, w: 1, h: 0.12 },
+        rect: { x: 0, y: 0.9, w: 1, h: 0.1 },
       },
+    ],
+    uiElements: [
+      { id: "bl-title", kind: "pill", x: 0.24, y: 0.032, w: 0.34, h: 0.055, label: "视频标题 / 返回", zoneId: "top-bar" },
+      { id: "bl-danmaku-btn", kind: "icon", icon: "danmaku", x: 0.93, y: 0.032, size: 0.03, zoneId: "top-bar" },
+      { id: "bl-dan1", kind: "pill", x: 0.26, y: 0.135, w: 0.24, h: 0.055, label: "弹幕：前方高能", zoneId: "danmaku" },
+      { id: "bl-dan2", kind: "pill", x: 0.68, y: 0.215, w: 0.22, h: 0.055, label: "弹幕：哈哈哈", zoneId: "danmaku" },
+      { id: "bl-play", kind: "icon", icon: "play", x: 0.03, y: 0.95, size: 0.03, zoneId: "bottom-controls" },
+      { id: "bl-progress", kind: "pill", x: 0.5, y: 0.955, w: 0.8, h: 0.028, label: "进度条", zoneId: "bottom-controls" },
+      { id: "bl-volume", kind: "icon", icon: "volume", x: 0.905, y: 0.95, size: 0.028, zoneId: "bottom-controls" },
+      { id: "bl-settings", kind: "icon", icon: "settings", x: 0.94, y: 0.95, size: 0.028, zoneId: "bottom-controls" },
+      { id: "bl-fullscreen", kind: "icon", icon: "fullscreen", x: 0.973, y: 0.95, size: 0.028, zoneId: "bottom-controls" },
     ],
   },
   {
@@ -190,31 +346,46 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "YouTube",
     ratioLabel: "16:9",
     ratio: 16 / 9,
+    referenceFrame: "1920×1080",
+    dataConfidence: "official-guideline",
+    dataSource:
+      "YouTube/Google Ads 16:9 模板（monarcpro 2026 实测）：安全区 1728×778，从左侧 96px、顶部 140px 开始（底部 162px、左右 96px）；片尾卡片需遵守约 10% 外边距（CreatorSizeLab 2026）；播放器控制条约占底部 15%。",
+    dataSourceUrl: "https://monarcpro.app/tools/safe-zones/youtube",
     color: "#ff0033",
-    summary: "横屏播放器；底部控制条、顶部提示和片尾推荐卡片。",
-    safeZone: { x: 0.05, y: 0.06, w: 0.9, h: 0.78 },
+    summary: "横屏播放器；顶部约 140px、底部约 162px、左右约 96px 安全边距，底部控制条与片尾推荐卡片遮挡。",
+    // Safe: x 96/1920=0.05, y 140/1080=0.1296, w 0.9, h 778/1080=0.7204
+    safeZone: { x: 0.05, y: 0.13, w: 0.9, h: 0.72 },
     zones: [
       {
         id: "top-cards",
-        label: "顶部信息/卡片提示区",
-        description: "标题、稍后观看等顶部提示条。",
-        severity: "caution",
-        rect: { x: 0.02, y: 0, w: 0.96, h: 0.09 },
+        label: "顶部信息/卡片提示区（约 140px）",
+        description: "顶部约 140px（13%）为提示条/卡片安全边距。",
+        severity: "blocking",
+        rect: { x: 0, y: 0, w: 1, h: 0.13 },
       },
       {
         id: "bottom-controls",
-        label: "底部进度条/播放控制",
-        description: "播放进度条、字幕、设置、全屏等控制栏。",
+        label: "底部进度条/播放控制（约 162px）",
+        description: "底部约 162px（15%）为进度条与播放控制栏。",
         severity: "blocking",
-        rect: { x: 0, y: 0.86, w: 1, h: 0.14 },
+        rect: { x: 0, y: 0.85, w: 1, h: 0.15 },
       },
       {
         id: "end-screen",
-        label: "片尾推荐/订阅卡片",
-        description: "片尾建议视频与订阅卡片会覆盖右侧区域。",
+        label: "片尾推荐/订阅卡片（约 10% 外边距内）",
+        description: "片尾建议视频与订阅卡片会覆盖右侧区域，元素需留在 10% 外边距内。",
         severity: "caution",
-        rect: { x: 0.68, y: 0.35, w: 0.3, h: 0.45 },
+        rect: { x: 0.68, y: 0.32, w: 0.3, h: 0.48 },
       },
+    ],
+    uiElements: [
+      { id: "yt-top", kind: "pill", x: 0.16, y: 0.045, w: 0.2, h: 0.065, label: "稍后观看 / 分享", zoneId: "top-cards" },
+      { id: "yt-play", kind: "icon", icon: "play", x: 0.035, y: 0.935, size: 0.032, zoneId: "bottom-controls" },
+      { id: "yt-progress", kind: "pill", x: 0.5, y: 0.95, w: 0.8, h: 0.028, label: "进度条", zoneId: "bottom-controls" },
+      { id: "yt-settings", kind: "icon", icon: "settings", x: 0.91, y: 0.935, size: 0.028, zoneId: "bottom-controls" },
+      { id: "yt-fullscreen", kind: "icon", icon: "fullscreen", x: 0.956, y: 0.935, size: 0.03, zoneId: "bottom-controls" },
+      { id: "yt-end1", kind: "pill", x: 0.82, y: 0.43, w: 0.22, h: 0.17, label: "推荐视频卡片", zoneId: "end-screen" },
+      { id: "yt-end2", kind: "pill", x: 0.82, y: 0.64, w: 0.22, h: 0.1, label: "订阅 / 推荐", zoneId: "end-screen" },
     ],
   },
   {
@@ -223,38 +394,57 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "Shorts",
     ratioLabel: "9:16",
     ratio: 9 / 16,
+    referenceFrame: "1080×1920",
+    dataConfidence: "official-template",
+    dataSource:
+      "Google Ads 竖屏广告安全区模板实测（1080×1920）：顶部 288px（15%）、底部 672px（35%）、左 48px（4.4%）、右 192px（17.8%），安全区 840×960；右侧按钮区 x907 y806 162×960、底部标题/频道 x32 y1517 853×288（getyoupush/Shotcraft 对官方模板的测量）。",
+    dataSourceUrl: "https://markstudios.com/tools/youtube-shorts-safe-zone",
     color: "#ff0000",
-    summary: "竖屏 Shorts；右侧互动栏、底部频道/标题区与底部导航。",
-    safeZone: { x: 0.05, y: 0.1, w: 0.74, h: 0.62 },
+    summary: "竖屏 Shorts；官方模板：顶部 288px、底部 672px、左 48px、右 192px；右侧竖排按钮 + 底部标题/频道 + 进度条。",
+    // Safe: x 48/1080=0.0444, y 288/1920=0.15, w 840/1080=0.7778, h 960/1920=0.5
+    safeZone: { x: 0.0444, y: 0.15, w: 0.7778, h: 0.5 },
     zones: [
       {
         id: "top-bar",
-        label: "顶部 Shorts 标题/搜索/状态",
-        description: "顶部导航与搜索入口。",
+        label: "顶部 Shorts 标题/搜索/状态（288px）",
+        description: "官方竖屏模板顶部 288px（15%）：Shorts 标题、搜索、相机与状态栏。",
         severity: "blocking",
-        rect: { x: 0, y: 0, w: 1, h: 0.09 },
+        rect: { x: 0, y: 0, w: 1, h: 0.15 },
       },
       {
         id: "right-actions",
-        label: "右侧 Like/Dislike/Comment/Share/Remix",
-        description: "右侧竖排互动按钮。",
+        label: "右侧 Like/Dislike/Comment/Share/Remix（约 x907, 宽162px）",
+        description: "右侧互动按钮区 x≈907px、宽约 162px，从约 y806 向下延伸。",
         severity: "blocking",
-        rect: { x: 0.82, y: 0.43, w: 0.18, h: 0.41 },
+        rect: { x: 0.84, y: 0.42, w: 0.15, h: 0.38 },
       },
       {
         id: "bottom-info",
-        label: "底部频道/标题/标签",
-        description: "频道名、视频标题与话题标签。",
+        label: "底部频道/标题/标签（约 y1517, 高288px）",
+        description: "底部标题与频道信息约从 y1517px 开始、高 288px（官方底部 672px 安全边距内）。",
         severity: "blocking",
-        rect: { x: 0.04, y: 0.78, w: 0.78, h: 0.14 },
+        rect: { x: 0.03, y: 0.79, w: 0.79, h: 0.15 },
       },
       {
-        id: "bottom-nav",
-        label: "底部导航栏",
-        description: "Shorts 底部导航入口。",
+        id: "bottom-bar",
+        label: "底部进度条/界面留白",
+        description: "最底部进度条与界面留白区（底部总安全边距 672px）。",
         severity: "blocking",
-        rect: { x: 0, y: 0.93, w: 1, h: 0.07 },
+        rect: { x: 0, y: 0.94, w: 1, h: 0.06 },
       },
+    ],
+    uiElements: [
+      { id: "shorts-title", kind: "pill", x: 0.22, y: 0.045, w: 0.28, h: 0.036, label: "Shorts", zoneId: "top-bar" },
+      { id: "shorts-search", kind: "icon", icon: "search", x: 0.84, y: 0.045, size: 0.06, zoneId: "top-bar" },
+      { id: "shorts-camera", kind: "icon", icon: "fullscreen", x: 0.92, y: 0.045, size: 0.058, zoneId: "top-bar" },
+      { id: "shorts-like", kind: "icon", icon: "thumbsUp", x: 0.915, y: 0.47, size: 0.078, label: "赞", zoneId: "right-actions" },
+      { id: "shorts-dislike", kind: "icon", icon: "heart", x: 0.915, y: 0.55, size: 0.072, label: "不喜欢", zoneId: "right-actions" },
+      { id: "shorts-comment", kind: "icon", icon: "comment", x: 0.915, y: 0.63, size: 0.078, label: "评论", zoneId: "right-actions" },
+      { id: "shorts-share", kind: "icon", icon: "share", x: 0.915, y: 0.71, size: 0.078, label: "分享", zoneId: "right-actions" },
+      { id: "shorts-remix", kind: "icon", icon: "more", x: 0.915, y: 0.78, size: 0.065, label: "Remix", zoneId: "right-actions" },
+      { id: "shorts-channel", kind: "pill", x: 0.28, y: 0.825, w: 0.42, h: 0.035, label: "@频道名 / 订阅", zoneId: "bottom-info" },
+      { id: "shorts-caption", kind: "pill", x: 0.34, y: 0.875, w: 0.54, h: 0.042, label: "视频标题 / #标签", zoneId: "bottom-info" },
+      { id: "shorts-progress", kind: "pill", x: 0.5, y: 0.975, w: 0.9, h: 0.018, label: "进度条", zoneId: "bottom-bar" },
     ],
   },
   {
@@ -263,38 +453,52 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     shortName: "Reels",
     ratioLabel: "9:16",
     ratio: 9 / 16,
+    referenceFrame: "1080×1920",
+    dataConfidence: "official-guideline",
+    dataSource:
+      "Meta 广告指南：Reels 顶部留 14%（269px）、底部 35%（672px）、左右各 6%（65px），1080×1920 下安全区约 950×979；右侧点赞/评论/分享/更多与底部头像/文案/音频为常见遮挡（第三方实测补充）。",
+    dataSourceUrl: "https://www.storycut.com/tools/instagram-reels-safe-zone",
     color: "#c13584",
-    summary: "竖屏 Reels；右侧点赞/评论/分享/收藏，底部头像/文案/音频与导航。",
-    safeZone: { x: 0.05, y: 0.1, w: 0.74, h: 0.62 },
+    summary: "竖屏 Reels；官方边距：顶部 14%（269px）、底部 35%（672px）、两侧 6%（65px）；右侧互动栏与底部文案区遮挡。",
+    // Safe: x 65/1080=.06, y 269/1920=.14, w 950/1080=.88, h 979/1920=.51
+    safeZone: { x: 0.06, y: 0.14, w: 0.88, h: 0.51 },
     zones: [
       {
         id: "top-bar",
-        label: "顶部 Reels/相机/状态",
-        description: "顶部入口与状态栏。",
+        label: "顶部 Reels/相机/状态（269px）",
+        description: "Meta 官方建议顶部留 14%（269px）：Reels 标题、相机与状态栏。",
         severity: "blocking",
-        rect: { x: 0, y: 0, w: 1, h: 0.08 },
+        rect: { x: 0, y: 0, w: 1, h: 0.14 },
       },
       {
         id: "right-actions",
-        label: "右侧 Like/Comment/Share/Save",
-        description: "右侧竖排互动按钮。",
+        label: "右侧 Like/Comment/Share/Save/More",
+        description: "右侧互动按钮位于下半部（约 45%–80% 高度）。",
         severity: "blocking",
-        rect: { x: 0.82, y: 0.45, w: 0.18, h: 0.39 },
+        rect: { x: 0.86, y: 0.45, w: 0.14, h: 0.35 },
       },
       {
         id: "bottom-info",
-        label: "底部头像/文案/音频",
-        description: "作者、文案与音频信息区。",
+        label: "底部头像/文案/音频/按钮（672px）",
+        description: "Meta 官方建议底部留 35%（672px）：用户名、关注、文案、音频与互动按钮都在底部区域。",
         severity: "blocking",
-        rect: { x: 0.04, y: 0.77, w: 0.78, h: 0.15 },
+        rect: { x: 0, y: 0.65, w: 1, h: 0.35 },
       },
-      {
-        id: "bottom-nav",
-        label: "底部导航栏",
-        description: "Instagram 底部导航栏。",
-        severity: "blocking",
-        rect: { x: 0, y: 0.93, w: 1, h: 0.07 },
-      },
+    ],
+    uiElements: [
+      { id: "reels-title", kind: "pill", x: 0.22, y: 0.038, w: 0.26, h: 0.034, label: "Reels ▾", zoneId: "top-bar" },
+      { id: "reels-camera", kind: "icon", icon: "fullscreen", x: 0.91, y: 0.038, size: 0.06, zoneId: "top-bar" },
+      { id: "reels-like", kind: "icon", icon: "heart", x: 0.92, y: 0.51, size: 0.08, label: "赞", zoneId: "right-actions" },
+      { id: "reels-comment", kind: "icon", icon: "comment", x: 0.92, y: 0.59, size: 0.08, label: "评论", zoneId: "right-actions" },
+      { id: "reels-share", kind: "icon", icon: "share", x: 0.92, y: 0.67, size: 0.078, label: "分享", zoneId: "right-actions" },
+      { id: "reels-save", kind: "icon", icon: "star", x: 0.92, y: 0.745, size: 0.078, label: "收藏", zoneId: "right-actions" },
+      { id: "reels-more", kind: "icon", icon: "more", x: 0.92, y: 0.815, size: 0.06, zoneId: "right-actions" },
+      { id: "reels-avatar", kind: "icon", icon: "avatar", x: 0.1, y: 0.805, size: 0.08, zoneId: "bottom-info" },
+      { id: "reels-caption", kind: "pill", x: 0.4, y: 0.855, w: 0.64, h: 0.042, label: "@用户名 · 文案 / 音频", zoneId: "bottom-info" },
+      { id: "reels-nav-home", kind: "icon", icon: "home", x: 0.14, y: 0.965, size: 0.058, zoneId: "bottom-info" },
+      { id: "reels-nav-search", kind: "icon", icon: "search", x: 0.38, y: 0.965, size: 0.055, zoneId: "bottom-info" },
+      { id: "reels-nav-plus", kind: "icon", icon: "plus", x: 0.62, y: 0.965, size: 0.058, zoneId: "bottom-info" },
+      { id: "reels-nav-user", kind: "icon", icon: "user", x: 0.86, y: 0.965, size: 0.055, zoneId: "bottom-info" },
     ],
   },
 ];
@@ -312,7 +516,8 @@ export function getPlatform(id: string): PlatformProfile {
 export function platformProfilesJson(): string {
   return JSON.stringify(
     {
-      version: 1,
+      version: 2,
+      checkedAt: "2026-12",
       coordinateSpace: "normalized 0..1 inside the target platform frame",
       profiles: PLATFORM_PROFILES,
     },

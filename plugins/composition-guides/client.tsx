@@ -8,6 +8,7 @@ import { Button } from "@chatcut/ui/button";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_PLATFORM_ID,
+  ICON_PATHS,
   PLATFORM_PROFILES,
   getPlatform,
   platformProfilesJson,
@@ -26,7 +27,8 @@ export const inject = [
 ];
 
 type Prefs = {
-  enabled: boolean;
+  configured: boolean;
+  visible: boolean;
   platform: string;
   showZones: boolean;
   showSafe: boolean;
@@ -199,13 +201,16 @@ export function apply(ctx: PluginClientContext) {
     空标题: "选择发布平台，查看安全区与遮挡位置",
     空说明:
       "不同平台的简介、评论、点赞、导航栏会盖住画面不同位置。选一个平台后，Viewer 会叠加裁切范围、安全区和遮挡区，并在悬浮小窗里随时切平台。",
-    关闭参考线: "关闭参考线",
+    隐藏参考线: "隐藏参考线",
+    显示参考线: "显示参考线",
+    已隐藏提示: "参考线已隐藏：插件仍在运行，只是不在 Viewer 上叠加参考线；可随时重新显示。",
     平台: "发布平台",
-    遮挡区: "平台遮挡区",
+    遮挡区: "平台遮挡区 & UI 图标",
     安全区: "安全区",
     三分线: "三分线",
     中心线: "中心线",
     不透明度: "不透明度",
+    UI示意图例: "虚线图标是平台 UI 示意（点赞、评论、收藏、分享、导航栏、进度条等），帮助你直观看到观众刷到时画面会被哪些控件盖住。",
     平台遮挡说明: "平台 UI 遮挡位置（归一化坐标）",
     安全区说明: "保留主要人物/字幕/标题的绿色安全区。",
     碰撞检查: "当前画面碰撞检查",
@@ -229,10 +234,17 @@ export function apply(ctx: PluginClientContext) {
   };
   locale.register("chatcut.composition-guides", { en: zh, zh });
   const t = locale.bind("chatcut.composition-guides");
+  const CONFIDENCE_LABEL: Record<string, string> = {
+    "official-template": "官方模板实测",
+    "official-guideline": "官方指南",
+    "third-party": "第三方实测",
+    derived: "公开资料推导",
+  };
 
   const listeners = new Set<() => void>();
   let prefs: Prefs = {
-    enabled: false,
+    configured: false,
+    visible: false,
     platform: DEFAULT_PLATFORM_ID,
     showZones: true,
     showSafe: true,
@@ -280,7 +292,7 @@ export function apply(ctx: PluginClientContext) {
       null,
     );
 
-    if (!state.enabled || props.width <= 0 || props.height <= 0) return null;
+    if (!state.visible || props.width <= 0 || props.height <= 0) return null;
     const compW = props.width;
     const compH = props.height;
     const crop = cropRectForPlatform(compW, compH, profile);
@@ -438,13 +450,13 @@ export function apply(ctx: PluginClientContext) {
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
-                    padding: "1px 5px",
-                    borderRadius: 4,
-                    backgroundColor: "rgba(15, 23, 42, 0.78)",
+                    padding: "2px 7px",
+                    borderRadius: 5,
+                    backgroundColor: "rgba(15, 23, 42, 0.86)",
                     color: "#fecaca",
-                    fontSize: 10,
-                    lineHeight: "14px",
-                    fontWeight: 600,
+                    fontSize: 13,
+                    lineHeight: "17px",
+                    fontWeight: 700,
                   }}
                 >
                   {zone.label}
@@ -471,13 +483,13 @@ export function apply(ctx: PluginClientContext) {
                 position: "absolute",
                 left: 4,
                 top: 4,
-                padding: "1px 5px",
-                borderRadius: 4,
-                backgroundColor: "rgba(16, 185, 129, 0.9)",
+                padding: "2px 7px",
+                borderRadius: 5,
+                backgroundColor: "rgba(16, 185, 129, 0.92)",
                 color: "#fff",
-                fontSize: 10,
-                lineHeight: "14px",
-                fontWeight: 600,
+                fontSize: 13,
+                lineHeight: "17px",
+                fontWeight: 700,
               }}
             >
               {t("安全区")} · {profile.ratioLabel}
@@ -555,6 +567,100 @@ export function apply(ctx: PluginClientContext) {
           </>
         )}
 
+        {/* Dashed platform UI mock: like/comment/share/nav/controls so creators
+            can immediately picture what viewers see on this platform. */}
+        {state.showZones &&
+          profile.uiElements.map((element) => {
+            if (element.kind === "icon") {
+              const centerX = crop.x + element.x * crop.w;
+              const centerY = crop.y + element.y * crop.h;
+              const widthPct = ((element.size * crop.w) / compW) * 100;
+              return (
+                <div
+                  key={element.id}
+                  style={{
+                    position: "absolute",
+                    left: `${(centerX / compW) * 100}%`,
+                    top: `${(centerY / compH) * 100}%`,
+                    width: `${widthPct}%`,
+                    aspectRatio: "1 / 1",
+                    transform: "translate(-50%, -50%)",
+                    color: "rgba(255,255,255,0.96)",
+                    filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.75))",
+                  }}
+                >
+                  <svg
+                    fill="none"
+                    height="100%"
+                    stroke="currentColor"
+                    strokeDasharray="3 2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                    viewBox="0 0 24 24"
+                    width="100%"
+                  >
+                    <path d={ICON_PATHS[element.icon]} />
+                  </svg>
+                  {element.label && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        left: "50%",
+                        top: "100%",
+                        transform: "translateX(-50%)",
+                        marginTop: 1,
+                        padding: "1px 5px",
+                        borderRadius: 4,
+                        backgroundColor: "rgba(15, 23, 42, 0.78)",
+                        color: "#f8fafc",
+                        fontSize: 12,
+                        lineHeight: "15px",
+                        fontWeight: 600,
+                        whiteSpace: "nowrap",
+                        textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+                      }}
+                    >
+                      {element.label}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+            const left = crop.x + element.x * crop.w - (element.w * crop.w) / 2;
+            const top = crop.y + element.y * crop.h - (element.h * crop.h) / 2;
+            return (
+              <div
+                key={element.id}
+                style={{
+                  position: "absolute",
+                  left: `${(left / compW) * 100}%`,
+                  top: `${(top / compH) * 100}%`,
+                  width: `${((element.w * crop.w) / compW) * 100}%`,
+                  height: `${((element.h * crop.h) / compH) * 100}%`,
+                  border: "1px dashed rgba(255,255,255,0.75)",
+                  borderRadius: 999,
+                  backgroundColor: "rgba(15, 23, 42, 0.38)",
+                  color: "#f8fafc",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  boxSizing: "border-box",
+                  padding: "0 6px",
+                  overflow: "hidden",
+                  whiteSpace: "nowrap",
+                  textOverflow: "ellipsis",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  lineHeight: 1.1,
+                  textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+                }}
+              >
+                {element.label}
+              </div>
+            );
+          })}
+
         {/* Highlight text/caption/MG items that collide with zones or crop */}
         {[...riskItems.entries()].map(([itemId, risk]) => (
           <div
@@ -585,17 +691,17 @@ export function apply(ctx: PluginClientContext) {
             pointerEvents: "auto",
             display: "flex",
             flexDirection: "column",
-            gap: 6,
-            minWidth: 230,
-            maxWidth: 320,
-            padding: "8px 10px",
-            borderRadius: 10,
-            backgroundColor: "rgba(15, 23, 42, 0.9)",
-            border: "1px solid rgba(148, 163, 184, 0.45)",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+            gap: 8,
+            minWidth: 300,
+            maxWidth: 390,
+            padding: "10px 12px",
+            borderRadius: 12,
+            backgroundColor: "rgba(15, 23, 42, 0.94)",
+            border: "1px solid rgba(148, 163, 184, 0.5)",
+            boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
             color: "#f8fafc",
-            fontSize: 11,
-            lineHeight: 1.35,
+            fontSize: 13,
+            lineHeight: 1.4,
             cursor: "default",
             userSelect: "none",
           }}
@@ -609,19 +715,20 @@ export function apply(ctx: PluginClientContext) {
               cursor: "grab",
             }}
           >
-            <span style={{ opacity: 0.6, letterSpacing: -1 }}>⋮⋮</span>
-            <span style={{ fontWeight: 600 }}>{t("悬浮标题")}</span>
+            <span style={{ opacity: 0.65, letterSpacing: -1, fontSize: 16 }}>⋮⋮</span>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>{t("悬浮标题")}</span>
             <span
               style={{
                 marginLeft: "auto",
-                padding: "1px 6px",
+                padding: "2px 8px",
                 borderRadius: 999,
                 backgroundColor:
                   warnings.length > 0
-                    ? "rgba(239, 68, 68, 0.28)"
-                    : "rgba(16, 185, 129, 0.25)",
+                    ? "rgba(239, 68, 68, 0.32)"
+                    : "rgba(16, 185, 129, 0.28)",
                 color: warnings.length > 0 ? "#fecaca" : "#a7f3d0",
-                fontSize: 10,
+                fontSize: 12,
+                fontWeight: 600,
                 whiteSpace: "nowrap",
               }}
             >
@@ -630,22 +737,24 @@ export function apply(ctx: PluginClientContext) {
                 : `✓ ${t("无碰撞短")}`}
             </span>
             <button
-              aria-label={t("关闭参考线")}
+              aria-label={t("隐藏参考线")}
+              title={`${t("隐藏参考线")}（插件仍在运行）`}
               onClick={() =>
-                persistPrefs({ ...state, enabled: false })
+                persistPrefs({ ...state, visible: false })
               }
               style={{
-                border: "none",
-                background: "transparent",
-                color: "#cbd5e1",
+                border: "1px solid rgba(148,163,184,0.4)",
+                borderRadius: 6,
+                background: "rgba(30,41,59,0.8)",
+                color: "#e2e8f0",
                 cursor: "pointer",
-                fontSize: 14,
-                lineHeight: "14px",
-                padding: "0 2px",
+                fontSize: 12,
+                lineHeight: "18px",
+                padding: "1px 7px",
               }}
               type="button"
             >
-              ×
+              − {t("隐藏参考线").replace("参考线", "")}
             </button>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -658,13 +767,13 @@ export function apply(ctx: PluginClientContext) {
               style={{
                 flex: 1,
                 minWidth: 0,
-                height: 26,
-                borderRadius: 6,
-                border: "1px solid rgba(148, 163, 184, 0.45)",
-                backgroundColor: "rgba(30, 41, 59, 0.95)",
+                height: 34,
+                borderRadius: 7,
+                border: "1px solid rgba(148, 163, 184, 0.5)",
+                backgroundColor: "rgba(30, 41, 59, 0.98)",
                 color: "#f8fafc",
-                fontSize: 11,
-                padding: "0 6px",
+                fontSize: 13,
+                padding: "0 8px",
               }}
             >
               {PLATFORM_PROFILES.map((item) => (
@@ -675,17 +784,18 @@ export function apply(ctx: PluginClientContext) {
             </select>
             <span
               style={{
-                padding: "2px 6px",
-                borderRadius: 6,
-                backgroundColor: "rgba(255,255,255,0.12)",
-                fontWeight: 600,
+                padding: "3px 8px",
+                borderRadius: 7,
+                backgroundColor: "rgba(255,255,255,0.14)",
+                fontWeight: 700,
+                fontSize: 13,
                 whiteSpace: "nowrap",
               }}
             >
               {profile.ratioLabel}
             </span>
           </div>
-          <div style={{ opacity: 0.78, fontSize: 10 }}>
+          <div style={{ opacity: 0.86, fontSize: 12, lineHeight: 1.45 }}>
             {profile.summary}
           </div>
         </div>
@@ -784,7 +894,7 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    if (!state.enabled) {
+    if (!state.configured) {
       return (
         <div className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center overflow-y-auto p-5">
           <div className="border-divider bg-surface-overlay w-full max-w-xl space-y-4 rounded-xl border p-5">
@@ -806,7 +916,8 @@ export function apply(ctx: PluginClientContext) {
                     void update({
                       ...state,
                       platform: item.id,
-                      enabled: true,
+                      configured: true,
+                      visible: true,
                     })
                   }
                   type="button"
@@ -841,11 +952,11 @@ export function apply(ctx: PluginClientContext) {
             <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
           </div>
           <Button
-            onClick={() => void update({ ...state, enabled: false })}
+            onClick={() => void update({ ...state, visible: !state.visible })}
             size="compact"
-            variant="ghost"
+            variant={state.visible ? "ghost" : "default"}
           >
-            {t("关闭参考线")}
+            {state.visible ? t("隐藏参考线") : t("显示参考线")}
           </Button>
         </div>
 
@@ -858,6 +969,12 @@ export function apply(ctx: PluginClientContext) {
             }
           >
             {error ?? note}
+          </div>
+        )}
+
+        {!state.visible && (
+          <div className="border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-2 text-[11px] leading-relaxed">
+            {t("已隐藏提示")}
           </div>
         )}
 
@@ -889,11 +1006,17 @@ export function apply(ctx: PluginClientContext) {
         <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium">
-              {profile.name} · {profile.ratioLabel}
+              {profile.name} · {profile.ratioLabel} · {profile.referenceFrame}
+            </span>
+            <span className="text-text-tertiary rounded bg-surface-elevated px-1.5 py-0.5 text-[10px]">
+              {CONFIDENCE_LABEL[profile.dataConfidence] ?? profile.dataConfidence}
             </span>
             <span className="text-text-tertiary text-[11px]">
               {profile.summary}
             </span>
+          </div>
+          <div className="text-text-tertiary text-[11px] leading-relaxed">
+            数据口径：{profile.dataSource}
           </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-2 text-xs">
             <label className="flex cursor-pointer items-center gap-1.5">
@@ -953,6 +1076,10 @@ export function apply(ctx: PluginClientContext) {
               />
             </label>
           </div>
+        </div>
+
+        <div className="border-divider bg-surface-overlay text-text-tertiary rounded-lg border p-2.5 text-[11px] leading-relaxed">
+          {t("UI示意图例")}
         </div>
 
         <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">

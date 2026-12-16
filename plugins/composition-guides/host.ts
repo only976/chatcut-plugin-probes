@@ -11,7 +11,8 @@ const PLATFORM_IDS = PLATFORM_PROFILES.map((platform) => platform.id);
 const platformSchema = z.enum(PLATFORM_IDS as [string, ...string[]]);
 
 const prefsSchema = z.object({
-  enabled: z.boolean(),
+  configured: z.boolean(),
+  visible: z.boolean(),
   platform: platformSchema,
   showZones: z.boolean(),
   showSafe: z.boolean(),
@@ -23,7 +24,9 @@ const prefsSchema = z.object({
 // Permissive stored schema keeps older records (from the 4-aspect version)
 // readable when storageDomain validates existing rows on open.
 const storedPrefsSchema = z.object({
-  enabled: z.boolean(),
+  configured: z.boolean().optional(),
+  visible: z.boolean().optional(),
+  enabled: z.boolean().optional(),
   platform: z.string().optional(),
   preset: z.string().optional(),
   showZones: z.boolean().optional(),
@@ -42,7 +45,8 @@ const spec = defineDomain({
 type Prefs = z.infer<typeof prefsSchema>;
 
 const DEFAULT_PREFS: Prefs = {
-  enabled: false,
+  configured: false,
+  visible: false,
   platform: DEFAULT_PLATFORM_ID,
   showZones: true,
   showSafe: true,
@@ -63,8 +67,10 @@ function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Pre
   if (!PLATFORM_IDS.includes(platform)) {
     platform = legacyMap[raw.preset ?? ""] ?? DEFAULT_PLATFORM_ID;
   }
+  const legacyEnabled = raw.enabled ?? false;
   return {
-    enabled: Boolean(raw.enabled),
+    configured: raw.configured ?? legacyEnabled,
+    visible: raw.visible ?? legacyEnabled,
     platform,
     showZones: raw.showZones ?? true,
     showSafe: raw.showSafe ?? true,
@@ -98,7 +104,8 @@ export class CompositionGuidesService extends TypertRemoteService {
 
   @Remote async loadPrefs(): Promise<{
     prefs: {
-      enabled: boolean;
+      configured: boolean;
+      visible: boolean;
       platform: string;
       showZones: boolean;
       showSafe: boolean;
@@ -118,7 +125,8 @@ export class CompositionGuidesService extends TypertRemoteService {
 
   @Remote async savePrefs(input: {
     prefs: {
-      enabled: boolean;
+      configured: boolean;
+      visible: boolean;
       platform: string;
       showZones: boolean;
       showSafe: boolean;
@@ -128,7 +136,8 @@ export class CompositionGuidesService extends TypertRemoteService {
     };
   }): Promise<{
     prefs: {
-      enabled: boolean;
+      configured: boolean;
+      visible: boolean;
       platform: string;
       showZones: boolean;
       showSafe: boolean;
