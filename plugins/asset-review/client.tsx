@@ -6,8 +6,6 @@ import type {
   SelectionTarget,
   TimelineItemOverlayProps,
 } from "@chatcut/plugin";
-import { Button } from "@chatcut/ui/button";
-import { Input } from "@chatcut/ui/input";
 import {
   useEffect,
   useMemo,
@@ -190,8 +188,20 @@ function makeAssetPreviewModel(
   const base =
     snapshot.timelines[snapshot.state.timelineId] ??
     Object.values(snapshot.timelines)[0];
-  const compWidth = Number(base?.compositionWidth) || 1920;
-  const compHeight = Number(base?.compositionHeight) || 1080;
+  const baseCompWidth = Number(base?.compositionWidth) || 1920;
+  const baseCompHeight = Number(base?.compositionHeight) || 1080;
+  const rawWidth = Number(asset.width) || 0;
+  const rawHeight = Number(asset.height) || 0;
+  let compWidth = baseCompWidth;
+  let compHeight = baseCompHeight;
+  if (asset.type === "video" && rawWidth > 0 && rawHeight > 0) {
+    // Match the preview composition to the clip's own aspect ratio so the
+    // stage shows the full frame without letterboxing and annotation pins map
+    // 1:1 onto the visible picture. Keep coordinates bounded to ~1920.
+    const fit = Math.min(1, 1920 / rawWidth, 1920 / rawHeight);
+    compWidth = Math.max(1, Math.round(rawWidth * fit));
+    compHeight = Math.max(1, Math.round(rawHeight * fit));
+  }
   const durationFrames = assetFrames(asset as AssetLike, fps);
 
   let model: MemoryProjectModel;
@@ -208,11 +218,8 @@ function makeAssetPreviewModel(
 
   if (asset.type === "video") {
     const videoId = `${timelineId}:video`;
-    const sourceWidth = Number(asset.width) || compWidth;
-    const sourceHeight = Number(asset.height) || compHeight;
-    const scale = Math.min(compWidth / sourceWidth, compHeight / sourceHeight);
-    const displayWidth = sourceWidth * scale;
-    const displayHeight = sourceHeight * scale;
+    const displayWidth = compWidth;
+    const displayHeight = compHeight;
     const videoItem = {
       assetId: asset.id,
       composite: {
@@ -232,9 +239,9 @@ function makeAssetPreviewModel(
       transform: {
         enabled: true,
         height: displayHeight,
-        left: (compWidth - displayWidth) / 2,
+        left: 0,
         rotation: 0,
-        top: (compHeight - displayHeight) / 2,
+        top: 0,
         width: displayWidth,
       },
       type: "video",
@@ -317,6 +324,124 @@ function makeAssetPreviewModel(
   };
   return model;
 }
+
+
+const ASSET_REVIEW_CSS = `
+.ar-root { position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
+.ar-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; flex-wrap: wrap; }
+.ar-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); }
+.ar-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ar-count { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--divider); background: var(--surface-raised); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+.ar-count.is-open { color: #b45309; background: color-mix(in oklab, #f59e0b 12%, var(--surface-raised)); border-color: color-mix(in oklab, #f59e0b 30%, transparent); }
+.ar-count.is-done { color: #047857; background: color-mix(in oklab, #10b981 11%, var(--surface-raised)); border-color: color-mix(in oklab, #10b981 26%, transparent); }
+.ar-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--divider); background: var(--surface-raised); color: var(--text-secondary); font: inherit; font-size: 11px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+.ar-btn:hover:not(:disabled) { color: var(--text-primary); border-color: var(--divider-strong); background: var(--surface-overlay); }
+.ar-btn:disabled { opacity: 0.42; cursor: default; }
+.ar-btn.is-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground, #ffffff); }
+.ar-btn.is-primary:hover:not(:disabled) { background: var(--primary); color: var(--primary-foreground, #ffffff); filter: brightness(0.95); }
+.ar-btn.is-active { background: color-mix(in oklab, var(--primary) 12%, var(--surface-raised)); border-color: color-mix(in oklab, var(--primary) 46%, transparent); color: var(--text-primary); }
+.ar-btn.is-ghost { background: transparent; border-color: transparent; }
+.ar-btn.is-ghost:hover:not(:disabled) { background: var(--surface-overlay); border-color: var(--divider); }
+.ar-btn.is-danger:hover:not(:disabled) { color: #dc2626; border-color: color-mix(in oklab, #ef4444 35%, transparent); background: color-mix(in oklab, #ef4444 8%, transparent); }
+.ar-btn.is-icon { width: 26px; padding: 0; font-size: 13px; }
+.ar-aibar { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 9px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface-raised); font-size: 11px; color: var(--text-secondary); }
+.ar-aibar-text { flex: 1 1 220px; min-width: 0; line-height: 1.45; }
+.ar-select { height: 26px; max-width: 170px; border: 1px solid var(--divider); border-radius: 6px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 11px; padding: 0 6px; }
+.ar-toast { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 60; max-width: 86%; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--divider); background: var(--surface-overlay); color: var(--text-secondary); font-size: 11px; line-height: 1.45; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); pointer-events: none; text-align: center; }
+.ar-toast.is-error { border-color: color-mix(in oklab, #ef4444 35%, transparent); background: color-mix(in oklab, #ef4444 10%, var(--surface-overlay)); color: #dc2626; }
+.ar-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 212px minmax(0, 1fr) 322px; gap: 10px; overflow: hidden; }
+.ar-grid-two { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; overflow: hidden; }
+.ar-two, .ar-compact { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.ar-center { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ar-compact .ar-center { flex: 0 0 auto; } .ar-compact .ar-comments { flex: 1 1 0; min-height: 150px; }
+.ar-assets, .ar-comments, .ar-viewer { border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); overflow: hidden; }
+.ar-assets { min-height: 0; display: flex; flex-direction: column; }
+.ar-pane-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--divider); font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+.ar-pane-count { font-weight: 500; font-size: 10.5px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.ar-assets-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.ar-strip { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 4px; }
+.ar-strip .ar-asset { flex: 0 0 124px; width: 124px; padding: 4px; }
+.ar-asset { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; }
+.ar-asset:hover { background: var(--surface-overlay); }
+.ar-asset.is-active { background: color-mix(in oklab, var(--primary) 9%, var(--surface-overlay)); border-color: color-mix(in oklab, var(--primary) 46%, transparent); }
+.ar-asset-thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: var(--surface-base); border: 1px solid var(--divider); display: flex; align-items: center; justify-content: center; color: var(--text-tertiary); font-size: 13px; }
+.ar-asset-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ar-asset-badge { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #f59e0b; color: #1c1917; font-size: 9.5px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+.ar-asset-dur { position: absolute; right: 4px; bottom: 4px; padding: 1px 4px; border-radius: 4px; background: rgba(10, 10, 12, 0.74); color: #ffffff; font-size: 9px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.ar-asset-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 0 1px 1px; }
+.ar-asset-name { font-size: 11px; font-weight: 500; line-height: 1.35; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ar-asset-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; font-size: 9.5px; color: var(--text-tertiary); white-space: nowrap; }
+.ar-status { display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 999px; font-size: 9px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.ar-status.is-open { background: color-mix(in oklab, #f59e0b 16%, transparent); color: #b45309; }
+.ar-status.is-done { background: color-mix(in oklab, #10b981 14%, transparent); color: #047857; }
+.ar-status.is-idle { background: var(--surface-base); color: var(--text-tertiary); font-weight: 500; }
+.ar-viewer { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ar-compact .ar-viewer { flex: 0 0 auto; }
+.ar-viewer-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 6px 10px; border-bottom: 1px solid var(--divider); }
+.ar-file { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ar-file-name { font-size: 12px; font-weight: 600; line-height: 1.3; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-file-meta { font-size: 10px; line-height: 1.3; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-file-right { flex: 0 0 auto; font-size: 10.5px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ar-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #0b0c0e; }
+.ar-canvas { position: relative; flex: 0 0 auto; overflow: hidden; background: #000000; }
+.ar-audio-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.55); font-size: 12px; pointer-events: none; }
+.ar-empty { padding: 0 16px; text-align: center; color: var(--text-tertiary); font-size: 12px; line-height: 1.6; }
+.ar-pin { position: absolute; z-index: 5; width: 22px; height: 22px; padding: 0; transform: translate(-50%, -50%); border-radius: 999px; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; font: inherit; font-size: 10px; font-weight: 700; line-height: 1; color: #111111; cursor: pointer; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+.ar-pin.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; }
+.ar-pin.is-pending { pointer-events: none; border-width: 2px; background: #3b82f6; color: #ffffff; }
+.ar-pin-layer { position: absolute; inset: 0; z-index: 20; cursor: crosshair; }
+.ar-stage-hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; padding: 3px 9px; border-radius: 6px; background: rgba(0, 0, 0, 0.78); color: #ffffff; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.ar-transport { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 9px; border-top: 1px solid var(--divider); background: var(--surface-raised); }
+.ar-transport-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ar-transport-spacer { flex: 1 1 auto; }
+.ar-tc { margin-left: 4px; font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ar-tc strong { color: var(--text-primary); font-weight: 600; }
+.ar-scrubber { position: relative; height: 20px; cursor: pointer; touch-action: none; user-select: none; }
+.ar-scrubber-track { position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 999px; background: var(--surface-base); }
+.ar-scrubber-fill { position: absolute; left: 0; top: 0; height: 100%; border-radius: 999px; background: color-mix(in oklab, var(--text-primary) 34%, transparent); pointer-events: none; }
+.ar-scrubber-head { position: absolute; top: 4px; width: 2px; height: 12px; border-radius: 1px; transform: translateX(-50%); background: var(--text-primary); pointer-events: none; z-index: 2; }
+.ar-scrubber-note { position: absolute; top: 3px; width: 5px; height: 14px; padding: 0; transform: translateX(-50%); border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.9); cursor: pointer; z-index: 3; }
+.ar-scrubber-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 4; }
+.ar-comments { min-height: 0; display: flex; flex-direction: column; }
+.ar-comments-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-bottom: 1px solid var(--divider); }
+.ar-comments-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ar-comments-title { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.ar-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; background: var(--surface-base); }
+.ar-seg button { border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: 10px; line-height: 1; padding: 4px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.ar-seg button:hover { color: var(--text-primary); }
+.ar-seg button.is-active { background: var(--surface-overlay); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); }
+.ar-search { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--divider); border-radius: 6px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 11px; outline: none; box-sizing: border-box; }
+.ar-search:focus { border-color: var(--divider-strong); }
+.ar-search::placeholder { color: var(--text-tertiary); }
+.ar-comments-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 7px; display: flex; flex-direction: column; gap: 6px; }
+.ar-empty-list { border: 1px dashed var(--divider); border-radius: 8px; padding: 18px 12px; text-align: center; color: var(--text-tertiary); font-size: 11px; line-height: 1.6; }
+.ar-note { display: flex; flex-direction: column; gap: 5px; padding: 8px 9px; border: 1px solid var(--divider); border-left: 3px solid #f59e0b; border-radius: 8px; background: var(--surface-overlay); cursor: pointer; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.ar-note:hover { border-color: var(--divider-strong); border-left-color: #f59e0b; }
+.ar-note.is-resolved { border-left-color: #10b981; }
+.ar-note.is-resolved:hover { border-left-color: #10b981; }
+.ar-note.is-active { border-color: color-mix(in oklab, var(--primary) 55%, transparent); border-left-color: var(--primary); box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 24%, transparent); }
+.ar-note-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ar-num { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 17px; padding: 0 4px; border-radius: 5px; background: var(--surface-base); color: var(--text-secondary); font-size: 9.5px; font-weight: 700; line-height: 1; }
+.ar-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 5px; border: 0; border-radius: 5px; background: var(--surface-base); color: var(--text-secondary); font: inherit; font-size: 9.5px; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; }
+button.ar-chip { cursor: pointer; }
+button.ar-chip:hover { background: var(--surface-overlay); color: var(--text-primary); }
+.ar-note-status { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.ar-note-status.is-open { color: #b45309; }
+.ar-note-status.is-resolved { color: #047857; }
+.ar-note-text { font-size: 12px; line-height: 1.55; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ar-note-actions { display: flex; align-items: center; gap: 4px; }
+.ar-spacer { flex: 1 1 auto; }
+.ar-note-actions .ar-btn { height: 22px; padding: 0 7px; font-size: 10px; border-radius: 5px; }
+.ar-composer { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px 9px; border-top: 1px solid var(--divider); background: var(--surface-raised); }
+.ar-input { width: 100%; min-height: 52px; max-height: 108px; resize: vertical; padding: 7px 8px; border: 1px solid var(--divider); border-radius: 8px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 12px; line-height: 1.5; outline: none; box-sizing: border-box; }
+.ar-input:focus { border-color: var(--divider-strong); }
+.ar-input::placeholder { color: var(--text-tertiary); }
+.ar-composer-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ar-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.ar-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ar-frame-hint { min-width: 0; font-size: 10px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ar-shortcuts { flex: 0 0 auto; text-align: center; font-size: 10px; color: var(--text-tertiary); }
+`;
 
 export function apply(ctx: PluginClientContext) {
   const { locale, playback, project, remote, selection, sessions, slots } = ctx;
@@ -429,6 +554,8 @@ export function apply(ctx: PluginClientContext) {
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [panelSize, setPanelSize] = useState({ width: 0, height: 0 });
+    const [stageNode, setStageNode] = useState<HTMLDivElement | null>(null);
+    const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
     const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
     const [general, setGeneral] = useState(false);
     const [pinMode, setPinMode] = useState(false);
@@ -469,6 +596,23 @@ export function apply(ctx: PluginClientContext) {
       observer.observe(el);
       return () => observer.disconnect();
     }, []);
+
+    useEffect(() => {
+      if (!stageNode) return;
+      const sync = () => {
+        const rect = stageNode.getBoundingClientRect();
+        setStageBox((prev) =>
+          Math.abs(prev.width - rect.width) < 1 &&
+          Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
+      };
+      sync();
+      const observer = new ResizeObserver(sync);
+      observer.observe(stageNode);
+      return () => observer.disconnect();
+    }, [stageNode]);
 
     const mediaAssets = useMemo(
       () =>
@@ -676,29 +820,36 @@ export function apply(ctx: PluginClientContext) {
     );
     const panelWidth = panelSize.width;
     const panelHeight = panelSize.height;
-    const threeCol = panelWidth >= 900 && panelHeight >= 440;
-    const twoCol = !threeCol && panelWidth >= 620 && panelHeight >= 400;
-    const compact = !threeCol && !twoCol;
+    const wide = panelWidth >= 920 && panelHeight >= 460;
+    const twoCol = !wide && panelWidth >= 680 && panelHeight >= 420;
+    const compact = !wide && !twoCol;
     const baseTimeline =
       (snap.timelines as Record<string, { compositionWidth?: number; compositionHeight?: number } | undefined>)[
         snap.state.timelineId
       ] ?? Object.values(snap.timelines ?? {})[0];
-    const compWidth = Number(baseTimeline?.compositionWidth) || 1920;
-    const compHeight = Number(baseTimeline?.compositionHeight) || 1080;
-    const compRatio = compWidth / compHeight;
-    const innerWidth = Math.max(160, panelWidth - 16);
-    const innerHeight = Math.max(200, panelHeight - 16);
-    const viewerWidth = threeCol
-      ? Math.max(180, innerWidth - 170 - 280 - 20)
-      : twoCol
-        ? Math.max(180, innerWidth - 260 - 10)
-        : innerWidth;
-    const maxStageByHeight = compact
-      ? Math.max(104, innerHeight * 0.27)
-      : innerHeight - 70;
-    const stageHeight = Math.round(
-      Math.max(104, Math.min(viewerWidth / compRatio, maxStageByHeight, 420)),
+    const baseCompWidth = Number(baseTimeline?.compositionWidth) || 1920;
+    const baseCompHeight = Number(baseTimeline?.compositionHeight) || 1080;
+    const sourceWidth = Number(activeAsset?.width) || 0;
+    const sourceHeight = Number(activeAsset?.height) || 0;
+    const isVideoAsset =
+      activeAsset?.type === "video" && sourceWidth > 0 && sourceHeight > 0;
+    const compWidth = isVideoAsset ? sourceWidth : baseCompWidth;
+    const compHeight = isVideoAsset ? sourceHeight : baseCompHeight;
+    const compRatio = compWidth / Math.max(1, compHeight);
+    const compactStageHeight = Math.round(
+      Math.max(
+        120,
+        Math.min(
+          Math.max(160, panelWidth - 22) / compRatio,
+          Math.max(120, panelHeight * 0.32),
+        ),
+      ),
     );
+    const canvasWidth =
+      stageBox.width > 1 && stageBox.height > 1
+        ? Math.max(1, Math.min(stageBox.width, stageBox.height * compRatio))
+        : 0;
+    const canvasHeight = canvasWidth > 0 ? canvasWidth / compRatio : 0;
 
     function seekPreview(frame: number) {
       const safe = Math.max(0, Math.min(currentFrames - 1, frame));
@@ -984,374 +1135,343 @@ export function apply(ctx: PluginClientContext) {
 
     const scrubPercent =
       (previewFrame / Math.max(1, currentFrames - 1)) * 100;
+    const showShortcuts = panelHeight >= 660 || wide || twoCol;
+    const stageStyle = compact
+      ? { flex: "0 0 auto", height: compactStageHeight }
+      : undefined;
 
-    const renderAssetCard = (asset: AssetLike, vertical: boolean) => {
+    const renderAssetCard = (asset: AssetLike, layout: "rail" | "strip") => {
       const open = openReviewCount(snap, asset.id);
       const total = allItems.filter((item) => item.assetId === asset.id).length;
       const active = asset.id === activeAssetId;
       const thumb = thumbs[asset.id];
-      const meta = [
-        TYPE_LABEL[String(asset.type)] ?? asset.type,
-        asset.duration ? formatSeconds(Number(asset.duration)) : null,
+      const typeLabel = TYPE_LABEL[String(asset.type)] ?? asset.type ?? "";
+      const duration = asset.duration ? formatSeconds(Number(asset.duration)) : "";
+      const status =
         open > 0
-          ? `${t("待处理")} ${open}`
+          ? { cls: "is-open", label: `${t("待处理")} ${open}` }
           : total > 0
-            ? t("已清")
-            : t("未审"),
-      ]
-        .filter(Boolean)
-        .join(" · ");
+            ? { cls: "is-done", label: t("已清") }
+            : { cls: "is-idle", label: t("未审") };
       return (
         <button
-          className={
-            active
-              ? `border-primary bg-surface-overlay rounded-md border text-left ${vertical ? "p-1.5" : "p-1"}`
-              : `border-divider hover:bg-surface-overlay rounded-md border text-left ${vertical ? "p-1.5" : "p-1"}`
-          }
+          aria-pressed={active}
+          className={`ar-asset ${active ? "is-active" : ""}`}
           key={asset.id}
           onClick={() => setManualAssetId(asset.id)}
-          title={assetLabel(asset)}
+          title={`${assetLabel(asset)} · ${typeLabel}${duration ? ` · ${duration}` : ""} · ${status.label}`}
           type="button"
         >
-          {vertical ? (
-            <div className="flex items-center gap-2">
-              <div className="bg-surface-elevated text-text-tertiary relative flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded text-[11px]">
-                {thumb ? (
-                  <img
-                    alt=""
-                    className="h-full w-full object-cover"
-                    src={`data:image/png;base64,${thumb}`}
-                  />
-                ) : (
-                  <span>{asset.type === "audio" ? "♪" : "…"}</span>
-                )}
-                {open > 0 && (
-                  <span
-                    className="absolute top-0.5 right-0.5 rounded px-1 text-[9px] leading-3 font-bold text-black"
-                    style={{ backgroundColor: "#f59e0b" }}
-                  >
-                    {open}
-                  </span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-text-primary truncate text-xs font-medium">
-                  {assetLabel(asset)}
-                </div>
-                <div className="text-text-tertiary truncate text-[10px]">
-                  {meta}
-                </div>
-              </div>
+          <div className="ar-asset-thumb">
+            {thumb ? (
+              <img alt="" src={`data:image/png;base64,${thumb}`} />
+            ) : (
+              <span>{asset.type === "audio" ? "♪" : "▶"}</span>
+            )}
+            {open > 0 ? <span className="ar-asset-badge">{open}</span> : null}
+            {duration ? <span className="ar-asset-dur">{duration}</span> : null}
+          </div>
+          <div className="ar-asset-body">
+            <div className="ar-asset-name">{assetLabel(asset)}</div>
+            <div className="ar-asset-meta">
+              <span>{typeLabel}</span>
+              <span className={`ar-status ${status.cls}`}>{status.label}</span>
             </div>
-          ) : (
-            <div className={compact ? "w-[104px]" : "w-[112px]"}>
-              <div
-                className={`bg-surface-elevated text-text-tertiary relative flex w-full items-center justify-center overflow-hidden rounded text-[11px] ${compact ? "h-8" : "h-9"}`}
-              >
-                {thumb ? (
-                  <img
-                    alt=""
-                    className="h-full w-full object-cover"
-                    src={`data:image/png;base64,${thumb}`}
-                  />
-                ) : (
-                  <span>{asset.type === "audio" ? "♪" : "…"}</span>
-                )}
-                {open > 0 && (
-                  <span
-                    className="absolute top-0.5 right-0.5 rounded px-1 text-[9px] leading-3 font-bold text-black"
-                    style={{ backgroundColor: "#f59e0b" }}
-                  >
-                    {open}
-                  </span>
-                )}
-              </div>
-              <div className="text-text-primary mt-0.5 truncate text-[10px] font-medium">
-                {assetLabel(asset)}
-              </div>
-              {!compact && (
-                <div className="text-text-tertiary truncate text-[9px]">
-                  {meta}
-                </div>
-              )}
-            </div>
-          )}
+          </div>
         </button>
       );
     };
 
-    const renderViewer = () => (
-      <div className="border-divider bg-surface-overlay flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border">
-        {!compact && (
-          <div className="border-divider flex items-center justify-between gap-2 border-b px-2 py-1">
-            <div className="min-w-0 truncate text-xs font-medium">
-              {assetLabel(activeAsset)}
+    const renderViewer = () => {
+      const assetMeta = activeAsset
+        ? [
+            TYPE_LABEL[String(activeAsset.type)] ?? activeAsset.type,
+            activeAsset.duration
+              ? formatSeconds(Number(activeAsset.duration))
+              : null,
+            activeAsset.width && activeAsset.height
+              ? `${activeAsset.width}×${activeAsset.height}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : "";
+      return (
+        <div className="ar-viewer">
+          <div className="ar-viewer-head">
+            <div className="ar-file">
+              <div className="ar-file-name">
+                {activeAsset ? assetLabel(activeAsset) : "未选择素材"}
+              </div>
+              {assetMeta || sourceLabel ? (
+                <div className="ar-file-meta">
+                  {assetMeta}
+                  {assetMeta && sourceLabel ? " · " : ""}
+                  {sourceLabel}
+                </div>
+              ) : null}
             </div>
-            <div className="text-text-tertiary shrink-0 text-[11px] tabular-nums">
-              {sourceLabel ? `${sourceLabel} · ` : ""}
-              {formatSourceTimecode(previewFrame, fps)} · {previewFrame}/
-              {Math.max(0, currentFrames - 1)}
-              {t("帧")}
+            <div className="ar-file-right">
+              {canPreview
+                ? `${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}/${Math.max(0, currentFrames - 1)} 帧`
+                : ""}
             </div>
           </div>
-        )}
-        <div
-          className="relative w-full shrink-0 bg-black"
-          style={{ height: stageHeight }}
-        >
-          {previewModel ? (
-            <Player
-              className="h-full w-full"
-              key={activeAssetId}
-              model={previewModel}
-              ref={playerRef}
-            />
-          ) : (
-            <div className="text-text-tertiary flex h-full items-center justify-center px-4 text-center text-xs">
-              {activeAsset
-                ? t("无法预览")
-                : "请选择上方视频或音频素材开始审阅"}
-            </div>
-          )}
-          {activeAsset?.type === "audio" && (
-            <div className="text-text-tertiary pointer-events-none absolute inset-0 flex items-center justify-center text-xs">
-              ♪ {t("音频素材")}
-            </div>
-          )}
-          {canPreview &&
-            pinsAtFrame.map((note) => (
+          <div className="ar-stage" ref={setStageNode} style={stageStyle}>
+            {previewModel && canvasWidth > 0 ? (
+              <div
+                className="ar-canvas"
+                style={{ width: canvasWidth, height: canvasHeight }}
+              >
+                <Player
+                  className="h-full w-full"
+                  key={activeAssetId}
+                  model={previewModel}
+                  ref={playerRef}
+                />
+                {activeAsset?.type === "audio" ? (
+                  <div className="ar-audio-overlay">♪ {t("音频素材")}</div>
+                ) : null}
+                {canPreview &&
+                  pinsAtFrame.map((note) => {
+                    const active = selectedNoteId === note.markerId;
+                    return (
+                      <button
+                        aria-label={`${noteNumber.get(note.markerId) ?? ""} ${note.text}`}
+                        className={`ar-pin ${active ? "is-active" : ""}`}
+                        key={note.markerId}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          selectNote(note, false);
+                        }}
+                        style={{
+                          left: `${(note.pin?.x ?? 0.5) * 100}%`,
+                          top: `${(note.pin?.y ?? 0.5) * 100}%`,
+                          backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
+                        }}
+                        title={`${note.resolved ? t("已处理") : t("待处理")} · ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
+                        type="button"
+                      >
+                        {noteNumber.get(note.markerId)}
+                      </button>
+                    );
+                  })}
+                {pendingPin ? (
+                  <div
+                    className="ar-pin is-pending"
+                    style={{
+                      left: `${pendingPin.x * 100}%`,
+                      top: `${pendingPin.y * 100}%`,
+                    }}
+                  >
+                    +
+                  </div>
+                ) : null}
+                {pinMode && !general && canPreview ? (
+                  <div
+                    className="ar-pin-layer"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const x = Math.max(
+                        0,
+                        Math.min(1, (event.clientX - rect.left) / rect.width),
+                      );
+                      const y = Math.max(
+                        0,
+                        Math.min(1, (event.clientY - rect.top) / rect.height),
+                      );
+                      setPendingPin({
+                        x: Math.round(x * 1000) / 1000,
+                        y: Math.round(y * 1000) / 1000,
+                      });
+                      setPinMode(false);
+                      setTimeout(() => composerRef.current?.focus(), 0);
+                    }}
+                    title={t("点击画面选择位置")}
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <div className="ar-empty">
+                {activeAsset
+                  ? t("无法预览")
+                  : "请选择上方视频或音频素材开始审阅"}
+              </div>
+            )}
+            {pinMode && !general && canPreview ? (
+              <div className="ar-stage-hint">
+                ◎ {t("点击画面选择位置")}
+              </div>
+            ) : null}
+          </div>
+          <div className="ar-transport">
+            <div className="ar-transport-row">
               <button
-                aria-label={`${noteNumber.get(note.markerId) ?? ""} ${note.text}`}
-                className="absolute z-10 flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white px-1 text-[10px] font-bold text-black shadow"
-                key={note.markerId}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  selectNote(note, false);
-                }}
-                style={{
-                  left: `${(note.pin?.x ?? 0.5) * 100}%`,
-                  top: `${(note.pin?.y ?? 0.5) * 100}%`,
-                  backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
-                  outline:
-                    selectedNoteId === note.markerId
-                      ? "2px solid rgba(255,255,255,0.9)"
-                      : "none",
-                }}
-                title={`${note.resolved ? t("已处理") : t("待处理")} · ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
+                className="ar-btn is-primary"
+                disabled={!canPreview}
+                onClick={togglePlay}
                 type="button"
               >
-                {noteNumber.get(note.markerId)}
+                {playerState.playing ? `❚❚ ${t("暂停")}` : `▶ ${t("播放")}`}
               </button>
-            ))}
-          {pendingPin && (
-            <div
-              className="pointer-events-none absolute z-10 flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white px-1 text-[10px] font-bold text-black shadow"
-              style={{
-                left: `${pendingPin.x * 100}%`,
-                top: `${pendingPin.y * 100}%`,
-                backgroundColor: "#3b82f6",
-              }}
-            >
-              +
+              <button
+                aria-label={t("上一帧")}
+                className="ar-btn is-icon"
+                disabled={!canPreview}
+                onClick={() => seekPreview(previewFrame - 1)}
+                title={t("上一帧")}
+                type="button"
+              >
+                ‹
+              </button>
+              <button
+                aria-label={t("下一帧")}
+                className="ar-btn is-icon"
+                disabled={!canPreview}
+                onClick={() => seekPreview(previewFrame + 1)}
+                title={t("下一帧")}
+                type="button"
+              >
+                ›
+              </button>
+              <span className="ar-tc">
+                <strong>{formatSourceTimecode(previewFrame, fps)}</strong> /{" "}
+                {formatSourceTimecode(Math.max(0, currentFrames - 1), fps)}
+              </span>
+              <span className="ar-transport-spacer" />
+              <button
+                aria-label={t("上一条")}
+                className="ar-btn is-ghost is-icon"
+                disabled={frameNotes.length === 0}
+                onClick={() => jumpAdjacent(-1)}
+                title={t("上一条")}
+                type="button"
+              >
+                ↑
+              </button>
+              <button
+                aria-label={t("下一条")}
+                className="ar-btn is-ghost is-icon"
+                disabled={frameNotes.length === 0}
+                onClick={() => jumpAdjacent(1)}
+                title={t("下一条")}
+                type="button"
+              >
+                ↓
+              </button>
             </div>
-          )}
-          {pinMode && !general && canPreview && (
             <div
-              className="absolute inset-0 z-20 cursor-crosshair"
+              className="ar-scrubber"
+              title={t("跳到该帧")}
               onClick={(event) => {
+                if (!canPreview) return;
                 const rect = event.currentTarget.getBoundingClientRect();
-                if (rect.width <= 0 || rect.height <= 0) return;
-                const x = Math.max(
+                if (rect.width <= 0) return;
+                const ratio = Math.max(
                   0,
                   Math.min(1, (event.clientX - rect.left) / rect.width),
                 );
-                const y = Math.max(
-                  0,
-                  Math.min(1, (event.clientY - rect.top) / rect.height),
-                );
-                setPendingPin({
-                  x: Math.round(x * 1000) / 1000,
-                  y: Math.round(y * 1000) / 1000,
-                });
-                setPinMode(false);
-                setTimeout(() => composerRef.current?.focus(), 0);
+                seekPreview(Math.round(ratio * (currentFrames - 1)));
               }}
-              title={t("点击画面选择位置")}
-            />
-          )}
-          {pinMode && !general && canPreview && (
-            <div className="pointer-events-none absolute top-2 left-1/2 z-30 -translate-x-1/2 rounded bg-black/80 px-2 py-0.5 text-[11px] text-white">
-              {t("点击画面选择位置")}
-            </div>
-          )}
-        </div>
-        <div className="shrink-0 space-y-1 px-2 py-1.5">
-          <div className="flex items-center gap-1">
-            <Button
-              disabled={!canPreview}
-              onClick={togglePlay}
-              size="compact"
-              variant="outline"
+              onPointerDown={(event) => {
+                if (!canPreview || event.button !== 0) return;
+                const target = event.target as HTMLElement;
+                if (target.closest("button")) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0) return;
+                const ratio = Math.max(
+                  0,
+                  Math.min(1, (event.clientX - rect.left) / rect.width),
+                );
+                seekPreview(Math.round(ratio * (currentFrames - 1)));
+              }}
+              onPointerMove={(event) => {
+                if (!canPreview) return;
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  return;
+                }
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0) return;
+                const ratio = Math.max(
+                  0,
+                  Math.min(1, (event.clientX - rect.left) / rect.width),
+                );
+                seekPreview(Math.round(ratio * (currentFrames - 1)));
+              }}
+              onPointerUp={(event) => {
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+              }}
             >
-              {playerState.playing ? `❚❚ ${t("暂停")}` : `▶ ${t("播放")}`}
-            </Button>
-            <Button
-              disabled={!canPreview}
-              onClick={() => seekPreview(previewFrame - 1)}
-              size="compact"
-              title={t("上一帧")}
-              variant="ghost"
-            >
-              ‹
-            </Button>
-            <Button
-              disabled={!canPreview}
-              onClick={() => seekPreview(previewFrame + 1)}
-              size="compact"
-              title={t("下一帧")}
-              variant="ghost"
-            >
-              ›
-            </Button>
-            <span className="text-text-secondary text-ui-caption tabular-nums">
-              {formatSourceTimecode(previewFrame, fps)}
-            </span>
-            <span className="text-text-tertiary ml-auto flex items-center gap-1">
-              <Button
-                disabled={frameNotes.length === 0}
-                onClick={() => jumpAdjacent(-1)}
-                size="compact"
-                title={t("上一条")}
-                variant="ghost"
-              >
-                ↑
-              </Button>
-              <Button
-                disabled={frameNotes.length === 0}
-                onClick={() => jumpAdjacent(1)}
-                size="compact"
-                title={t("下一条")}
-                variant="ghost"
-              >
-                ↓
-              </Button>
-            </span>
-          </div>
-          <div
-            className="relative h-5 cursor-pointer touch-none select-none"
-            onClick={(event) => {
-              if (!canPreview) return;
-              const rect = event.currentTarget.getBoundingClientRect();
-              if (rect.width <= 0) return;
-              const ratio = Math.max(
-                0,
-                Math.min(1, (event.clientX - rect.left) / rect.width),
-              );
-              seekPreview(Math.round(ratio * (currentFrames - 1)));
-            }}
-            onPointerDown={(event) => {
-              if (!canPreview || event.button !== 0) return;
-              const target = event.target as HTMLElement;
-              if (target.closest("button")) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              const rect = event.currentTarget.getBoundingClientRect();
-              if (rect.width <= 0) return;
-              const ratio = Math.max(
-                0,
-                Math.min(1, (event.clientX - rect.left) / rect.width),
-              );
-              seekPreview(Math.round(ratio * (currentFrames - 1)));
-            }}
-            onPointerMove={(event) => {
-              if (!canPreview) return;
-              if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
-                return;
-              }
-              const rect = event.currentTarget.getBoundingClientRect();
-              if (rect.width <= 0) return;
-              const ratio = Math.max(
-                0,
-                Math.min(1, (event.clientX - rect.left) / rect.width),
-              );
-              seekPreview(Math.round(ratio * (currentFrames - 1)));
-            }}
-            onPointerUp={(event) => {
-              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              }
-            }}
-            title={t("跳到该帧")}
-          >
-            <div className="bg-surface-elevated absolute top-2 right-0 left-0 h-1.5 rounded-full" />
-            <div
-              className="bg-text-primary absolute top-1 h-3 w-0.5 -translate-x-1/2"
-              style={{ left: `${scrubPercent}%` }}
-            />
-            {frameNotes.map((note) => {
-              const active = selectedNoteId === note.markerId;
-              return (
-                <button
-                  aria-label={`${formatSourceTimecode(note.sourceFrame, fps)} ${note.text}`}
-                  className="absolute top-1 h-3 w-1.5 -translate-x-1/2 cursor-pointer rounded-full border-0 p-0"
-                  key={note.markerId}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    selectNote(note);
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  style={{
-                    left: `${Math.max(0, Math.min(100, (note.sourceFrame / Math.max(1, currentFrames - 1)) * 100))}%`,
-                    backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
-                    outline: active ? "2px solid #3b82f6" : "none",
-                    zIndex: active ? 2 : 1,
-                  }}
-                  title={`${noteNumber.get(note.markerId)} · ${note.resolved ? t("已处理") : t("待处理")} ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
-                  type="button"
+              <div className="ar-scrubber-track">
+                <div
+                  className="ar-scrubber-fill"
+                  style={{ width: `${scrubPercent}%` }}
                 />
-              );
-            })}
+              </div>
+              <div
+                className="ar-scrubber-head"
+                style={{ left: `${scrubPercent}%` }}
+              />
+              {frameNotes.map((note) => {
+                const active = selectedNoteId === note.markerId;
+                return (
+                  <button
+                    aria-label={`${formatSourceTimecode(note.sourceFrame, fps)} ${note.text}`}
+                    className={`ar-scrubber-note ${active ? "is-active" : ""}`}
+                    key={note.markerId}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      selectNote(note);
+                    }}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    style={{
+                      left: `${Math.max(0, Math.min(100, (note.sourceFrame / Math.max(1, currentFrames - 1)) * 100))}%`,
+                      backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
+                    }}
+                    title={`${noteNumber.get(note.markerId)} · ${note.resolved ? t("已处理") : t("待处理")} ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
+                    type="button"
+                  />
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
-    );
+      );
+    };
 
     const renderComposer = () => (
-      <div className="border-divider bg-surface-overlay shrink-0 space-y-1 rounded-lg border p-1.5">
-        <div className="flex items-end gap-1.5">
-          <textarea
-            className="border-divider-strong bg-background text-text-primary rounded-control max-h-20 min-h-8 w-full flex-1 resize-none border px-2 py-1 text-xs leading-relaxed outline-none"
-            disabled={!activeAssetId}
-            onChange={(event) => setText(event.target.value)}
-            onFocus={() => {
-              if (!general && playerState.playing) {
-                void playerRef.current?.pause();
-              }
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault();
-                void handleAdd();
-              }
-            }}
-            placeholder={activeAssetId ? t("输入意见") : t("无素材")}
-            ref={composerRef}
-            rows={2}
-            value={text}
-          />
-          <Button
-            disabled={Boolean(busy) || !activeAssetId || !text.trim()}
-            onClick={() => void handleAdd()}
-            size="compact"
-          >
-            {general ? t("提交整条") : t("提交批注")}
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="text-text-tertiary flex cursor-pointer items-center gap-1 text-[10px]">
+      <div className="ar-composer">
+        <textarea
+          className="ar-input"
+          disabled={!activeAssetId}
+          onChange={(event) => setText(event.target.value)}
+          onFocus={() => {
+            if (!general && playerState.playing) {
+              void playerRef.current?.pause();
+            }
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              void handleAdd();
+            }
+          }}
+          placeholder={activeAssetId ? t("输入意见") : t("无素材")}
+          ref={composerRef}
+          rows={2}
+          value={text}
+        />
+        <div className="ar-composer-row">
+          <label className="ar-check">
             <input
               checked={general}
               onChange={(event) => {
@@ -1365,7 +1485,8 @@ export function apply(ctx: PluginClientContext) {
             />
             {t("整条素材")}
           </label>
-          <Button
+          <button
+            className={`ar-btn ${pinMode || pendingPin ? "is-active" : ""}`}
             disabled={general || !canPreview}
             onClick={() => {
               if (pinMode || pendingPin) {
@@ -1375,20 +1496,29 @@ export function apply(ctx: PluginClientContext) {
                 setPinMode(true);
               }
             }}
-            size="compact"
-            variant={pinMode || pendingPin ? "secondary" : "ghost"}
+            type="button"
           >
             {pendingPin
               ? `◎ ${t("已标位置")} · ${t("重选位置")}`
               : `◎ ${t("在画面上点位置")}`}
-          </Button>
-          <span className="text-text-tertiary ml-auto truncate text-[10px] tabular-nums">
+          </button>
+        </div>
+        <div className="ar-composer-foot">
+          <span className="ar-frame-hint">
             {general
               ? t("整条意见")
               : pinMode
                 ? t("点击画面选择位置")
                 : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
           </span>
+          <button
+            className="ar-btn is-primary"
+            disabled={Boolean(busy) || !activeAssetId || !text.trim()}
+            onClick={() => void handleAdd()}
+            type="button"
+          >
+            {general ? t("提交整条") : t("提交批注")}
+          </button>
         </div>
       </div>
     );
@@ -1396,11 +1526,11 @@ export function apply(ctx: PluginClientContext) {
     const renderCommentsColumn = () => {
       const filterButtons = (["all", "open", "resolved"] as const).map(
         (key) => (
-          <Button
+          <button
+            className={filter === key ? "is-active" : ""}
             key={key}
             onClick={() => setFilter(key)}
-            size="compact"
-            variant={filter === key ? "secondary" : "ghost"}
+            type="button"
           >
             {key === "all"
               ? t("全部")
@@ -1408,220 +1538,162 @@ export function apply(ctx: PluginClientContext) {
                 ? t("待处理")
                 : t("已处理")}{" "}
             {counts[key]}
-          </Button>
+          </button>
         ),
       );
-      const header = compact ? (
-        <div className="border-divider flex shrink-0 items-center gap-1 border-b px-1.5 py-1">
-          {filterButtons}
-          <div className="min-w-0 flex-1">
-            <Input
+      return (
+        <aside className="ar-comments">
+          <div className="ar-comments-head">
+            <div className="ar-comments-title-row">
+              <span className="ar-comments-title">
+                {t("意见")}{" "}
+                <span className="ar-pane-count">{displayItems.length}</span>
+              </span>
+              <div className="ar-seg">{filterButtons}</div>
+            </div>
+            <input
+              className="ar-search"
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t("搜索")}
               value={search}
             />
           </div>
-        </div>
-      ) : (
-        <div className="border-divider shrink-0 space-y-1 border-b px-2 py-1.5">
-          <div className="flex items-center gap-1">
-            {filterButtons}
-            <span className="text-text-tertiary ml-auto text-[10px]">
-              {t("意见")} {displayItems.length}
-            </span>
-          </div>
-          <Input
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={t("搜索")}
-            value={search}
-          />
-        </div>
-      );
-      const list = (
-        <>
-          {visibleItems.length === 0 ? (
-            <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
-              {displayItems.length === 0 ? t("暂无") : t("无匹配")}
-            </div>
-          ) : (
-            visibleItems.map((item) => {
-              const active = selectedNoteId === item.markerId;
-              const ordinal = noteNumber.get(item.markerId);
-              return (
-                <div
-                  className={
-                    active
-                      ? "border-primary bg-surface-overlay cursor-pointer space-y-1.5 rounded-lg border p-2.5"
-                      : "border-divider bg-surface-overlay hover:border-divider-strong cursor-pointer space-y-1.5 rounded-lg border p-2.5"
-                  }
-                  key={item.markerId}
-                  onClick={() => selectNote(item)}
-                  style={{
-                    borderLeft: `3px solid ${item.resolved ? "#10b981" : "#f59e0b"}`,
-                  }}
-                >
-                  <div className="flex items-start gap-2">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
-                        {!item.general && ordinal !== undefined && (
-                          <span className="bg-surface-elevated text-text-secondary rounded px-1 text-[10px] font-semibold">
-                            #{ordinal}
-                          </span>
-                        )}
-                        <span
-                          style={{
-                            color: item.resolved ? "#10b981" : "#f59e0b",
+          <div className="ar-comments-list">
+            {visibleItems.length === 0 ? (
+              <div className="ar-empty-list">
+                {displayItems.length === 0 ? t("暂无") : t("无匹配")}
+              </div>
+            ) : (
+              visibleItems.map((item) => {
+                const active = selectedNoteId === item.markerId;
+                const ordinal = noteNumber.get(item.markerId);
+                return (
+                  <div
+                    className={`ar-note ${item.resolved ? "is-resolved" : "is-open"} ${active ? "is-active" : ""}`}
+                    key={item.markerId}
+                    onClick={() => selectNote(item)}
+                  >
+                    <div className="ar-note-head">
+                      <span className="ar-num">
+                        {!item.general && ordinal !== undefined
+                          ? `#${ordinal}`
+                          : "全"}
+                      </span>
+                      {item.general ? (
+                        <span className="ar-chip">{t("整条素材")}</span>
+                      ) : (
+                        <button
+                          className="ar-chip"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            selectNote(item);
                           }}
+                          title={t("跳到该帧")}
+                          type="button"
                         >
-                          ● {item.resolved ? t("已处理") : t("待处理")}
+                          {formatSourceTimecode(item.sourceFrame, fps)}
+                        </button>
+                      )}
+                      {item.pin ? (
+                        <span className="ar-chip" title={t("已标位置")}>
+                          ◎ {t("已标位置")}
                         </span>
-                        {item.general ? (
-                          <span>{t("整条素材")}</span>
-                        ) : (
-                          <>
-                            <span className="tabular-nums">
-                              {formatSourceTimecode(item.sourceFrame, fps)}
-                            </span>
-                            <span className="tabular-nums">
-                              {t("第几帧")} {item.sourceFrame} {t("帧")}
-                            </span>
-                          </>
-                        )}
-                        {item.pin && (
-                          <span title={t("已标位置")}>
-                            ◎ {t("已标位置")}
-                          </span>
-                        )}
-                        {item.timelineId !== timelineId && (
-                          <span title={t("存于时间线")}>
-                            · {t("存于时间线")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-text-primary text-xs leading-relaxed break-words whitespace-pre-wrap">
-                        {item.text || t("无内容")}
-                      </div>
+                      ) : null}
+                      {item.timelineId !== timelineId ? (
+                        <span className="ar-chip" title={t("存于时间线")}>
+                          {t("存于时间线")}
+                        </span>
+                      ) : null}
+                      <span
+                        className={`ar-note-status ${item.resolved ? "is-resolved" : "is-open"}`}
+                      >
+                        ● {item.resolved ? t("已处理") : t("待处理")}
+                      </span>
                     </div>
-                    <button
-                      className="text-text-tertiary hover:text-destructive shrink-0 px-1 text-xs"
-                      disabled={Boolean(busy)}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleDelete(item);
-                      }}
-                      title={t("删除")}
-                      type="button"
-                    >
-                      ×
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {!item.general && (
-                      <Button
-                        disabled={!canPreview}
+                    <div className="ar-note-text">
+                      {item.text || t("无内容")}
+                    </div>
+                    <div className="ar-note-actions">
+                      <button
+                        className="ar-btn"
+                        disabled={Boolean(busy)}
                         onClick={(event) => {
                           event.stopPropagation();
-                          selectNote(item);
+                          void handleToggle(item);
                         }}
-                        size="compact"
-                        variant="secondary"
+                        type="button"
                       >
-                        {t("跳到该帧")}
-                      </Button>
-                    )}
-                    <Button
-                      disabled={Boolean(busy)}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleToggle(item);
-                      }}
-                      size="compact"
-                      variant="outline"
-                    >
-                      {item.resolved ? t("重新打开") : t("标记已处理")}
-                    </Button>
+                        {item.resolved ? t("重新打开") : t("标记已处理")}
+                      </button>
+                      <span className="ar-spacer" />
+                      <button
+                        className="ar-btn is-ghost is-danger"
+                        disabled={Boolean(busy)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handleDelete(item);
+                        }}
+                        title={t("删除")}
+                        type="button"
+                      >
+                        {t("删除")}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })
-          )}
-        </>
-      );
-
-      return (
-        <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
-          {header}
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-1.5">
-            {list}
+                );
+              })
+            )}
           </div>
-          <div className="border-divider shrink-0 border-t p-1.5">
-            {renderComposer()}
-          </div>
-        </div>
+          {renderComposer()}
+        </aside>
       );
     };
 
-    const showShortcuts = panelHeight >= 660 || threeCol || twoCol;
-
     return (
-      <div
-        className="bg-background text-text-primary relative flex h-full min-h-0 flex-col gap-1.5 overflow-hidden p-2"
-        ref={rootRef}
-      >
-        {(error || status) && (
-          <div
-            className={
-              error
-                ? "border-destructive/40 bg-destructive/10 text-destructive pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
-                : "border-divider bg-surface-overlay text-text-secondary pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
-            }
-          >
+      <div className="ar-root" ref={rootRef}>
+        <style>{ASSET_REVIEW_CSS}</style>
+        {error || status ? (
+          <div className={`ar-toast ${error ? "is-error" : ""}`}>
             {error ?? status}
           </div>
-        )}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-          <h2 className="text-ui-body shrink-0 font-medium">{t("标题")}</h2>
-          <div className="flex items-center gap-2">
-            <div className="text-text-tertiary flex items-center gap-2 text-[11px] tabular-nums">
-              <span style={{ color: counts.open > 0 ? "#f59e0b" : undefined }}>
-                {t("待处理")} {counts.open}
-              </span>
-              <span
-                style={{ color: counts.resolved > 0 ? "#10b981" : undefined }}
-              >
-                {t("已处理")} {counts.resolved}
-              </span>
-            </div>
-            <Button
+        ) : null}
+        <div className="ar-topbar">
+          <h2 className="ar-title">{t("标题")}</h2>
+          <div className="ar-topmeta">
+            <span className="ar-count is-open">
+              ● {t("待处理")} {counts.open}
+            </span>
+            <span className="ar-count is-done">
+              ● {t("已处理")} {counts.resolved}
+            </span>
+            <button
+              className={`ar-btn ${aiOpen ? "is-active" : ""}`}
               disabled={counts.open === 0 || aiBusy}
               onClick={() => setAiOpen((prev) => !prev)}
-              size="compact"
               title={
                 counts.open === 0
                   ? t("没有待处理标注")
                   : "把当前素材的待处理标注发送给 AI 修改"
               }
-              variant={aiOpen ? "secondary" : "outline"}
+              type="button"
             >
-              {t("交给AI修改")}
+              ✦ {t("交给AI修改")}
               {counts.open > 0 ? ` (${counts.open})` : ""}
-            </Button>
+            </button>
           </div>
         </div>
         {aiOpen && counts.open > 0 ? (
-          <div className="border-divider bg-surface-overlay flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px]">
-            <span className="text-text-secondary min-w-0 flex-1 leading-snug">
+          <div className="ar-aibar">
+            <span className="ar-aibar-text">
               AI 将按「{assetLabel(activeAsset)}」的 {counts.open}{" "}
               条待处理标注修改，并把对应意见回写为已处理
             </span>
             <select
               aria-label={t("目标对话")}
-              className="border-divider bg-background text-text-primary h-6 max-w-[150px] min-w-0 rounded border px-1 text-[11px]"
+              className="ar-select"
               onChange={(event) => setAiChatId(event.target.value)}
               value={
-                aiChatId ||
-                sessionsSnap.chats[0]?.chatId ||
-                "__new__"
+                aiChatId || sessionsSnap.chats[0]?.chatId || "__new__"
               }
             >
               {sessionsSnap.chats.map((chat, index) => (
@@ -1631,61 +1703,60 @@ export function apply(ctx: PluginClientContext) {
               ))}
               <option value="__new__">{t("新建对话")}</option>
             </select>
-            <Button
-              disabled={aiBusy || counts.open === 0}
+            <button
+              className="ar-btn is-primary"
+              disabled={aiBusy}
               onClick={() => void sendAssetReviewToAi()}
-              size="compact"
-              variant="secondary"
+              type="button"
             >
               {aiBusy ? t("发送中") : t("发送给AI")}
-            </Button>
-            <Button
+            </button>
+            <button
+              className="ar-btn is-ghost"
               disabled={aiBusy}
               onClick={() => setAiOpen(false)}
-              size="compact"
-              variant="ghost"
+              type="button"
             >
               {t("取消")}
-            </Button>
+            </button>
           </div>
         ) : null}
-
-        {threeCol ? (
-          <div className="grid min-h-0 flex-1 grid-cols-[170px_minmax(0,1fr)_280px] gap-2 overflow-hidden">
-            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col gap-1 overflow-y-auto rounded-lg border p-1">
-              {mediaAssets.map((asset) => renderAssetCard(asset, true))}
-            </div>
-            <div className="min-h-0 min-w-0 overflow-y-auto">
-              {renderViewer()}
-            </div>
+        {wide ? (
+          <div className="ar-grid-wide">
+            <aside className="ar-assets">
+              <div className="ar-pane-head">
+                <span>素材</span>
+                <span className="ar-pane-count">{mediaAssets.length}</span>
+              </div>
+              <div className="ar-assets-list">
+                {mediaAssets.map((asset) => renderAssetCard(asset, "rail"))}
+              </div>
+            </aside>
+            <div className="ar-center">{renderViewer()}</div>
             {renderCommentsColumn()}
           </div>
         ) : twoCol ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
-            <div className="flex shrink-0 gap-1 overflow-x-auto pb-0.5">
-              {mediaAssets.map((asset) => renderAssetCard(asset, false))}
+          <div className="ar-two">
+            <div className="ar-strip">
+              {mediaAssets.map((asset) => renderAssetCard(asset, "strip"))}
             </div>
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_260px] gap-2 overflow-hidden">
-              <div className="min-h-0 min-w-0 overflow-y-auto">
-                {renderViewer()}
-              </div>
+            <div className="ar-grid-two">
+              <div className="ar-center">{renderViewer()}</div>
               {renderCommentsColumn()}
             </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
-            <div className="flex shrink-0 gap-1 overflow-x-auto pb-0.5">
-              {mediaAssets.map((asset) => renderAssetCard(asset, false))}
+          <div className="ar-compact">
+            <div className="ar-strip">
+              {mediaAssets.map((asset) => renderAssetCard(asset, "strip"))}
             </div>
-            {renderViewer()}
+            <div className="ar-center">{renderViewer()}</div>
             {renderCommentsColumn()}
           </div>
         )}
-        {showShortcuts && (
-          <div className="text-text-tertiary shrink-0 text-center text-[10px]">
-            {t("快捷键")}
-          </div>
-        )}
+        {showShortcuts ? (
+          <div className="ar-shortcuts">{t("快捷键")}</div>
+        ) : null}
       </div>
     );
   }

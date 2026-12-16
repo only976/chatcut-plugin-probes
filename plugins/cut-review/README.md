@@ -1,4 +1,4 @@
-# cut-review（成片审阅 v0.3.0）
+# cut-review（成片审阅 v0.3.1）
 
 - **定位**：审成片 / 精剪时的批注，和「素材审阅」（`asset-review`）分开；使用主 Viewer + 时间线，不另做独立预览。
 - **核心思路**：不另存私有数据，直接写进**时间线原生 marker**——AI 用现有的 `manage_markers` / `preview_timeline` 就能读到，也能直接改状态和位置。
@@ -18,6 +18,10 @@
 - 发送内容包含：时间线名 / timelineId / 帧率；每条批注的锚定方式（跟随片段 + 片段名 / 时间点）、时间线时间码与帧号、归一化画面位置 `pin(x,y)`、是否当前裁剪后不可见、正文与 `markerId`。
 - 指令要求 AI：用原生工具定位并逐条修改；无法完成的说明原因，不删除 marker；完成后用 `manage_markers update` 把 note 前缀「【成片审阅·待处理】」改为「【成片审阅·已处理】」（保留 `#pin=…`、正文），颜色改 `green`，再中文逐条汇报。
 - 原有「AI 直接用 `manage_markers` / `preview_timeline` 读写 marker」的方式保持不变；派单只是把批注清单和回写规则显式交给 AI，避免 AI 需要自己猜哪些批注待处理。
+
+## 0.3.1 宽屏两栏布局修复
+
+- 宽屏两栏的列宽改为内联 `gridTemplateColumns`，不再依赖宿主 Tailwind 不会扫描到的任意类 `grid-cols-[minmax(0,1fr)_320px]`，最大化面板后意见列表与编辑区不再竖排挤压。
 
 ## 数据约定（AI 可读）
 

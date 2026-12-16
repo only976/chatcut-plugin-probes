@@ -963,7 +963,10 @@ export function apply(ctx: PluginClientContext) {
         {alert}
         {aiBar}
         {wide ? (
-          <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] gap-2.5">
+          <div
+            className="grid min-h-0 flex-1 gap-2.5"
+            style={{ gridTemplateColumns: "minmax(0, 1fr) 320px" }}
+          >
             <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col rounded-lg border">
               {filters}
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
