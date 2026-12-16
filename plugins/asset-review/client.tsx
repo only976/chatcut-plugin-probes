@@ -1,7 +1,7 @@
 import "@chatcut/plugin/remote";
 import type {
   MemoryProjectModel,
-  PlayerController,
+  PlaybackController,
   PluginClientContext,
   SelectionTarget,
   TimelineItemOverlayProps,
@@ -18,6 +18,7 @@ import {
   itemCoversFrame,
   normalizeFps,
   readAssetReviewMarker,
+  type ReviewBox,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
   type ReviewPin,
@@ -70,6 +71,7 @@ type AssetReviewItem = {
   sourceFrame: number;
   general: boolean;
   pin: ReviewPin | null;
+  box: ReviewBox | null;
 };
 
 type AnyAsset = MemoryProjectModel["assets"][string];
@@ -124,6 +126,14 @@ function formatSeconds(microseconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
 function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
   const items: AssetReviewItem[] = [];
   for (const timeline of timelinesOf(snap)) {
@@ -141,6 +151,7 @@ function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
         sourceFrame: view.sourceFrame,
         general: view.general,
         pin: view.pin,
+        box: view.box,
       });
     }
   }
@@ -390,18 +401,25 @@ const ASSET_REVIEW_CSS = `
 .ar-pin.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; }
 .ar-pin.is-pending { pointer-events: none; border-width: 2px; background: #3b82f6; color: #ffffff; }
 .ar-pin-layer { position: absolute; inset: 0; z-index: 20; cursor: crosshair; }
+.ar-draw-layer { position: absolute; inset: 0; z-index: 20; cursor: crosshair; touch-action: none; }
+.ar-box { position: absolute; z-index: 5; padding: 0; border-radius: 3px; border: 2px solid #f59e0b; background: rgba(245, 158, 11, 0.12); cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22); }
+.ar-box.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 7; }
+.ar-box.is-pending { z-index: 6; pointer-events: none; border-style: dashed; border-color: #3b82f6; background: rgba(59, 130, 246, 0.16); }
+.ar-box.is-draft { z-index: 21; pointer-events: none; border-color: #3b82f6; background: rgba(59, 130, 246, 0.14); }
+.ar-box-tag { position: absolute; top: -9px; left: -9px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; color: #111111; font: inherit; font-size: 9.5px; font-weight: 700; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
 .ar-stage-hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; padding: 3px 9px; border-radius: 6px; background: rgba(0, 0, 0, 0.78); color: #ffffff; font-size: 11px; white-space: nowrap; pointer-events: none; }
 .ar-transport { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 9px; border-top: 1px solid var(--divider); background: var(--surface-raised); }
 .ar-transport-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ar-transport-spacer { flex: 1 1 auto; }
 .ar-tc { margin-left: 4px; font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ar-tc strong { color: var(--text-primary); font-weight: 600; }
-.ar-scrubber { position: relative; height: 20px; cursor: pointer; touch-action: none; user-select: none; }
-.ar-scrubber-track { position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 999px; background: var(--surface-base); }
-.ar-scrubber-fill { position: absolute; left: 0; top: 0; height: 100%; border-radius: 999px; background: color-mix(in oklab, var(--text-primary) 34%, transparent); pointer-events: none; }
-.ar-scrubber-head { position: absolute; top: 4px; width: 2px; height: 12px; border-radius: 1px; transform: translateX(-50%); background: var(--text-primary); pointer-events: none; z-index: 2; }
-.ar-scrubber-note { position: absolute; top: 3px; width: 5px; height: 14px; padding: 0; transform: translateX(-50%); border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.9); cursor: pointer; z-index: 3; }
-.ar-scrubber-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 4; }
+.ar-scrubber { position: relative; height: 30px; cursor: pointer; touch-action: none; user-select: none; margin-top: 2px; }
+.ar-scrubber-track { position: absolute; left: 0; right: 0; top: 12px; height: 5px; border-radius: 999px; background: var(--surface-base); box-shadow: inset 0 0 0 1px var(--divider); }
+.ar-scrubber-fill { position: absolute; left: 0; top: 0; height: 100%; border-radius: 999px; background: color-mix(in oklab, var(--text-primary) 36%, transparent); pointer-events: none; }
+.ar-scrubber-head { position: absolute; top: 7px; width: 3px; height: 15px; border-radius: 2px; transform: translateX(-50%); background: var(--text-primary); pointer-events: none; z-index: 4; box-shadow: 0 0 0 1px var(--surface-raised); }
+.ar-scrubber-note { position: absolute; top: 3px; width: 18px; height: 18px; padding: 0; transform: translateX(-50%); border-radius: 999px; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; color: #111111; font: inherit; font-size: 9px; font-weight: 700; line-height: 1; cursor: pointer; z-index: 5; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); }
+.ar-scrubber-note:hover { filter: brightness(0.96); }
+.ar-scrubber-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 6; }
 .ar-comments { min-height: 0; display: flex; flex-direction: column; }
 .ar-comments-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-bottom: 1px solid var(--divider); }
 .ar-comments-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -550,7 +568,7 @@ export function apply(ctx: PluginClientContext) {
     const [manualAssetId, setManualAssetId] = useState<string | null>(null);
     const [thumbs, setThumbs] = useState<Record<string, string>>({});
     const requestedThumbs = useRef<Set<string>>(new Set());
-    const playerRef = useRef<PlayerController | null>(null);
+    const [playerNode, setPlayerNode] = useState<PlaybackController | null>(null);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [panelSize, setPanelSize] = useState({ width: 0, height: 0 });
@@ -560,6 +578,15 @@ export function apply(ctx: PluginClientContext) {
     const [general, setGeneral] = useState(false);
     const [pinMode, setPinMode] = useState(false);
     const [pendingPin, setPendingPin] = useState<ReviewPin | null>(null);
+    const [boxMode, setBoxMode] = useState(false);
+    const [pendingBox, setPendingBox] = useState<ReviewBox | null>(null);
+    const [boxDraft, setBoxDraft] = useState<{
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    } | null>(null);
+    const boxDragRef = useRef<{ sx: number; sy: number } | null>(null);
     const [playerState, setPlayerState] = useState({
       frame: 0,
       playing: false,
@@ -657,6 +684,10 @@ export function apply(ctx: PluginClientContext) {
       setGeneral(false);
       setPinMode(false);
       setPendingPin(null);
+      setBoxMode(false);
+      setPendingBox(null);
+      setBoxDraft(null);
+      boxDragRef.current = null;
     }, [manualAssetId, timelineId]);
 
     let autoAssetId: string | undefined;
@@ -710,6 +741,10 @@ export function apply(ctx: PluginClientContext) {
       setGeneral(false);
       setPinMode(false);
       setPendingPin(null);
+      setBoxMode(false);
+      setPendingBox(null);
+      setBoxDraft(null);
+      boxDragRef.current = null;
     }, [activeAssetId]);
 
     // Stable draft preview model: only rebuild when the reviewed asset changes,
@@ -724,9 +759,14 @@ export function apply(ctx: PluginClientContext) {
     }, [activeAssetId]);
 
     useEffect(() => {
-      const player = playerRef.current;
+      // The Player only mounts once the stage is measured; depend on the
+      // mounted controller (not just the model) or playing/frame state stays
+      // frozen at 0 after the first layout pass.
+      const player = playerNode;
       if (!player) return;
+      let active = true;
       const sync = () => {
+        if (!active) return;
         try {
           const s = player.getSnapshot();
           setPlayerState({
@@ -739,8 +779,12 @@ export function apply(ctx: PluginClientContext) {
         }
       };
       sync();
-      return player.subscribe(sync);
-    }, [previewModel, activeAssetId]);
+      const unsubscribe = player.subscribe(sync);
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    }, [playerNode, previewModel, activeAssetId]);
 
     const missingThumbIds = mediaAssets
       .filter(
@@ -815,8 +859,8 @@ export function apply(ctx: PluginClientContext) {
       Boolean(activeAsset) &&
       (activeAsset?.type === "video" || activeAsset?.type === "audio") &&
       Boolean(previewModel);
-    const pinsAtFrame = frameNotes.filter(
-      (item) => item.pin && item.sourceFrame === previewFrame,
+    const marksAtFrame = frameNotes.filter(
+      (item) => (item.pin || item.box) && item.sourceFrame === previewFrame,
     );
     const panelWidth = panelSize.width;
     const panelHeight = panelSize.height;
@@ -853,13 +897,16 @@ export function apply(ctx: PluginClientContext) {
 
     function seekPreview(frame: number) {
       const safe = Math.max(0, Math.min(currentFrames - 1, frame));
-      void playerRef.current?.seek(safe);
+      setPlayerState((prev) =>
+        prev.frame === safe ? prev : { ...prev, frame: safe },
+      );
+      void playerNode?.seek(safe);
     }
 
     function togglePlay() {
-      if (!canPreview) return;
-      if (playerState.playing) void playerRef.current?.pause();
-      else void playerRef.current?.play();
+      if (!canPreview || !playerNode) return;
+      if (playerState.playing) void playerNode.pause();
+      else void playerNode.play();
     }
 
     function selectNote(item: AssetReviewItem, seek = true) {
@@ -954,7 +1001,8 @@ export function apply(ctx: PluginClientContext) {
           frame: previewFrame,
           text: trimmed,
           general,
-          pin: general ? null : pendingPin,
+          pin: general || pendingBox ? null : pendingPin,
+          box: general ? null : pendingBox,
         });
         if (!res.ok) {
           setError(res.error.message);
@@ -963,6 +1011,10 @@ export function apply(ctx: PluginClientContext) {
         setText("");
         setPendingPin(null);
         setPinMode(false);
+        setPendingBox(null);
+        setBoxMode(false);
+        setBoxDraft(null);
+        boxDragRef.current = null;
         setSelectedNoteId(res.value.markerId);
         setStatus(
           res.value.general
@@ -1062,6 +1114,11 @@ export function apply(ctx: PluginClientContext) {
           if (item.pin) {
             parts.push(
               `画面位置 pin=(${item.pin.x.toFixed(2)}, ${item.pin.y.toFixed(2)})（归一化坐标，左上角为原点）`,
+            );
+          }
+          if (item.box) {
+            parts.push(
+              `画面框选区域 box=(x=${item.box.x.toFixed(2)}, y=${item.box.y.toFixed(2)}, w=${item.box.w.toFixed(2)}, h=${item.box.h.toFixed(2)})（归一化坐标，左上角为原点，框内需修改）`,
             );
           }
         }
@@ -1227,17 +1284,55 @@ export function apply(ctx: PluginClientContext) {
                   className="h-full w-full"
                   key={activeAssetId}
                   model={previewModel}
-                  ref={playerRef}
+                  ref={setPlayerNode}
                 />
                 {activeAsset?.type === "audio" ? (
                   <div className="ar-audio-overlay">♪ {t("音频素材")}</div>
                 ) : null}
                 {canPreview &&
-                  pinsAtFrame.map((note) => {
+                  marksAtFrame.map((note) => {
                     const active = selectedNoteId === note.markerId;
+                    const badge = noteNumber.get(note.markerId);
+                    if (note.box) {
+                      return (
+                        <button
+                          aria-label={`${badge ?? ""} ${note.text}`}
+                          className={`ar-box ${active ? "is-active" : ""}`}
+                          key={note.markerId}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            selectNote(note, false);
+                          }}
+                          style={{
+                            left: `${note.box.x * 100}%`,
+                            top: `${note.box.y * 100}%`,
+                            width: `${note.box.w * 100}%`,
+                            height: `${note.box.h * 100}%`,
+                            borderColor: note.resolved ? "#10b981" : "#f59e0b",
+                            backgroundColor: note.resolved
+                              ? "rgba(16, 185, 129, 0.12)"
+                              : "rgba(245, 158, 11, 0.12)",
+                          }}
+                          title={`${note.resolved ? t("已处理") : t("待处理")} · ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
+                          type="button"
+                        >
+                          <span
+                            className="ar-box-tag"
+                            style={{
+                              backgroundColor: note.resolved
+                                ? "#10b981"
+                                : "#f59e0b",
+                            }}
+                          >
+                            {badge}
+                          </span>
+                        </button>
+                      );
+                    }
+                    if (!note.pin) return null;
                     return (
                       <button
-                        aria-label={`${noteNumber.get(note.markerId) ?? ""} ${note.text}`}
+                        aria-label={`${badge ?? ""} ${note.text}`}
                         className={`ar-pin ${active ? "is-active" : ""}`}
                         key={note.markerId}
                         onClick={(event) => {
@@ -1245,14 +1340,14 @@ export function apply(ctx: PluginClientContext) {
                           selectNote(note, false);
                         }}
                         style={{
-                          left: `${(note.pin?.x ?? 0.5) * 100}%`,
-                          top: `${(note.pin?.y ?? 0.5) * 100}%`,
+                          left: `${note.pin.x * 100}%`,
+                          top: `${note.pin.y * 100}%`,
                           backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
                         }}
                         title={`${note.resolved ? t("已处理") : t("待处理")} · ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
                         type="button"
                       >
-                        {noteNumber.get(note.markerId)}
+                        {badge}
                       </button>
                     );
                   })}
@@ -1267,6 +1362,32 @@ export function apply(ctx: PluginClientContext) {
                     +
                   </div>
                 ) : null}
+                {pendingBox && !general ? (
+                  <div
+                    className="ar-box is-pending"
+                    style={{
+                      left: `${pendingBox.x * 100}%`,
+                      top: `${pendingBox.y * 100}%`,
+                      width: `${pendingBox.w * 100}%`,
+                      height: `${pendingBox.h * 100}%`,
+                    }}
+                  >
+                    <span className="ar-box-tag" style={{ backgroundColor: "#3b82f6", color: "#ffffff" }}>
+                      +
+                    </span>
+                  </div>
+                ) : null}
+                {boxDraft ? (
+                  <div
+                    className="ar-box is-draft"
+                    style={{
+                      left: `${boxDraft.x * 100}%`,
+                      top: `${boxDraft.y * 100}%`,
+                      width: `${boxDraft.w * 100}%`,
+                      height: `${boxDraft.h * 100}%`,
+                    }}
+                  />
+                ) : null}
                 {pinMode && !general && canPreview ? (
                   <div
                     className="ar-pin-layer"
@@ -1274,22 +1395,77 @@ export function apply(ctx: PluginClientContext) {
                       event.stopPropagation();
                       const rect = event.currentTarget.getBoundingClientRect();
                       if (rect.width <= 0 || rect.height <= 0) return;
-                      const x = Math.max(
-                        0,
-                        Math.min(1, (event.clientX - rect.left) / rect.width),
-                      );
-                      const y = Math.max(
-                        0,
-                        Math.min(1, (event.clientY - rect.top) / rect.height),
-                      );
-                      setPendingPin({
-                        x: Math.round(x * 1000) / 1000,
-                        y: Math.round(y * 1000) / 1000,
-                      });
+                      const x = clamp01((event.clientX - rect.left) / rect.width);
+                      const y = clamp01((event.clientY - rect.top) / rect.height);
+                      setPendingPin({ x: round3(x), y: round3(y) });
                       setPinMode(false);
                       setTimeout(() => composerRef.current?.focus(), 0);
                     }}
                     title={t("点击画面选择位置")}
+                  />
+                ) : null}
+                {boxMode && !general && canPreview ? (
+                  <div
+                    className="ar-draw-layer"
+                    onPointerCancel={(event) => {
+                      boxDragRef.current = null;
+                      setBoxDraft(null);
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                    }}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      event.stopPropagation();
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      const sx = clamp01((event.clientX - rect.left) / rect.width);
+                      const sy = clamp01((event.clientY - rect.top) / rect.height);
+                      boxDragRef.current = { sx, sy };
+                      setBoxDraft({ x: sx, y: sy, w: 0, h: 0 });
+                    }}
+                    onPointerMove={(event) => {
+                      const start = boxDragRef.current;
+                      if (!start) return;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const cx = clamp01((event.clientX - rect.left) / rect.width);
+                      const cy = clamp01((event.clientY - rect.top) / rect.height);
+                      setBoxDraft({
+                        x: Math.min(start.sx, cx),
+                        y: Math.min(start.sy, cy),
+                        w: Math.abs(cx - start.sx),
+                        h: Math.abs(cy - start.sy),
+                      });
+                    }}
+                    onPointerUp={(event) => {
+                      const start = boxDragRef.current;
+                      boxDragRef.current = null;
+                      setBoxDraft(null);
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                      if (!start) return;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const cx = clamp01((event.clientX - rect.left) / rect.width);
+                      const cy = clamp01((event.clientY - rect.top) / rect.height);
+                      const x = Math.min(start.sx, cx);
+                      const y = Math.min(start.sy, cy);
+                      const w = Math.abs(cx - start.sx);
+                      const h = Math.abs(cy - start.sy);
+                      if (w < 0.02 || h < 0.02) return;
+                      setPendingBox({
+                        x: round3(x),
+                        y: round3(y),
+                        w: round3(w),
+                        h: round3(h),
+                      });
+                      setBoxMode(false);
+                      setTimeout(() => composerRef.current?.focus(), 0);
+                    }}
+                    title="在画面上按住拖拽画框"
                   />
                 ) : null}
               </div>
@@ -1303,6 +1479,11 @@ export function apply(ctx: PluginClientContext) {
             {pinMode && !general && canPreview ? (
               <div className="ar-stage-hint">
                 ◎ {t("点击画面选择位置")}
+              </div>
+            ) : null}
+            {boxMode && !general && canPreview ? (
+              <div className="ar-stage-hint">
+                ▭ 在画面上按住拖拽画框
               </div>
             ) : null}
           </div>
@@ -1435,7 +1616,9 @@ export function apply(ctx: PluginClientContext) {
                     }}
                     title={`${noteNumber.get(note.markerId)} · ${note.resolved ? t("已处理") : t("待处理")} ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
                     type="button"
-                  />
+                  >
+                    {noteNumber.get(note.markerId)}
+                  </button>
                 );
               })}
             </div>
@@ -1452,7 +1635,7 @@ export function apply(ctx: PluginClientContext) {
           onChange={(event) => setText(event.target.value)}
           onFocus={() => {
             if (!general && playerState.playing) {
-              void playerRef.current?.pause();
+              void playerNode?.pause();
             }
           }}
           onKeyDown={(event) => {
@@ -1479,6 +1662,10 @@ export function apply(ctx: PluginClientContext) {
                 if (event.target.checked) {
                   setPinMode(false);
                   setPendingPin(null);
+                  setBoxMode(false);
+                  setPendingBox(null);
+                  setBoxDraft(null);
+                  boxDragRef.current = null;
                 }
               }}
               type="checkbox"
@@ -1494,6 +1681,10 @@ export function apply(ctx: PluginClientContext) {
                 setPendingPin(null);
               } else {
                 setPinMode(true);
+                setBoxMode(false);
+                setPendingBox(null);
+                setBoxDraft(null);
+                boxDragRef.current = null;
               }
             }}
             type="button"
@@ -1502,6 +1693,27 @@ export function apply(ctx: PluginClientContext) {
               ? `◎ ${t("已标位置")} · ${t("重选位置")}`
               : `◎ ${t("在画面上点位置")}`}
           </button>
+          <button
+            className={`ar-btn ${boxMode || pendingBox ? "is-active" : ""}`}
+            disabled={general || !canPreview}
+            onClick={() => {
+              if (boxMode || pendingBox) {
+                setBoxMode(false);
+                setPendingBox(null);
+                setBoxDraft(null);
+                boxDragRef.current = null;
+              } else {
+                setBoxMode(true);
+                setPinMode(false);
+                setPendingPin(null);
+              }
+            }}
+            type="button"
+          >
+            {pendingBox
+              ? "▭ 已画框 · 重画框"
+              : "▭ 在画面上画框"}
+          </button>
         </div>
         <div className="ar-composer-foot">
           <span className="ar-frame-hint">
@@ -1509,7 +1721,11 @@ export function apply(ctx: PluginClientContext) {
               ? t("整条意见")
               : pinMode
                 ? t("点击画面选择位置")
-                : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
+                : boxMode
+                  ? "在画面上按住拖拽画框"
+                  : pendingBox
+                    ? "已框选区域 · 写意见后提交"
+                    : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
           </span>
           <button
             className="ar-btn is-primary"
@@ -1594,7 +1810,11 @@ export function apply(ctx: PluginClientContext) {
                           {formatSourceTimecode(item.sourceFrame, fps)}
                         </button>
                       )}
-                      {item.pin ? (
+                      {item.box ? (
+                        <span className="ar-chip" title="已画框标记">
+                          ▭ 已画框
+                        </span>
+                      ) : item.pin ? (
                         <span className="ar-chip" title={t("已标位置")}>
                           ◎ {t("已标位置")}
                         </span>

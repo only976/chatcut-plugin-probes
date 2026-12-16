@@ -15,6 +15,7 @@
  */
 
 export type ReviewPin = { x: number; y: number };
+export type ReviewBox = { x: number; y: number; w: number; h: number };
 
 export type ReviewMarkerLike = {
   id: string;
@@ -64,28 +65,35 @@ export function formatAssetReviewNote(
   sourceFrame: number,
   fps: number,
   text: string,
-  options: { general?: boolean; pin?: ReviewPin | null } = {},
+  options: {
+    general?: boolean;
+    pin?: ReviewPin | null;
+    box?: ReviewBox | null;
+  } = {},
 ): string {
   const status = resolved ? "已处理" : "待处理";
   const prefix = `【素材审阅·${status}】`;
   if (options.general) return `${prefix}${text.trim()}`;
   const tc = formatSourceTimecode(sourceFrame, fps);
-  const pin = options.pin
-    ? ` #pin=${clamp01(options.pin.x).toFixed(2)},${clamp01(options.pin.y).toFixed(2)}`
-    : "";
-  return `${prefix}@${tc}${pin} ${text.trim()}`;
+  const mark = options.box
+    ? ` #box=${clamp01(options.box.x).toFixed(2)},${clamp01(options.box.y).toFixed(2)},${clamp01(options.box.w).toFixed(2)},${clamp01(options.box.h).toFixed(2)}`
+    : options.pin
+      ? ` #pin=${clamp01(options.pin.x).toFixed(2)},${clamp01(options.pin.y).toFixed(2)}`
+      : "";
+  return `${prefix}@${tc}${mark} ${text.trim()}`;
 }
 
 export function parseAssetReviewNote(note: unknown): {
   resolved: boolean;
   timecode: string | null;
   pin: ReviewPin | null;
+  box: ReviewBox | null;
   general: boolean;
   text: string;
 } | null {
   if (typeof note !== "string") return null;
   const match = note.match(
-    /^【素材审阅·(待处理|已处理)】\s*(?:@(\d{2}:\d{2}(?:\.\d{1,2})?)\s*)?(?:#pin=([0-9.]+),([0-9.]+)\s*)?([\s\S]*)$/,
+    /^【素材审阅·(待处理|已处理)】\s*(?:@(\d{2}:\d{2}(?:\.\d{1,2})?)\s*)?(?:#pin=([0-9.]+),([0-9.]+)\s*)?(?:#box=([0-9.]+),([0-9.]+),([0-9.]+),([0-9.]+)\s*)?([\s\S]*)$/,
   );
   if (!match) return null;
   const timecode = match[2] ?? null;
@@ -95,12 +103,26 @@ export function parseAssetReviewNote(note: unknown): {
     Number.isFinite(pinX) && Number.isFinite(pinY)
       ? { x: clamp01(pinX), y: clamp01(pinY) }
       : null;
+  const boxX = match[5] !== undefined ? Number(match[5]) : NaN;
+  const boxY = match[6] !== undefined ? Number(match[6]) : NaN;
+  const boxW = match[7] !== undefined ? Number(match[7]) : NaN;
+  const boxH = match[8] !== undefined ? Number(match[8]) : NaN;
+  const box =
+    [boxX, boxY, boxW, boxH].every(Number.isFinite)
+      ? {
+          x: clamp01(boxX),
+          y: clamp01(boxY),
+          w: clamp01(boxW),
+          h: clamp01(boxH),
+        }
+      : null;
   return {
     resolved: match[1] === "已处理",
     timecode,
     pin,
+    box,
     general: timecode === null,
-    text: match[5] ?? "",
+    text: match[9] ?? "",
   };
 }
 
@@ -123,6 +145,7 @@ export function readAssetReviewMarker(marker: ReviewMarkerLike): {
   sourceFrame: number;
   general: boolean;
   pin: ReviewPin | null;
+  box: ReviewBox | null;
 } | null {
   if (!isAssetReviewMarker(marker)) return null;
   const assetId = marker.target?.assetId ?? "";
@@ -139,6 +162,7 @@ export function readAssetReviewMarker(marker: ReviewMarkerLike): {
       sourceFrame: parsed.general ? 0 : sourceFrame,
       general: parsed.general,
       pin: parsed.pin,
+      box: parsed.box,
     };
   }
   const text = typeof marker.note === "string" ? marker.note.trim() : "";
@@ -149,6 +173,7 @@ export function readAssetReviewMarker(marker: ReviewMarkerLike): {
     sourceFrame,
     general: false,
     pin: null,
+    box: null,
   };
 }
 

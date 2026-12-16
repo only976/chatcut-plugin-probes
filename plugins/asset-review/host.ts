@@ -15,6 +15,10 @@ function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
 function assertText(value: unknown): string {
   if (typeof value !== "string") throw new Error("审阅意见必须是文字");
   const text = value.trim();
@@ -121,6 +125,7 @@ export class AssetReviewService extends TypertRemoteService {
     text: string;
     general?: boolean;
     pin?: { x: number; y: number } | null;
+    box?: { x: number; y: number; w: number; h: number } | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
@@ -139,8 +144,21 @@ export class AssetReviewService extends TypertRemoteService {
       Number.isFinite(Number(input.pin.x)) &&
       Number.isFinite(Number(input.pin.y))
         ? {
-            x: Math.max(0, Math.min(1, Number(input.pin.x))),
-            y: Math.max(0, Math.min(1, Number(input.pin.y))),
+            x: clamp01(Number(input.pin.x)),
+            y: clamp01(Number(input.pin.y)),
+          }
+        : null;
+    const box =
+      !general &&
+      input.box &&
+      [input.box.x, input.box.y, input.box.w, input.box.h].every((value) =>
+        Number.isFinite(Number(value)),
+      )
+        ? {
+            x: clamp01(Number(input.box.x)),
+            y: clamp01(Number(input.box.y)),
+            w: clamp01(Number(input.box.w)),
+            h: clamp01(Number(input.box.h)),
           }
         : null;
     return this.mutate((draft) => {
@@ -159,7 +177,8 @@ export class AssetReviewService extends TypertRemoteService {
         name: "素材审阅",
         note: formatAssetReviewNote(false, sourceFrame, fps, text, {
           general,
-          pin,
+          pin: box ? null : pin,
+          box,
         }),
         color: "yellow",
         startFrame: sourceFrame,
@@ -202,7 +221,7 @@ export class AssetReviewService extends TypertRemoteService {
         view.sourceFrame,
         fps,
         view.text,
-        { general: view.general, pin: view.pin },
+        { general: view.general, pin: view.pin, box: view.box },
       );
       const color = resolved ? "green" : "yellow";
       markers[index] = {
