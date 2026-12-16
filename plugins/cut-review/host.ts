@@ -108,14 +108,25 @@ export class CutReviewService extends TypertRemoteService {
     text: string;
     anchor: "item" | "timeline";
     itemId?: string | null;
+    pin?: { x: number; y: number } | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
     anchorKind: "item" | "timeline";
     startFrame: number;
+    hasPin: boolean;
   }> {
     const text = assertText(input.text);
     const frame = assertFrame(input.frame, "播放头帧位置");
+    const pin =
+      input.pin &&
+      Number.isFinite(Number(input.pin.x)) &&
+      Number.isFinite(Number(input.pin.y))
+        ? {
+            x: Math.max(0, Math.min(1, Number(input.pin.x))),
+            y: Math.max(0, Math.min(1, Number(input.pin.y))),
+          }
+        : null;
     return this.mutate((draft) => {
       const timeline = timelineOf(draft, input.timelineId);
       const fps = normalizeFps(draft.frameRate);
@@ -142,7 +153,7 @@ export class CutReviewService extends TypertRemoteService {
       const marker: DraftMarker = {
         id: `cut-review:${randomUUID()}`,
         name: REVIEW_CATEGORY_LABEL.cut,
-        note: formatReviewNote("cut", false, text),
+        note: formatReviewNote("cut", false, text, pin),
         color: reviewMarkerOpenColor("cut"),
         startFrame,
         durationFrames: 0,
@@ -154,6 +165,7 @@ export class CutReviewService extends TypertRemoteService {
         markerId: marker.id,
         anchorKind,
         startFrame,
+        hasPin: Boolean(pin),
       };
     });
   }
@@ -177,7 +189,7 @@ export class CutReviewService extends TypertRemoteService {
       const view = readCutReviewMarker(current);
       if (!view) throw new Error("该标记不是成片审阅批注");
       const resolved = Boolean(input.resolved);
-      const note = formatReviewNote("cut", resolved, view.text);
+      const note = formatReviewNote("cut", resolved, view.text, view.pin);
       const color = resolved
         ? reviewMarkerResolvedColor()
         : reviewMarkerOpenColor("cut");

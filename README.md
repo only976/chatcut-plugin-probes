@@ -126,15 +126,15 @@
 * **能力范围**：`workspace.panels`、多个 `playback.Player`（`playback.createClock()` 共享时钟）、`storageDomain`（切点持久化）、`project.update`
 
 ### 16. `cut-review` — 成片审阅
-* **市场参照**：Frame.io 评论直接落到时间线 marker
-* **用户故事**：审成片时停在某一帧写意见，默认「跟随片段」——批注挂在片段上，后续移动/裁剪/分割/二次剪辑时位置自动跟着走；也可以选「时间点」标在时间线绝对位置（ripple 编辑时由宿主平移）。面板支持筛选、跳转、标记已处理、移到播放头、删除。
-* **AI 可读**：直接写原生时间线 marker（note 前缀 `【成片审阅·待处理/已处理】`，id 前缀 `cut-review:`），内置 Agent 用 `manage_markers` / `preview_timeline` 就能读、改状态、改位置、删除。
-* **能力范围**：`workspace.panels`、`selection`、`playback.editor`、`project.update`（原生 timeline/item marker）、`typert`
+* **市场参照**：Frame.io / SyncSketch 评论面板 + 画面打点 + 时间线 marker
+* **用户故事**：审成片时停在某一帧写意见，默认「跟随片段」——批注挂在片段上，二次剪辑移动/裁剪/分割时位置自动跟着走；也可以选「时间点」标在绝对帧（ripple 编辑由宿主平移）。可在主 Viewer 画面上点选落点，当前帧显示带编号的圆点并与意见卡片联动；宽屏双栏、窄屏单列，头部有处理进度条，支持 全部/待处理/已处理 筛选、关键词搜索、跳转、标记已处理、移到播放头、删除；`↑/↓` 上下条意见、`N` 写意见。
+* **AI 可读**：直接写原生时间线 marker（note 前缀 `【成片审阅·待处理/已处理】`，可选 `#pin=x,y` 画面位置，id 前缀 `cut-review:`），内置 Agent 用 `manage_markers` / `preview_timeline` 就能读、改状态、改位置、删除。
+* **能力范围**：`workspace.panels`、`viewer.overlay`、`selection`、`playback.editor`、`project.update`（原生 timeline/item marker）、`typert`
 
 ### 17. `asset-review` — 素材审阅
-* **市场参照**：素材池层面的审片意见 / 选片备注
-* **用户故事**：审素材时先看缩略图选素材，在面板内独立预览里播放、逐帧、拖进度条，停在某一帧写意见（例如「这条表演自然但收音有杂音」）；意见绑定到素材 + 该素材帧，而不是某条时间线，同一素材被剪多次、用在多条时间线都共用一份意见。进度条上有意见点（待处理琥珀色 / 已处理绿色）可直接点跳到对应帧；有未处理意见的片段在时间线上显示「素审 N」小标。
-* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，`startFrame` = 源素材帧，note 形如 `【素材审阅·待处理】@00:05.12 正文`，id 形如 `asset-review:<assetId>:f154:<uuid>`）；`preview_timeline` 返回 `scope: "asset"` 条目（带 `assetId`、`startFrame`、`note`），`manage_markers` 也可读。
+* **市场参照**：Frame.io / SyncSketch 逐帧审阅 + Lightroom/Prelude 素材过片
+* **用户故事**：响应式三栏/两栏/单列布局：素材卡片列表（缩略图、时长、状态与待处理角标）选素材，面板内独立 `Player` 预览播放/逐帧/拖动；可暂停在某一帧写批注并「在画面上点位置」落点（画面显示编号圆点、进度条显示意见点），也可勾选「整条素材」写不绑定帧的意见；意见栏带进度条、状态筛选、关键词搜索、点击跳帧、标记已处理/删除；快捷键 空格播放、`←/→` 逐帧、`↑/↓` 上下条意见、`N` 写意见。意见绑定到素材 + 源帧，同一素材被剪多次、用在多条时间线共用；有未处理意见的片段在时间线显示「素审 N」小标。
+* **AI 可读**：写原生 asset-target marker（`target: { kind: "asset", assetId }`，`startFrame` = 源素材帧，note 形如 `【素材审阅·待处理】@00:05.12 #pin=0.48,0.62 正文` 或整条素材不带 `@时间码`，id 形如 `asset-review:<assetId>:f154:<uuid>`）；`preview_timeline` 返回 `scope: "asset"` 条目（带 `assetId`、`startFrame`、`note`），`manage_markers` 也可读。
 * **能力范围**：`workspace.panels`、`timeline.item.overlay`、`playback.Player`（独立素材预览）、`selection`、`project.update`（原生 asset marker）、Host `assets.readFrames`（缩略图）、`typert`
 
 > 说明：本仓库同时保留/新增完整可运行探针，但定位与既有 `frame-review` 审片批注重复的「审片意见台」未纳入本轮提交；新增插件均只使用公开插件契约，未修改 ChatCut 宿主代码。

@@ -8,7 +8,13 @@ import type {
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
 import { Input } from "@chatcut/ui/input";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   formatSourceTimecode,
   itemCoversFrame,
@@ -16,6 +22,7 @@ import {
   readAssetReviewMarker,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
+  type ReviewPin,
 } from "./review-shared";
 
 export const inject = [
@@ -62,6 +69,8 @@ type AssetReviewItem = {
   resolved: boolean;
   text: string;
   sourceFrame: number;
+  general: boolean;
+  pin: ReviewPin | null;
 };
 
 type AnyAsset = MemoryProjectModel["assets"][string];
@@ -123,6 +132,8 @@ function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
         resolved: view.resolved,
         text: view.text,
         sourceFrame: view.sourceFrame,
+        general: view.general,
+        pin: view.pin,
       });
     }
   }
@@ -304,22 +315,27 @@ export function apply(ctx: PluginClientContext) {
 
   const zh = {
     标题: "素材审阅",
-    副标题: "在预览里逐帧写素材意见，绑定素材本身，AI 可读。",
+    副标题: "逐帧看素材、在画面上标位置、写意见；绑定素材本身，AI 可读。",
+    素材: "素材",
     选择素材: "选择素材…",
     来源素材池: "素材池选中",
     来源所选片段: "所选片段",
     来源播放头: "播放头片段",
     来源手动: "手动选择",
-    输入意见: "写这一帧的素材意见（如：这里表演自然、这里有杂音）…",
+    输入意见: "写这一帧的意见…（Enter 提交，Shift+Enter 换行）",
+    提交批注: "提交批注",
+    提交整条: "添加到整条素材",
     记在当前帧: "标注当前帧",
     已添加: "已添加素材审阅",
+    已添加整条: "已添加整条素材意见",
     全部: "全部",
     待处理: "待处理",
     已处理: "已处理",
     标记已处理: "标记已处理",
     重新打开: "重新打开",
     删除: "删除",
-    暂无: "这条素材还没有审阅意见。",
+    暂无: "这条素材还没有审阅意见。点下方输入框写第一条。",
+    无匹配: "没有匹配的意见。",
     无素材: "项目里还没有视频或音频素材，先在素材池导入一条吧。",
     无内容: "（无文字）",
     播放: "播放",
@@ -327,13 +343,31 @@ export function apply(ctx: PluginClientContext) {
     上一帧: "上一帧",
     下一帧: "下一帧",
     跳到该帧: "跳到该帧",
+    上一条: "上一条意见 (↑)",
+    下一条: "下一条意见 (↓)",
     操作失败: "操作失败",
     状态已更新: "状态已更新",
     已删除: "已删除",
     无法预览: "该素材暂时无法预览",
     音频素材: "音频素材",
-    没有意见: "无意见",
+    整条素材: "整条素材",
+    当前帧: "当前帧",
+    第几帧: "第",
+    帧: "帧",
+    在画面上点位置: "在画面上点位置",
+    已标位置: "已标位置",
+    重选位置: "重选位置",
+    点击画面选择位置: "点击画面选择批注位置",
+    整条意见: "整条素材意见（不绑定帧）",
+    当前帧意见: "意见的帧以提交时的预览帧为准",
+    搜索: "搜索意见…",
+    快捷键: "空格 播放/暂停 · ←/→ 逐帧 · ↑/↓ 上/下一条意见 · N 写意见",
+    未审: "未审",
+    已清: "已清",
     存于时间线: "存于时间线",
+    意见: "意见",
+    序号: "#",
+    含位置: "含位置",
   };
   locale.register("chatcut.asset-review", { en: zh, zh });
   const t = locale.bind("chatcut.asset-review");
@@ -363,6 +397,7 @@ export function apply(ctx: PluginClientContext) {
 
     const [text, setText] = useState("");
     const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
+    const [search, setSearch] = useState("");
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
@@ -370,17 +405,34 @@ export function apply(ctx: PluginClientContext) {
     const [thumbs, setThumbs] = useState<Record<string, string>>({});
     const requestedThumbs = useRef<Set<string>>(new Set());
     const playerRef = useRef<PlayerController | null>(null);
+    const composerRef = useRef<HTMLTextAreaElement | null>(null);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const [panelWidth, setPanelWidth] = useState(0);
+    const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+    const [general, setGeneral] = useState(false);
+    const [pinMode, setPinMode] = useState(false);
+    const [pendingPin, setPendingPin] = useState<ReviewPin | null>(null);
     const [playerState, setPlayerState] = useState({
       frame: 0,
       playing: false,
       status: "loading",
     });
 
+    useEffect(() => {
+      const el = rootRef.current;
+      if (!el) return;
+      setPanelWidth(el.getBoundingClientRect().width);
+      const observer = new ResizeObserver((entries) => {
+        const next = entries[0]?.contentRect.width;
+        if (typeof next === "number") setPanelWidth(next);
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, []);
+
     const mediaAssets = useMemo(
       () =>
-        Object.values(
-          snap.assets as Record<string, AssetLike | undefined>,
-        )
+        Object.values(snap.assets as Record<string, AssetLike | undefined>)
           .filter(
             (asset): asset is AssetLike =>
               Boolean(asset) &&
@@ -412,6 +464,10 @@ export function apply(ctx: PluginClientContext) {
       setStatus(null);
       setError(null);
       setText("");
+      setSelectedNoteId(null);
+      setGeneral(false);
+      setPinMode(false);
+      setPendingPin(null);
     }, [manualAssetId, timelineId]);
 
     let autoAssetId: string | undefined;
@@ -456,6 +512,14 @@ export function apply(ctx: PluginClientContext) {
               ? t("来源播放头")
               : "";
 
+    useEffect(() => {
+      setSelectedNoteId(null);
+      setText("");
+      setGeneral(false);
+      setPinMode(false);
+      setPendingPin(null);
+    }, [activeAssetId]);
+
     // Stable draft preview model: only rebuild when the reviewed asset changes,
     // so adding review markers does not reset the preview position.
     const previewModel = useMemo(
@@ -488,8 +552,7 @@ export function apply(ctx: PluginClientContext) {
 
     const missingThumbIds = mediaAssets
       .filter(
-        (asset) =>
-          !thumbs[asset.id] && !requestedThumbs.current.has(asset.id),
+        (asset) => !thumbs[asset.id] && !requestedThumbs.current.has(asset.id),
       )
       .slice(0, 48)
       .map((asset) => asset.id);
@@ -513,26 +576,36 @@ export function apply(ctx: PluginClientContext) {
 
     const allItems = readAssetReviewItems(snap);
     const assetItems = activeAssetId
-      ? allItems
-          .filter((item) => item.assetId === activeAssetId)
-          .sort(
-            (a, b) =>
-              a.sourceFrame - b.sourceFrame ||
-              Number(a.resolved) - Number(b.resolved),
-          )
+      ? allItems.filter((item) => item.assetId === activeAssetId)
       : [];
+    const frameNotes = assetItems
+      .filter((item) => !item.general)
+      .sort(
+        (a, b) =>
+          a.sourceFrame - b.sourceFrame ||
+          Number(a.resolved) - Number(b.resolved),
+      );
+    const displayItems = [...assetItems].sort(
+      (a, b) =>
+        Number(b.general) - Number(a.general) ||
+        a.sourceFrame - b.sourceFrame ||
+        Number(a.resolved) - Number(b.resolved),
+    );
+    const noteNumber = new Map<string, number>();
+    frameNotes.forEach((item, idx) => noteNumber.set(item.markerId, idx + 1));
+
     const counts = {
       all: assetItems.length,
       open: assetItems.filter((item) => !item.resolved).length,
       resolved: assetItems.filter((item) => item.resolved).length,
     };
-    const visibleItems = assetItems.filter((item) =>
-      filter === "all"
-        ? true
-        : filter === "open"
-          ? !item.resolved
-          : item.resolved,
-    );
+    const query = search.trim().toLowerCase();
+    const visibleItems = displayItems.filter((item) => {
+      if (filter === "open" && item.resolved) return false;
+      if (filter === "resolved" && !item.resolved) return false;
+      if (query && !item.text.toLowerCase().includes(query)) return false;
+      return true;
+    });
 
     const currentFrames = activeAsset ? assetFrames(activeAsset, fps) : 1;
     const previewFrame = Math.max(
@@ -543,11 +616,107 @@ export function apply(ctx: PluginClientContext) {
       Boolean(activeAsset) &&
       (activeAsset?.type === "video" || activeAsset?.type === "audio") &&
       Boolean(previewModel);
+    const pinsAtFrame = frameNotes.filter(
+      (item) => item.pin && item.sourceFrame === previewFrame,
+    );
+    const threeCol = panelWidth >= 820;
+    const twoCol = panelWidth >= 560 && panelWidth < 820;
+    const baseTimeline =
+      (snap.timelines as Record<string, { compositionWidth?: number; compositionHeight?: number } | undefined>)[
+        snap.state.timelineId
+      ] ?? Object.values(snap.timelines ?? {})[0];
+    const compWidth = Number(baseTimeline?.compositionWidth) || 1920;
+    const compHeight = Number(baseTimeline?.compositionHeight) || 1080;
 
     function seekPreview(frame: number) {
       const safe = Math.max(0, Math.min(currentFrames - 1, frame));
       void playerRef.current?.seek(safe);
     }
+
+    function togglePlay() {
+      if (!canPreview) return;
+      if (playerState.playing) void playerRef.current?.pause();
+      else void playerRef.current?.play();
+    }
+
+    function selectNote(item: AssetReviewItem, seek = true) {
+      setSelectedNoteId(item.markerId);
+      if (seek && !item.general && canPreview) seekPreview(item.sourceFrame);
+    }
+
+    function jumpAdjacent(direction: -1 | 1) {
+      if (frameNotes.length === 0) return;
+      const target =
+        direction < 0
+          ? ([...frameNotes].reverse().find((n) => n.sourceFrame < previewFrame) ??
+            frameNotes[frameNotes.length - 1])
+          : (frameNotes.find((n) => n.sourceFrame > previewFrame) ??
+            frameNotes[0]);
+      if (!target) return;
+      selectNote(target);
+    }
+
+    // Keyboard shortcuts: Space / ← → / ↑ ↓ / N.
+    const liveRef = useRef({
+      previewFrame: 0,
+      currentFrames: 1,
+      canPreview: false,
+      frameNotes: [] as AssetReviewItem[],
+      togglePlay: () => undefined as void,
+      seek: (_f: number) => undefined as void,
+      jump: (_d: -1 | 1) => undefined as void,
+      composer: null as HTMLTextAreaElement | null,
+    });
+    liveRef.current = {
+      previewFrame,
+      currentFrames,
+      canPreview,
+      frameNotes,
+      togglePlay,
+      seek: seekPreview,
+      jump: jumpAdjacent,
+      composer: composerRef.current,
+    };
+    useEffect(() => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const live = liveRef.current;
+        if (event.key === " ") {
+          if (!live.canPreview) return;
+          event.preventDefault();
+          live.togglePlay();
+        } else if (event.key === "ArrowLeft") {
+          if (!live.canPreview) return;
+          event.preventDefault();
+          live.seek(live.previewFrame - 1);
+        } else if (event.key === "ArrowRight") {
+          if (!live.canPreview) return;
+          event.preventDefault();
+          live.seek(live.previewFrame + 1);
+        } else if (event.key === "ArrowUp") {
+          event.preventDefault();
+          live.jump(-1);
+        } else if (event.key === "ArrowDown") {
+          event.preventDefault();
+          live.jump(1);
+        } else if (event.key.toLowerCase() === "n") {
+          event.preventDefault();
+          live.composer?.focus();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
 
     async function handleAdd() {
       const trimmed = text.trim();
@@ -561,14 +730,21 @@ export function apply(ctx: PluginClientContext) {
           assetId: activeAssetId,
           frame: previewFrame,
           text: trimmed,
+          general,
+          pin: general ? null : pendingPin,
         });
         if (!res.ok) {
           setError(res.error.message);
           return;
         }
         setText("");
+        setPendingPin(null);
+        setPinMode(false);
+        setSelectedNoteId(res.value.markerId);
         setStatus(
-          `${t("已添加")} @${formatSourceTimecode(res.value.sourceFrame, fps)}`,
+          res.value.general
+            ? t("已添加整条")
+            : `${t("已添加")} @${formatSourceTimecode(res.value.sourceFrame, fps)}`,
         );
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -618,7 +794,10 @@ export function apply(ctx: PluginClientContext) {
 
     if (mediaAssets.length === 0) {
       return (
-        <div className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center p-6">
+        <div
+          className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center p-6"
+          ref={rootRef}
+        >
           <div className="border-divider bg-surface-overlay text-text-secondary w-full max-w-sm rounded-lg border px-4 py-5 text-center text-xs">
             {t("无素材")}
           </div>
@@ -629,9 +808,568 @@ export function apply(ctx: PluginClientContext) {
     const scrubPercent =
       (previewFrame / Math.max(1, currentFrames - 1)) * 100;
 
+    const renderAssetCard = (asset: AssetLike, vertical: boolean) => {
+      const open = openReviewCount(snap, asset.id);
+      const total = allItems.filter((item) => item.assetId === asset.id).length;
+      const active = asset.id === activeAssetId;
+      const thumb = thumbs[asset.id];
+      const meta = [
+        TYPE_LABEL[String(asset.type)] ?? asset.type,
+        asset.duration ? formatSeconds(Number(asset.duration)) : null,
+        open > 0
+          ? `${t("待处理")} ${open}`
+          : total > 0
+            ? t("已清")
+            : t("未审"),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return (
+        <button
+          className={
+            active
+              ? "border-primary bg-surface-overlay rounded-md border p-1.5 text-left"
+              : "border-divider hover:bg-surface-overlay rounded-md border p-1.5 text-left"
+          }
+          key={asset.id}
+          onClick={() => setManualAssetId(asset.id)}
+          title={assetLabel(asset)}
+          type="button"
+        >
+          {vertical ? (
+            <div className="flex items-center gap-2">
+              <div className="bg-surface-elevated text-text-tertiary relative flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded text-[11px]">
+                {thumb ? (
+                  <img
+                    alt=""
+                    className="h-full w-full object-cover"
+                    src={`data:image/png;base64,${thumb}`}
+                  />
+                ) : (
+                  <span>{asset.type === "audio" ? "♪" : "…"}</span>
+                )}
+                {open > 0 && (
+                  <span
+                    className="absolute top-0.5 right-0.5 rounded px-1 text-[9px] leading-3 font-bold text-black"
+                    style={{ backgroundColor: "#f59e0b" }}
+                  >
+                    {open}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-text-primary truncate text-xs font-medium">
+                  {assetLabel(asset)}
+                </div>
+                <div className="text-text-tertiary truncate text-[10px]">
+                  {meta}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="w-[124px]">
+              <div className="bg-surface-elevated text-text-tertiary relative flex h-14 w-full items-center justify-center overflow-hidden rounded text-[11px]">
+                {thumb ? (
+                  <img
+                    alt=""
+                    className="h-full w-full object-cover"
+                    src={`data:image/png;base64,${thumb}`}
+                  />
+                ) : (
+                  <span>{asset.type === "audio" ? "♪" : "…"}</span>
+                )}
+                {open > 0 && (
+                  <span
+                    className="absolute top-0.5 right-0.5 rounded px-1 text-[9px] leading-3 font-bold text-black"
+                    style={{ backgroundColor: "#f59e0b" }}
+                  >
+                    {open}
+                  </span>
+                )}
+              </div>
+              <div className="text-text-primary mt-1 truncate text-[11px] font-medium">
+                {assetLabel(asset)}
+              </div>
+              <div className="text-text-tertiary truncate text-[10px]">
+                {meta}
+              </div>
+            </div>
+          )}
+        </button>
+      );
+    };
+
+    const renderViewer = () => (
+      <div className="border-divider bg-surface-overlay flex min-h-0 flex-col overflow-hidden rounded-lg border">
+        <div className="border-divider flex items-center justify-between gap-2 border-b px-2.5 py-1.5">
+          <div className="min-w-0">
+            <div className="truncate text-xs font-medium">
+              {assetLabel(activeAsset)}
+            </div>
+            <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 text-[11px]">
+              <span>
+                {TYPE_LABEL[String(activeAsset?.type)] ?? activeAsset?.type}
+              </span>
+              {sourceLabel && <span>· {sourceLabel}</span>}
+              {activeAsset?.duration ? (
+                <span>· {formatSeconds(Number(activeAsset.duration))}</span>
+              ) : null}
+              {counts.open > 0 ? (
+                <span style={{ color: "#f59e0b" }}>
+                  · {t("待处理")} {counts.open}
+                </span>
+              ) : counts.all > 0 ? (
+                <span style={{ color: "#10b981" }}>· {t("已清")}</span>
+              ) : (
+                <span>· {t("未审")}</span>
+              )}
+            </div>
+          </div>
+          <div className="text-text-tertiary shrink-0 text-[11px] tabular-nums">
+            {formatSourceTimecode(previewFrame, fps)} · {previewFrame}/
+            {Math.max(0, currentFrames - 1)}
+            {t("帧")}
+          </div>
+        </div>
+        <div
+          className="relative w-full shrink-0 bg-black"
+          style={{ aspectRatio: `${compWidth} / ${compHeight}` }}
+        >
+          {previewModel ? (
+            <Player
+              className="h-full w-full"
+              key={activeAssetId}
+              model={previewModel}
+              ref={playerRef}
+            />
+          ) : (
+            <div className="text-text-tertiary flex h-full items-center justify-center text-xs">
+              {t("无法预览")}
+            </div>
+          )}
+          {activeAsset?.type === "audio" && (
+            <div className="text-text-tertiary pointer-events-none absolute inset-0 flex items-center justify-center text-xs">
+              ♪ {t("音频素材")}
+            </div>
+          )}
+          {canPreview &&
+            pinsAtFrame.map((note) => (
+              <button
+                aria-label={`${noteNumber.get(note.markerId) ?? ""} ${note.text}`}
+                className="absolute z-10 flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white px-1 text-[10px] font-bold text-black shadow"
+                key={note.markerId}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  selectNote(note, false);
+                }}
+                style={{
+                  left: `${(note.pin?.x ?? 0.5) * 100}%`,
+                  top: `${(note.pin?.y ?? 0.5) * 100}%`,
+                  backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
+                  outline:
+                    selectedNoteId === note.markerId
+                      ? "2px solid rgba(255,255,255,0.9)"
+                      : "none",
+                }}
+                title={`${note.resolved ? t("已处理") : t("待处理")} · ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
+                type="button"
+              >
+                {noteNumber.get(note.markerId)}
+              </button>
+            ))}
+          {pendingPin && (
+            <div
+              className="pointer-events-none absolute z-10 flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white px-1 text-[10px] font-bold text-black shadow"
+              style={{
+                left: `${pendingPin.x * 100}%`,
+                top: `${pendingPin.y * 100}%`,
+                backgroundColor: "#3b82f6",
+              }}
+            >
+              +
+            </div>
+          )}
+          {pinMode && !general && canPreview && (
+            <div
+              className="absolute inset-0 z-20 cursor-crosshair"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const x = Math.max(
+                  0,
+                  Math.min(1, (event.clientX - rect.left) / rect.width),
+                );
+                const y = Math.max(
+                  0,
+                  Math.min(1, (event.clientY - rect.top) / rect.height),
+                );
+                setPendingPin({
+                  x: Math.round(x * 1000) / 1000,
+                  y: Math.round(y * 1000) / 1000,
+                });
+                setPinMode(false);
+                setTimeout(() => composerRef.current?.focus(), 0);
+              }}
+              title={t("点击画面选择位置")}
+            />
+          )}
+          {pinMode && !general && canPreview && (
+            <div className="pointer-events-none absolute top-2 left-1/2 z-30 -translate-x-1/2 rounded bg-black/80 px-2 py-0.5 text-[11px] text-white">
+              {t("点击画面选择位置")}
+            </div>
+          )}
+        </div>
+        <div className="space-y-1.5 px-2.5 py-2">
+          <div className="flex items-center gap-1">
+            <Button
+              disabled={!canPreview}
+              onClick={togglePlay}
+              size="compact"
+              variant="outline"
+            >
+              {playerState.playing ? t("暂停") : t("播放")}
+            </Button>
+            <Button
+              disabled={!canPreview}
+              onClick={() => seekPreview(previewFrame - 1)}
+              size="compact"
+              title={t("上一帧")}
+              variant="ghost"
+            >
+              ‹
+            </Button>
+            <Button
+              disabled={!canPreview}
+              onClick={() => seekPreview(previewFrame + 1)}
+              size="compact"
+              title={t("下一帧")}
+              variant="ghost"
+            >
+              ›
+            </Button>
+            <span className="text-text-secondary text-ui-caption tabular-nums">
+              {formatSourceTimecode(previewFrame, fps)}
+            </span>
+            <span className="text-text-tertiary ml-auto flex items-center gap-1">
+              <Button
+                disabled={frameNotes.length === 0}
+                onClick={() => jumpAdjacent(-1)}
+                size="compact"
+                title={t("上一条")}
+                variant="ghost"
+              >
+                ↑
+              </Button>
+              <Button
+                disabled={frameNotes.length === 0}
+                onClick={() => jumpAdjacent(1)}
+                size="compact"
+                title={t("下一条")}
+                variant="ghost"
+              >
+                ↓
+              </Button>
+            </span>
+          </div>
+          <div
+            className="relative h-4 cursor-pointer select-none"
+            onClick={(event) => {
+              if (!canPreview) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const ratio = Math.max(
+                0,
+                Math.min(1, (event.clientX - rect.left) / rect.width),
+              );
+              seekPreview(Math.round(ratio * (currentFrames - 1)));
+            }}
+            title={t("跳到该帧")}
+          >
+            <div className="bg-surface-elevated absolute top-1.5 right-0 left-0 h-1 rounded-full" />
+            <div
+              className="bg-text-primary absolute top-0 h-4 w-0.5 -translate-x-1/2"
+              style={{ left: `${scrubPercent}%` }}
+            />
+            {frameNotes.map((note) => {
+              const active = selectedNoteId === note.markerId;
+              return (
+                <button
+                  aria-label={`${formatSourceTimecode(note.sourceFrame, fps)} ${note.text}`}
+                  className="absolute top-0.5 h-3 w-1.5 -translate-x-1/2 cursor-pointer rounded-full border-0 p-0"
+                  key={note.markerId}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    selectNote(note);
+                  }}
+                  style={{
+                    left: `${Math.max(0, Math.min(100, (note.sourceFrame / Math.max(1, currentFrames - 1)) * 100))}%`,
+                    backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
+                    outline: active ? "2px solid #3b82f6" : "none",
+                    zIndex: active ? 2 : 1,
+                  }}
+                  title={`${noteNumber.get(note.markerId)} · ${note.resolved ? t("已处理") : t("待处理")} ${formatSourceTimecode(note.sourceFrame, fps)} · ${note.text}`}
+                  type="button"
+                />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderComposer = () => (
+      <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2">
+        <div className="text-text-tertiary flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+          <span className="tabular-nums">
+            {general
+              ? t("整条意见")
+              : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${t("第几帧")} ${previewFrame} ${t("帧")}`}
+          </span>
+          <label className="ml-auto flex cursor-pointer items-center gap-1">
+            <input
+              checked={general}
+              onChange={(event) => {
+                setGeneral(event.target.checked);
+                if (event.target.checked) {
+                  setPinMode(false);
+                  setPendingPin(null);
+                }
+              }}
+              type="checkbox"
+            />
+            {t("整条素材")}
+          </label>
+        </div>
+        <textarea
+          className="border-divider-strong bg-background text-text-primary rounded-control w-full resize-none border px-2 py-1.5 text-xs leading-relaxed outline-none"
+          disabled={!activeAssetId}
+          onChange={(event) => setText(event.target.value)}
+          onFocus={() => {
+            if (!general && playerState.playing) {
+              void playerRef.current?.pause();
+            }
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              void handleAdd();
+            }
+          }}
+          placeholder={activeAssetId ? t("输入意见") : t("无素材")}
+          ref={composerRef}
+          rows={2}
+          value={text}
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            disabled={general || !canPreview}
+            onClick={() => {
+              if (pinMode || pendingPin) {
+                setPinMode(false);
+                setPendingPin(null);
+              } else {
+                setPinMode(true);
+              }
+            }}
+            size="compact"
+            variant={pinMode || pendingPin ? "secondary" : "ghost"}
+          >
+            {pendingPin
+              ? `◎ ${t("已标位置")} · ${t("重选位置")}`
+              : `◎ ${t("在画面上点位置")}`}
+          </Button>
+          <span className="text-text-tertiary text-[10px]">
+            {general
+              ? t("整条意见")
+              : pinMode
+                ? t("点击画面选择位置")
+                : t("当前帧意见")}
+          </span>
+          <Button
+            className="ml-auto"
+            disabled={Boolean(busy) || !activeAssetId || !text.trim()}
+            onClick={() => void handleAdd()}
+            size="compact"
+          >
+            {general ? t("提交整条") : t("提交批注")}
+          </Button>
+        </div>
+      </div>
+    );
+
+    const renderCommentsColumn = (stacked = false) => {
+      const header = (
+        <div className="border-divider space-y-1.5 border-b p-2">
+          <div className="flex items-center gap-1">
+            {(["all", "open", "resolved"] as const).map((key) => (
+              <Button
+                key={key}
+                onClick={() => setFilter(key)}
+                size="compact"
+                variant={filter === key ? "secondary" : "ghost"}
+              >
+                {key === "all"
+                  ? t("全部")
+                  : key === "open"
+                    ? t("待处理")
+                    : t("已处理")}{" "}
+                {counts[key]}
+              </Button>
+            ))}
+            <span className="text-text-tertiary ml-auto text-[10px]">
+              {t("意见")} {displayItems.length}
+            </span>
+          </div>
+          <Input
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={t("搜索")}
+            value={search}
+          />
+        </div>
+      );
+      const list = (
+        <>
+          {visibleItems.length === 0 ? (
+            <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
+              {displayItems.length === 0 ? t("暂无") : t("无匹配")}
+            </div>
+          ) : (
+            visibleItems.map((item) => {
+              const active = selectedNoteId === item.markerId;
+              const ordinal = noteNumber.get(item.markerId);
+              return (
+                <div
+                  className={
+                    active
+                      ? "border-primary bg-surface-overlay cursor-pointer space-y-1.5 rounded-lg border p-2.5"
+                      : "border-divider bg-surface-overlay hover:border-divider-strong cursor-pointer space-y-1.5 rounded-lg border p-2.5"
+                  }
+                  key={item.markerId}
+                  onClick={() => selectNote(item)}
+                  style={{
+                    borderLeft: `3px solid ${item.resolved ? "#10b981" : "#f59e0b"}`,
+                  }}
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                        {!item.general && ordinal !== undefined && (
+                          <span className="bg-surface-elevated text-text-secondary rounded px-1 text-[10px] font-semibold">
+                            #{ordinal}
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            color: item.resolved ? "#10b981" : "#f59e0b",
+                          }}
+                        >
+                          ● {item.resolved ? t("已处理") : t("待处理")}
+                        </span>
+                        {item.general ? (
+                          <span>{t("整条素材")}</span>
+                        ) : (
+                          <>
+                            <span className="tabular-nums">
+                              {formatSourceTimecode(item.sourceFrame, fps)}
+                            </span>
+                            <span className="tabular-nums">
+                              {t("第几帧")} {item.sourceFrame} {t("帧")}
+                            </span>
+                          </>
+                        )}
+                        {item.pin && (
+                          <span title={t("已标位置")}>
+                            ◎ {t("已标位置")}
+                          </span>
+                        )}
+                        {item.timelineId !== timelineId && (
+                          <span title={t("存于时间线")}>
+                            · {t("存于时间线")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-text-primary text-xs leading-relaxed break-words whitespace-pre-wrap">
+                        {item.text || t("无内容")}
+                      </div>
+                    </div>
+                    <button
+                      className="text-text-tertiary hover:text-destructive shrink-0 px-1 text-xs"
+                      disabled={Boolean(busy)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleDelete(item);
+                      }}
+                      title={t("删除")}
+                      type="button"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {!item.general && (
+                      <Button
+                        disabled={!canPreview}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          selectNote(item);
+                        }}
+                        size="compact"
+                        variant="secondary"
+                      >
+                        {t("跳到该帧")}
+                      </Button>
+                    )}
+                    <Button
+                      disabled={Boolean(busy)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleToggle(item);
+                      }}
+                      size="compact"
+                      variant="outline"
+                    >
+                      {item.resolved ? t("重新打开") : t("标记已处理")}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </>
+      );
+
+      if (stacked) {
+        return (
+          <div className="border-divider bg-surface-overlay/40 flex flex-col rounded-lg border">
+            {header}
+            <div className="p-2">{renderComposer()}</div>
+            <div className="space-y-1.5 p-2 pt-0">{list}</div>
+          </div>
+        );
+      }
+      return (
+        <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-1 flex-col rounded-lg border">
+          {header}
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
+            {list}
+          </div>
+          <div className="border-divider border-t p-2">{renderComposer()}</div>
+        </div>
+      );
+    };
+
+    const rootScrolls = panelWidth > 0 && panelWidth < 560;
+
     return (
-      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3">
-        <div className="min-w-0">
+      <div
+        className={`bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 p-3 ${rootScrolls ? "overflow-y-auto" : "overflow-hidden"}`}
+        ref={rootRef}
+      >
+        <div className="min-w-0 shrink-0">
           <h2 className="text-ui-body font-medium">{t("标题")}</h2>
           <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
         </div>
@@ -640,289 +1378,51 @@ export function apply(ctx: PluginClientContext) {
           <div
             className={
               error
-                ? "border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-2.5 py-1.5 text-xs"
-                : "border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-1.5 text-xs"
+                ? "border-destructive/40 bg-destructive/10 text-destructive shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
+                : "border-divider bg-surface-overlay text-text-secondary shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
             }
           >
             {error ?? status}
           </div>
         )}
 
-        {/* 素材选择条 */}
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          {mediaAssets.map((asset) => {
-            const open = openReviewCount(snap, asset.id);
-            const active = asset.id === activeAssetId;
-            const thumb = thumbs[asset.id];
-            return (
-              <button
-                className={
-                  active
-                    ? "border-primary bg-surface-overlay w-[92px] shrink-0 rounded-md border p-1 text-left"
-                    : "border-divider hover:bg-surface-overlay w-[92px] shrink-0 rounded-md border p-1 text-left"
-                }
-                key={asset.id}
-                onClick={() => setManualAssetId(asset.id)}
-                title={assetLabel(asset)}
-                type="button"
-              >
-                <div className="bg-surface-elevated text-text-tertiary relative flex h-10 w-full items-center justify-center overflow-hidden rounded text-[11px]">
-                  {thumb ? (
-                    <img
-                      alt=""
-                      className="h-full w-full object-cover"
-                      src={`data:image/png;base64,${thumb}`}
-                    />
-                  ) : (
-                    <span>{asset.type === "audio" ? "♪" : "…"}</span>
-                  )}
-                  {open > 0 && (
-                    <span
-                      className="absolute top-0.5 right-0.5 rounded px-1 text-[9px] leading-3 font-bold text-black"
-                      style={{ backgroundColor: "#f59e0b" }}
-                    >
-                      {open}
-                    </span>
-                  )}
-                </div>
-                <div className="text-text-secondary mt-0.5 truncate text-[10px] leading-3">
-                  {assetLabel(asset)}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 预览 + 当前素材信息 */}
-        {activeAsset && (
-          <div className="border-divider bg-surface-overlay overflow-hidden rounded-lg border">
-            <div className="border-divider flex items-center justify-between gap-2 border-b px-2.5 py-1.5">
-              <div className="min-w-0">
-                <div className="truncate text-xs font-medium">
-                  {assetLabel(activeAsset)}
-                </div>
-                <div className="text-text-tertiary text-[11px]">
-                  {TYPE_LABEL[String(activeAsset.type)] ?? activeAsset.type}
-                  {sourceLabel ? ` · ${sourceLabel}` : ""}
-                  {activeAsset.duration
-                    ? ` · ${formatSeconds(Number(activeAsset.duration))}`
-                    : ""}
-                </div>
+        {threeCol ? (
+          <div className="grid min-h-0 flex-1 grid-cols-[190px_minmax(0,1fr)_280px] gap-2.5">
+            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-lg border p-1.5">
+              <div className="text-text-tertiary px-1 text-[11px]">
+                {t("素材")} {mediaAssets.length}
               </div>
+              {mediaAssets.map((asset) => renderAssetCard(asset, true))}
             </div>
-            <div className="relative h-[168px] w-full bg-black">
-              {previewModel ? (
-                <Player
-                  className="h-full w-full"
-                  key={activeAsset.id}
-                  model={previewModel}
-                  ref={playerRef}
-                />
-              ) : (
-                <div className="text-text-tertiary flex h-full items-center justify-center text-xs">
-                  {t("无法预览")}
-                </div>
-              )}
-              {activeAsset.type === "audio" && (
-                <div className="text-text-tertiary pointer-events-none absolute inset-0 flex items-center justify-center text-xs">
-                  ♪ {t("音频素材")}
-                </div>
-              )}
+            <div className="min-h-0 min-w-0 overflow-y-auto">
+              {renderViewer()}
             </div>
-            <div className="space-y-1.5 px-2.5 py-2">
-              <div className="flex items-center gap-1.5">
-                <Button
-                  disabled={!canPreview}
-                  onClick={() => {
-                    if (playerState.playing) void playerRef.current?.pause();
-                    else void playerRef.current?.play();
-                  }}
-                  size="compact"
-                  variant="outline"
-                >
-                  {playerState.playing ? t("暂停") : t("播放")}
-                </Button>
-                <Button
-                  disabled={!canPreview}
-                  onClick={() => seekPreview(previewFrame - 1)}
-                  size="compact"
-                  title={t("上一帧")}
-                  variant="ghost"
-                >
-                  ‹
-                </Button>
-                <Button
-                  disabled={!canPreview}
-                  onClick={() => seekPreview(previewFrame + 1)}
-                  size="compact"
-                  title={t("下一帧")}
-                  variant="ghost"
-                >
-                  ›
-                </Button>
-                <span className="text-text-secondary text-ui-caption tabular-nums">
-                  {formatSourceTimecode(previewFrame, fps)} ·{" "}
-                  {Math.round(previewFrame)}/{Math.max(0, currentFrames - 1)}f
-                </span>
+            {renderCommentsColumn()}
+          </div>
+        ) : twoCol ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+            <div className="flex shrink-0 gap-1.5 overflow-x-auto pb-0.5">
+              {mediaAssets.map((asset) => renderAssetCard(asset, false))}
+            </div>
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_260px] gap-2.5">
+              <div className="min-h-0 min-w-0 overflow-y-auto">
+                {renderViewer()}
               </div>
-              <div
-                className="relative h-4 cursor-pointer select-none"
-                onClick={(event) => {
-                  if (!canPreview) return;
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  if (rect.width <= 0) return;
-                  const ratio = Math.max(
-                    0,
-                    Math.min(1, (event.clientX - rect.left) / rect.width),
-                  );
-                  seekPreview(Math.round(ratio * (currentFrames - 1)));
-                }}
-                title={t("跳到该帧")}
-              >
-                <div className="bg-surface-elevated absolute top-1.5 right-0 left-0 h-1 rounded-full" />
-                <div
-                  className="bg-text-primary absolute top-0 h-4 w-0.5 -translate-x-1/2"
-                  style={{ left: `${scrubPercent}%` }}
-                />
-                {assetItems.map((item) => (
-                  <button
-                    aria-label={`${formatSourceTimecode(item.sourceFrame, fps)} ${item.text}`}
-                    className="absolute top-0.5 h-3 w-1.5 -translate-x-1/2 cursor-pointer rounded-full border-0 p-0"
-                    key={item.markerId}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      seekPreview(item.sourceFrame);
-                    }}
-                    style={{
-                      left: `${Math.max(0, Math.min(100, (item.sourceFrame / Math.max(1, currentFrames - 1)) * 100))}%`,
-                      backgroundColor: item.resolved ? "#10b981" : "#f59e0b",
-                    }}
-                    title={`${item.resolved ? t("已处理") : t("待处理")} ${formatSourceTimecode(item.sourceFrame, fps)} · ${item.text}`}
-                    type="button"
-                  />
-                ))}
-              </div>
+              {renderCommentsColumn()}
             </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <div className="flex shrink-0 gap-1.5 overflow-x-auto pb-0.5">
+              {mediaAssets.map((asset) => renderAssetCard(asset, false))}
+            </div>
+            {renderViewer()}
+            {renderCommentsColumn(true)}
           </div>
         )}
 
-        <div className="flex items-center gap-1.5">
-          <Input
-            disabled={!activeAssetId}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                void handleAdd();
-              }
-            }}
-            placeholder={activeAssetId ? t("输入意见") : t("无素材")}
-            value={text}
-          />
-          <Button
-            disabled={Boolean(busy) || !activeAssetId || !text.trim()}
-            onClick={() => void handleAdd()}
-            size="compact"
-          >
-            {t("记在当前帧")}
-          </Button>
-        </div>
-
-        <div className="flex items-center gap-1">
-          {(["all", "open", "resolved"] as const).map((key) => (
-            <Button
-              key={key}
-              onClick={() => setFilter(key)}
-              size="compact"
-              variant={filter === key ? "secondary" : "ghost"}
-            >
-              {key === "all"
-                ? t("全部")
-                : key === "open"
-                  ? t("待处理")
-                  : t("已处理")}{" "}
-              {counts[key]}
-            </Button>
-          ))}
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
-          {!activeAsset ? (
-            <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
-              {t("选择素材")}
-            </div>
-          ) : visibleItems.length === 0 ? (
-            <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
-              {t("暂无")}
-            </div>
-          ) : (
-            visibleItems.map((item) => (
-              <div
-                className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5"
-                key={item.markerId}
-                style={{
-                  borderLeft: `3px solid ${item.resolved ? "#10b981" : "#f59e0b"}`,
-                }}
-              >
-                <div className="flex items-start gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-text-primary text-xs leading-relaxed break-words whitespace-pre-wrap">
-                      {item.text || t("无内容")}
-                    </div>
-                    <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 text-[11px]">
-                      <span
-                        style={{
-                          color: item.resolved ? "#10b981" : "#f59e0b",
-                        }}
-                      >
-                        ● {item.resolved ? t("已处理") : t("待处理")}
-                      </span>
-                      <span className="tabular-nums">
-                        {formatSourceTimecode(item.sourceFrame, fps)}
-                      </span>
-                      <span className="tabular-nums">
-                        第 {item.sourceFrame} 帧
-                      </span>
-                      {item.timelineId !== timelineId && (
-                        <span title={t("存于时间线")}>
-                          ·{" "}
-                          {item.timelineName
-                            ? `${t("存于时间线")}：${item.timelineName}`
-                            : t("存于时间线")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <button
-                    className="text-text-tertiary hover:text-destructive shrink-0 px-1 text-xs"
-                    disabled={Boolean(busy)}
-                    onClick={() => void handleDelete(item)}
-                    title={t("删除")}
-                    type="button"
-                  >
-                    ×
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    disabled={!canPreview}
-                    onClick={() => seekPreview(item.sourceFrame)}
-                    size="compact"
-                    variant="secondary"
-                  >
-                    {t("跳到该帧")}
-                  </Button>
-                  <Button
-                    disabled={Boolean(busy)}
-                    onClick={() => void handleToggle(item)}
-                    size="compact"
-                    variant="outline"
-                  >
-                    {item.resolved ? t("重新打开") : t("标记已处理")}
-                  </Button>
-                </div>
-              </div>
-            ))
-          )}
+        <div className="text-text-tertiary shrink-0 text-center text-[10px]">
+          {t("快捷键")}
         </div>
       </div>
     );

@@ -2,17 +2,19 @@
  * Review-note conventions for asset review (bound to source assets).
  *
  * Records are native project timeline markers targeting an asset:
- *   target: { kind: "asset", assetId }
- *   id:     asset-review:<assetId>:f<sourceFrame>:<uuid>
- *   note:   【素材审阅·待处理】@00:05.12 正文
- *           【素材审阅·已处理】@00:05.12 正文
- *   color:  yellow = open, green = resolved
- *   startFrame = source-asset frame (source clock), not a timeline frame.
+ *   target:     { kind: "asset", assetId }
+ *   id:         asset-review:<assetId>:<f<sourceFrame> | g>:<uuid>
+ *   startFrame: source-asset frame (source clock); 0 for general notes
+ *   note:       【素材审阅·待处理】@00:05.12 #pin=0.48,0.62 正文
+ *               【素材审阅·已处理】@00:05.12 正文
+ *               【素材审阅·待处理】正文                  (general note)
+ *   color:      yellow = open, green = resolved
  *
- * AI can read them via preview_timeline (kind "marker", scope "asset", with
- * assetId + note + startFrame) and manage_markers (note prefix and id carry
- * the review type and asset id).
+ * The `@timecode` and optional `#pin=x,y` tokens are readable annotations for
+ * the Agent; the plugin computes the authoritative timecode from startFrame.
  */
+
+export type ReviewPin = { x: number; y: number };
 
 export type ReviewMarkerLike = {
   id: string;
@@ -53,31 +55,52 @@ export function formatSourceTimecode(frame: number, fps: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ff).padStart(2, "0")}`;
 }
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
 export function formatAssetReviewNote(
   resolved: boolean,
   sourceFrame: number,
   fps: number,
   text: string,
+  options: { general?: boolean; pin?: ReviewPin | null } = {},
 ): string {
   const status = resolved ? "已处理" : "待处理";
+  const prefix = `【素材审阅·${status}】`;
+  if (options.general) return `${prefix}${text.trim()}`;
   const tc = formatSourceTimecode(sourceFrame, fps);
-  return `【素材审阅·${status}】@${tc} ${text.trim()}`;
+  const pin = options.pin
+    ? ` #pin=${clamp01(options.pin.x).toFixed(2)},${clamp01(options.pin.y).toFixed(2)}`
+    : "";
+  return `${prefix}@${tc}${pin} ${text.trim()}`;
 }
 
 export function parseAssetReviewNote(note: unknown): {
   resolved: boolean;
   timecode: string | null;
+  pin: ReviewPin | null;
+  general: boolean;
   text: string;
 } | null {
   if (typeof note !== "string") return null;
   const match = note.match(
-    /^【素材审阅·(待处理|已处理)】\s*(?:@(\d{2}:\d{2}(?:\.\d{1,2})?)\s+)?([\s\S]*)$/,
+    /^【素材审阅·(待处理|已处理)】\s*(?:@(\d{2}:\d{2}(?:\.\d{1,2})?)\s*)?(?:#pin=([0-9.]+),([0-9.]+)\s*)?([\s\S]*)$/,
   );
   if (!match) return null;
+  const timecode = match[2] ?? null;
+  const pinX = match[3] !== undefined ? Number(match[3]) : NaN;
+  const pinY = match[4] !== undefined ? Number(match[4]) : NaN;
+  const pin =
+    Number.isFinite(pinX) && Number.isFinite(pinY)
+      ? { x: clamp01(pinX), y: clamp01(pinY) }
+      : null;
   return {
     resolved: match[1] === "已处理",
-    timecode: match[2] ?? null,
-    text: match[3] ?? "",
+    timecode,
+    pin,
+    general: timecode === null,
+    text: match[5] ?? "",
   };
 }
 
@@ -98,6 +121,8 @@ export function readAssetReviewMarker(marker: ReviewMarkerLike): {
   resolved: boolean;
   text: string;
   sourceFrame: number;
+  general: boolean;
+  pin: ReviewPin | null;
 } | null {
   if (!isAssetReviewMarker(marker)) return null;
   const assetId = marker.target?.assetId ?? "";
@@ -111,7 +136,9 @@ export function readAssetReviewMarker(marker: ReviewMarkerLike): {
       assetId,
       resolved: parsed.resolved,
       text: parsed.text,
-      sourceFrame,
+      sourceFrame: parsed.general ? 0 : sourceFrame,
+      general: parsed.general,
+      pin: parsed.pin,
     };
   }
   const text = typeof marker.note === "string" ? marker.note.trim() : "";
@@ -120,6 +147,8 @@ export function readAssetReviewMarker(marker: ReviewMarkerLike): {
     resolved: marker.color === "green",
     text,
     sourceFrame,
+    general: false,
+    pin: null,
   };
 }
 

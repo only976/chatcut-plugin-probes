@@ -119,28 +119,48 @@ export class AssetReviewService extends TypertRemoteService {
     assetId: string;
     frame: number;
     text: string;
+    general?: boolean;
+    pin?: { x: number; y: number } | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
     assetId: string;
     sourceFrame: number;
+    general: boolean;
   }> {
     const text = assertText(input.text);
     const assetId = String(input.assetId ?? "");
     if (!assetId) throw new Error("未选择素材");
-    const requestedFrame = assertFrame(input.frame);
+    const general = Boolean(input.general);
+    const requestedFrame = general ? 0 : assertFrame(input.frame);
+    const pin =
+      !general &&
+      input.pin &&
+      Number.isFinite(Number(input.pin.x)) &&
+      Number.isFinite(Number(input.pin.y))
+        ? {
+            x: Math.max(0, Math.min(1, Number(input.pin.x))),
+            y: Math.max(0, Math.min(1, Number(input.pin.y))),
+          }
+        : null;
     return this.mutate((draft) => {
       const asset = draft.assets?.[assetId];
       if (!asset) throw new Error("素材不存在（可能已被删除）");
       const timeline = timelineOf(draft, input.timelineId);
       const fps = normalizeFps(draft.frameRate);
       const maxFrames = assetFrames(asset, fps);
-      const sourceFrame =
-        maxFrames > 0 ? Math.min(requestedFrame, maxFrames - 1) : 0;
+      const sourceFrame = general
+        ? 0
+        : maxFrames > 0
+          ? Math.min(requestedFrame, maxFrames - 1)
+          : 0;
       const marker: ReviewMarkerLike = {
-        id: `asset-review:${assetId}:f${sourceFrame}:${randomUUID()}`,
+        id: `asset-review:${assetId}:${general ? "g" : `f${sourceFrame}`}:${randomUUID()}`,
         name: "素材审阅",
-        note: formatAssetReviewNote(false, sourceFrame, fps, text),
+        note: formatAssetReviewNote(false, sourceFrame, fps, text, {
+          general,
+          pin,
+        }),
         color: "yellow",
         startFrame: sourceFrame,
         durationFrames: 0,
@@ -152,6 +172,7 @@ export class AssetReviewService extends TypertRemoteService {
         markerId: marker.id,
         assetId,
         sourceFrame,
+        general,
       };
     });
   }
@@ -181,6 +202,7 @@ export class AssetReviewService extends TypertRemoteService {
         view.sourceFrame,
         fps,
         view.text,
+        { general: view.general, pin: view.pin },
       );
       const color = resolved ? "green" : "yellow";
       markers[index] = {

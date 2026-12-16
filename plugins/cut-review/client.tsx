@@ -3,12 +3,19 @@ import type {
   MemoryProjectModel,
   PluginClientContext,
   SelectionTarget,
+  ViewerOverlayProps,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
 import { Input } from "@chatcut/ui/input";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   canFollowItemAtFrame,
+  formatTimelineTimecode,
   isItemMarkerVisibleInItem,
   itemCoversFrame,
   itemMarkerFrameToTimelineFrame,
@@ -16,6 +23,7 @@ import {
   readCutReviewMarker,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
+  type ReviewPin,
 } from "./review-shared";
 
 export const inject = [
@@ -50,6 +58,15 @@ type CutReviewItem = {
   frame: number;
   hidden: boolean;
   itemLabel: string;
+  pin: ReviewPin | null;
+};
+
+type CutPendingPin = ReviewPin & { frame: number };
+
+type CutStoreState = {
+  selectedId: string | null;
+  pinMode: boolean;
+  pendingPin: CutPendingPin | null;
 };
 
 function timelineOf(
@@ -78,15 +95,6 @@ function pickItemAtFrame(
     }
   }
   return null;
-}
-
-function formatTime(frame: number, fps: number): string {
-  const safe = Math.max(0, Math.round(frame));
-  const totalSec = safe / fps;
-  const m = Math.floor(totalSec / 60);
-  const s = Math.floor(totalSec % 60);
-  const f = Math.floor(safe % Math.max(1, Math.round(fps)));
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(f).padStart(2, "0")}`;
 }
 
 function readCutItems(
@@ -122,6 +130,7 @@ function readCutItems(
         ),
         hidden: !isItemMarkerVisibleInItem(item, rawFrame, fps),
         itemLabel: asset?.name || item.type || "片段",
+        pin: view.pin,
       });
     } else if (target.kind === "timeline") {
       items.push({
@@ -133,6 +142,7 @@ function readCutItems(
         frame: Math.max(0, Math.round(rawFrame)),
         hidden: false,
         itemLabel: "",
+        pin: view.pin,
       });
     }
   }
@@ -148,13 +158,13 @@ export function apply(ctx: PluginClientContext) {
 
   const zh = {
     标题: "成片审阅",
-    副标题: "意见写进时间线原生 marker，AI 可读；跟随片段的批注随二次剪辑自动移动。",
+    副标题: "时间线原生批注：画面打点、逐帧定位、跟随片段；AI 可读可改。",
     跟随片段: "跟随片段",
     时间点: "时间点",
     标在时间点: "标在播放头位置",
     无片段回退: "此处无片段，将标在时间点",
-    输入批注: "写审片意见（例如：这里节奏太快、字幕挡住人脸）…",
-    添加审阅: "添加审阅",
+    输入批注: "写审片意见…（Enter 提交，Shift+Enter 换行）",
+    添加审阅: "添加批注",
     已添加跟随: "已添加（跟随片段）",
     已添加时间点: "已添加（标在时间点）",
     回退时间点: "已添加（此处无法跟随片段，已标在时间点）",
@@ -174,9 +184,48 @@ export function apply(ctx: PluginClientContext) {
     状态已更新: "状态已更新",
     已删除: "已删除",
     片段: "片段",
+    在画面上点位置: "在画面上点位置",
+    已标位置: "已标位置",
+    重选位置: "重选位置",
+    点击画面选择位置: "点击画面选择批注位置",
+    含位置: "含位置",
+    搜索: "搜索意见…",
+    无匹配: "没有匹配的意见。",
+    意见: "意见",
+    进度: "已处理",
+    第几帧: "第",
+    帧: "帧",
+    当前帧: "当前帧",
+    快捷键: "↑/↓ 上/下一条意见 · N 写意见 · 点击画面标记位置后可直接输入",
+    序号: "#",
+    添加了位置: "已标画面位置",
+    等待写内容: "位置已标，写意见后提交",
+    写意见: "写意见",
+    上一条: "上一条意见 (↑)",
+    下一条: "下一条意见 (↓)",
+    当前时间线: "当前时间线",
   };
   locale.register("chatcut.cut-review", { en: zh, zh });
   const t = locale.bind("chatcut.cut-review");
+
+  // Module-level store shared by the workspace panel and the Viewer overlay.
+  let cutStore: CutStoreState = {
+    selectedId: null,
+    pinMode: false,
+    pendingPin: null,
+  };
+  const storeListeners = new Set<() => void>();
+  const subscribeStore = (listener: () => void) => {
+    storeListeners.add(listener);
+    return () => {
+      storeListeners.delete(listener);
+    };
+  };
+  const getStore = () => cutStore;
+  const setStore = (patch: Partial<CutStoreState>) => {
+    cutStore = { ...cutStore, ...patch };
+    for (const listener of storeListeners) listener();
+  };
 
   function CutReviewPanel() {
     useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
@@ -192,6 +241,7 @@ export function apply(ctx: PluginClientContext) {
       selection!.subscribe,
       selection!.getSnapshot,
     ) as readonly SelectionTarget[];
+    const cut = useSyncExternalStore(subscribeStore, getStore);
 
     const timelineId = snap.state.timelineId;
     const timeline = timelineOf(snap, timelineId);
@@ -201,16 +251,62 @@ export function apply(ctx: PluginClientContext) {
     const [text, setText] = useState("");
     const [anchor, setAnchor] = useState<"item" | "timeline">("item");
     const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
+    const [search, setSearch] = useState("");
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
+    const composerRef = useRef<HTMLTextAreaElement | null>(null);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const [panelWidth, setPanelWidth] = useState(0);
+
+    useEffect(() => {
+      const el = rootRef.current;
+      if (!el) return;
+      setPanelWidth(el.getBoundingClientRect().width);
+      const observer = new ResizeObserver((entries) => {
+        const next = entries[0]?.contentRect.width;
+        if (typeof next === "number") setPanelWidth(next);
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, []);
 
     useEffect(() => {
       setStatus(null);
       setError(null);
+      setStore({ selectedId: null, pinMode: false, pendingPin: null });
     }, [timelineId]);
 
+    // A pin belongs to the frame where it was placed; moving the playhead
+    // invalidates it so the comment cannot mix two frames.
+    useEffect(() => {
+      if (cut.pendingPin && cut.pendingPin.frame !== playFrame) {
+        setStore({ pendingPin: null });
+      }
+    }, [playFrame, cut.pendingPin?.frame]);
+
+    useEffect(() => {
+      if (cut.pendingPin) {
+        setTimeout(() => composerRef.current?.focus(), 0);
+      }
+    }, [cut.pendingPin?.frame, cut.pendingPin?.x, cut.pendingPin?.y]);
+
     const items = readCutItems(snap, timelineId, fps);
+    const noteNumber = new Map<string, number>();
+    items.forEach((item, idx) => noteNumber.set(item.markerId, idx + 1));
+
+    const counts = {
+      all: items.length,
+      open: items.filter((item) => !item.resolved).length,
+      resolved: items.filter((item) => item.resolved).length,
+    };
+    const query = search.trim().toLowerCase();
+    const visibleItems = items.filter((item) => {
+      if (filter === "open" && item.resolved) return false;
+      if (filter === "resolved" && !item.resolved) return false;
+      if (query && !item.text.toLowerCase().includes(query)) return false;
+      return true;
+    });
 
     const selectedItemTarget = selectionSnap.find(
       (
@@ -221,15 +317,20 @@ export function apply(ctx: PluginClientContext) {
     const selectedItem = selectedItemTarget
       ? timeline?.items?.[selectedItemTarget.itemId]
       : undefined;
-    const playItem = timeline ? pickItemAtFrame(timeline, playFrame, false) : null;
+    const playItem = timeline
+      ? pickItemAtFrame(timeline, playFrame, false)
+      : null;
     let follow: { itemId: string; item: TimelineItem } | null = null;
     if (
       selectedItemTarget &&
       selectedItem &&
-      canFollowItemAtFrame(selectedItem, playFrame)
+      canFollowItemAtFrame(selectedItem, playFrame, fps)
     ) {
       follow = { itemId: selectedItemTarget.itemId, item: selectedItem };
-    } else if (playItem && canFollowItemAtFrame(playItem.item, playFrame)) {
+    } else if (
+      playItem &&
+      canFollowItemAtFrame(playItem.item, playFrame, fps)
+    ) {
       follow = playItem;
     }
     const followName = follow
@@ -243,18 +344,75 @@ export function apply(ctx: PluginClientContext) {
         })()
       : null;
 
-    const counts = {
-      all: items.length,
-      open: items.filter((item) => !item.resolved).length,
-      resolved: items.filter((item) => item.resolved).length,
+    function selectItem(item: CutReviewItem, seek = true) {
+      setStore({ selectedId: item.markerId, pinMode: false });
+      if (seek && !item.hidden) {
+        void playback!.editor.seek(item.frame as never);
+      }
+    }
+
+    function jumpAdjacent(direction: -1 | 1) {
+      if (items.length === 0) return;
+      const target =
+        direction < 0
+          ? ([...items].reverse().find((n) => n.frame < playFrame) ??
+            items[items.length - 1])
+          : (items.find((n) => n.frame > playFrame) ?? items[0]);
+      if (target) selectItem(target);
+    }
+
+    // Keyboard shortcuts: ↑/↓ jump between comments, N focuses composer.
+    const liveRef = useRef({
+      items: [] as CutReviewItem[],
+      jump: (_direction: -1 | 1) => undefined as void,
+      composer: null as HTMLTextAreaElement | null,
+    });
+    liveRef.current = {
+      items,
+      jump: jumpAdjacent,
+      composer: composerRef.current,
     };
-    const visibleItems = items.filter((item) =>
-      filter === "all"
-        ? true
-        : filter === "open"
-          ? !item.resolved
-          : item.resolved,
-    );
+    useEffect(() => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const live = liveRef.current;
+        if (event.key === "ArrowUp") {
+          if (live.items.length === 0) return;
+          event.preventDefault();
+          live.jump(-1);
+        } else if (event.key === "ArrowDown") {
+          if (live.items.length === 0) return;
+          event.preventDefault();
+          live.jump(1);
+        } else if (event.key.toLowerCase() === "n") {
+          event.preventDefault();
+          live.composer?.focus();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
+
+    function togglePinMode() {
+      if (cut.pinMode || cut.pendingPin) {
+        setStore({ pinMode: false, pendingPin: null });
+        return;
+      }
+      if (editorSnap.playing) void playback!.editor.pause();
+      setStore({ pinMode: true, pendingPin: null });
+      setStatus(null);
+      setError(null);
+    }
 
     async function handleAdd() {
       const trimmed = text.trim();
@@ -269,12 +427,20 @@ export function apply(ctx: PluginClientContext) {
           text: trimmed,
           anchor,
           itemId: anchor === "item" ? (follow?.itemId ?? null) : null,
+          pin: cut.pendingPin
+            ? { x: cut.pendingPin.x, y: cut.pendingPin.y }
+            : null,
         });
         if (!res.ok) {
           setError(res.error.message);
           return;
         }
         setText("");
+        setStore({
+          pendingPin: null,
+          pinMode: false,
+          selectedId: res.value.markerId,
+        });
         setStatus(
           res.value.anchorKind === "item"
             ? t("已添加跟随")
@@ -340,7 +506,12 @@ export function apply(ctx: PluginClientContext) {
           markerId: item.markerId,
         });
         if (!res.ok) setError(res.error.message);
-        else setStatus(t("已删除"));
+        else {
+          setStatus(t("已删除"));
+          if (cutStore.selectedId === item.markerId) {
+            setStore({ selectedId: null });
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -348,30 +519,68 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    return (
-      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2.5 overflow-hidden p-3">
-        <div className="min-w-0 space-y-0.5">
-          <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-          <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
-        </div>
+    const wide = panelWidth >= 720;
+    const resolvedPercent =
+      counts.all > 0 ? (counts.resolved / counts.all) * 100 : 0;
 
-        {(error || status) && (
-          <div
-            className={
-              error
-                ? "border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-2.5 py-1.5 text-xs"
-                : "border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-1.5 text-xs"
-            }
-          >
-            {error ?? status}
+    const header = (
+      <div className="min-w-0 shrink-0 space-y-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-ui-body font-medium">{t("标题")}</h2>
+            <p className="text-text-secondary text-ui-caption">
+              {t("副标题")}
+            </p>
+          </div>
+          <div className="text-text-tertiary shrink-0 text-right text-[11px] tabular-nums">
+            <div>
+              <span style={{ color: "#ef4444" }}>
+                {t("待处理")} {counts.open}
+              </span>
+              <span className="mx-1">·</span>
+              <span style={{ color: "#10b981" }}>
+                {t("已处理")} {counts.resolved}
+              </span>
+            </div>
+            <div className="text-[10px]">
+              {t("进度")} {counts.resolved}/{counts.all}
+            </div>
+          </div>
+        </div>
+        {counts.all > 0 && (
+          <div className="bg-surface-elevated h-1 w-full overflow-hidden rounded-full">
+            <div
+              className="h-full rounded-full transition-all"
+              style={{
+                width: `${resolvedPercent}%`,
+                backgroundColor: "#10b981",
+              }}
+            />
           </div>
         )}
+      </div>
+    );
 
-        <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2">
-          <span className="text-text-secondary text-ui-caption tabular-nums">
-            {formatTime(playFrame, fps)}
+    const alert = (error || status) && (
+      <div
+        className={
+          error
+            ? "border-destructive/40 bg-destructive/10 text-destructive shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
+            : "border-divider bg-surface-overlay text-text-secondary shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
+        }
+      >
+        {error ?? status}
+      </div>
+    );
+
+    const composer = (
+      <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-text-secondary text-[11px] tabular-nums">
+            {t("当前帧")} {formatTimelineTimecode(playFrame, fps)} ·{" "}
+            {t("第几帧")} {playFrame} {t("帧")}
           </span>
-          <div className="flex gap-1">
+          <div className="ml-auto flex gap-1">
             <Button
               onClick={() => setAnchor("item")}
               size="compact"
@@ -387,27 +596,51 @@ export function apply(ctx: PluginClientContext) {
               {t("时间点")}
             </Button>
           </div>
-          <span className="text-text-tertiary min-w-0 flex-1 truncate text-[11px]">
-            {anchor === "timeline"
-              ? t("标在时间点")
-              : follow
-                ? `→ ${followName}`
-                : t("无片段回退")}
-          </span>
         </div>
-
-        <div className="flex items-center gap-1.5">
-          <Input
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                void handleAdd();
-              }
-            }}
-            placeholder={t("输入批注")}
-            value={text}
-          />
+        <div className="text-text-tertiary text-[11px]">
+          {anchor === "timeline"
+            ? t("标在时间点")
+            : follow
+              ? `→ ${followName}`
+              : t("无片段回退")}
+        </div>
+        <textarea
+          className="border-divider-strong bg-background text-text-primary rounded-control w-full resize-none border px-2 py-1.5 text-xs leading-relaxed outline-none"
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              void handleAdd();
+            }
+          }}
+          placeholder={t("输入批注")}
+          ref={composerRef}
+          rows={2}
+          value={text}
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
+            onClick={togglePinMode}
+            size="compact"
+            variant={cut.pinMode || cut.pendingPin ? "secondary" : "ghost"}
+          >
+            {cut.pendingPin
+              ? `◎ ${t("已标位置")} · ${t("重选位置")}`
+              : `◎ ${t("在画面上点位置")}`}
+          </Button>
+          <span className="text-text-tertiary text-[10px]">
+            {cut.pinMode
+              ? t("点击画面选择位置")
+              : cut.pendingPin
+                ? `${t("已标画面位置")} · ${formatTimelineTimecode(cut.pendingPin.frame, fps)}`
+                : t("当前时间线")}
+          </span>
+          <Button
+            className="ml-auto"
             disabled={Boolean(busy) || !text.trim()}
             onClick={() => void handleAdd()}
             size="compact"
@@ -415,7 +648,11 @@ export function apply(ctx: PluginClientContext) {
             {t("添加审阅")}
           </Button>
         </div>
+      </div>
+    );
 
+    const filters = (
+      <div className="border-divider space-y-1.5 border-b p-2">
         <div className="flex items-center gap-1">
           {(["all", "open", "resolved"] as const).map((key) => (
             <Button
@@ -432,29 +669,50 @@ export function apply(ctx: PluginClientContext) {
               {counts[key]}
             </Button>
           ))}
+          <span className="text-text-tertiary ml-auto text-[10px]">
+            {t("意见")} {items.length}
+          </span>
         </div>
+        <Input
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={t("搜索")}
+          value={search}
+        />
+      </div>
+    );
 
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
-          {visibleItems.length === 0 ? (
-            <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
-              {t("暂无")}
-            </div>
-          ) : (
-            visibleItems.map((item) => (
+    const list = (
+      <>
+        {visibleItems.length === 0 ? (
+          <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
+            {items.length === 0 ? t("暂无") : t("无匹配")}
+          </div>
+        ) : (
+          visibleItems.map((item) => {
+            const active = cut.selectedId === item.markerId;
+            const ordinal = noteNumber.get(item.markerId);
+            return (
               <div
-                className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5"
+                className={
+                  active
+                    ? "border-primary bg-surface-overlay hover:border-divider-strong cursor-pointer space-y-1.5 rounded-lg border p-2.5"
+                    : "border-divider bg-surface-overlay hover:border-divider-strong cursor-pointer space-y-1.5 rounded-lg border p-2.5"
+                }
                 key={item.markerId}
+                onClick={() => selectItem(item)}
                 style={{
                   borderLeft: `3px solid ${item.resolved ? "#10b981" : "#ef4444"}`,
-                  opacity: item.hidden ? 0.65 : 1,
+                  opacity: item.hidden ? 0.7 : 1,
                 }}
               >
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-text-primary text-xs leading-relaxed break-words whitespace-pre-wrap">
-                      {item.text || t("空内容")}
-                    </div>
                     <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                      {ordinal !== undefined && (
+                        <span className="bg-surface-elevated text-text-secondary rounded px-1 text-[10px] font-semibold">
+                          #{ordinal}
+                        </span>
+                      )}
                       <span
                         style={{
                           color: item.resolved ? "#10b981" : "#ef4444",
@@ -463,7 +721,10 @@ export function apply(ctx: PluginClientContext) {
                         ● {item.resolved ? t("已处理") : t("待处理")}
                       </span>
                       <span className="tabular-nums">
-                        {formatTime(item.frame, fps)}
+                        {formatTimelineTimecode(item.frame, fps)}
+                      </span>
+                      <span className="tabular-nums">
+                        {t("第几帧")} {item.frame} {t("帧")}
                       </span>
                       <span>
                         ·{" "}
@@ -471,13 +732,26 @@ export function apply(ctx: PluginClientContext) {
                           ? `${t("跟随片段")}${item.itemLabel ? `：${item.itemLabel}` : ""}`
                           : t("时间点")}
                       </span>
-                      {item.hidden && <span>· {t("当前裁剪后不可见")}</span>}
+                      {item.pin && (
+                        <span title={t("含位置")}>
+                          ◎ {t("已标位置")}
+                        </span>
+                      )}
+                      {item.hidden && (
+                        <span>· {t("当前裁剪后不可见")}</span>
+                      )}
+                    </div>
+                    <div className="text-text-primary text-xs leading-relaxed break-words whitespace-pre-wrap">
+                      {item.text || t("空内容")}
                     </div>
                   </div>
                   <button
                     className="text-text-tertiary hover:text-destructive shrink-0 px-1 text-xs"
                     disabled={Boolean(busy)}
-                    onClick={() => void handleDelete(item)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleDelete(item);
+                    }}
                     title={t("删除")}
                     type="button"
                   >
@@ -486,10 +760,11 @@ export function apply(ctx: PluginClientContext) {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <Button
-                    disabled={Boolean(busy) || item.hidden}
-                    onClick={() =>
-                      void playback!.editor.seek(item.frame as never)
-                    }
+                    disabled={item.hidden}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      selectItem(item);
+                    }}
                     size="compact"
                     variant="secondary"
                   >
@@ -497,7 +772,10 @@ export function apply(ctx: PluginClientContext) {
                   </Button>
                   <Button
                     disabled={Boolean(busy)}
-                    onClick={() => void handleToggle(item)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleToggle(item);
+                    }}
                     size="compact"
                     variant="outline"
                   >
@@ -505,7 +783,10 @@ export function apply(ctx: PluginClientContext) {
                   </Button>
                   <Button
                     disabled={Boolean(busy)}
-                    onClick={() => void handleMove(item)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleMove(item);
+                    }}
                     size="compact"
                     variant="ghost"
                   >
@@ -513,9 +794,210 @@ export function apply(ctx: PluginClientContext) {
                   </Button>
                 </div>
               </div>
-            ))
-          )}
-        </div>
+            );
+          })
+        )}
+      </>
+    );
+
+    const rootScrolls = panelWidth > 0 && panelWidth < 560;
+
+    return (
+      <div
+        className={`bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 p-3 ${rootScrolls && !wide ? "overflow-y-auto" : "overflow-hidden"}`}
+        ref={rootRef}
+      >
+        {header}
+        {alert}
+        {wide ? (
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] gap-2.5">
+            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col rounded-lg border">
+              {filters}
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
+                {list}
+              </div>
+            </div>
+            <div className="min-h-0 space-y-2 overflow-y-auto">
+              {composer}
+              <div className="text-text-tertiary px-1 text-[10px] leading-relaxed">
+                {t("快捷键")}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+            {composer}
+            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-1 flex-col rounded-lg border">
+              {filters}
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
+                {list}
+              </div>
+            </div>
+            <div className="text-text-tertiary shrink-0 text-center text-[10px]">
+              {t("快捷键")}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function CutReviewOverlay(props: ViewerOverlayProps) {
+    const snap = useSyncExternalStore(
+      project!.subscribe,
+      project!.getSnapshot,
+    ) as MemoryProjectModel;
+    const cut = useSyncExternalStore(subscribeStore, getStore);
+    const timelineId = snap.state.timelineId;
+    const fps = normalizeFps(snap.frameRate);
+    const items = readCutItems(snap, timelineId, fps);
+    const noteNumber = new Map<string, number>();
+    items.forEach((item, idx) => noteNumber.set(item.markerId, idx + 1));
+
+    const frame = Math.round(Number(props.frame) || 0);
+    const pins = items.filter(
+      (item) => item.pin && !item.hidden && item.frame === frame,
+    );
+    const pending =
+      cut.pendingPin && cut.pendingPin.frame === frame
+        ? cut.pendingPin
+        : null;
+    const u = Math.max(0.4, (Number(props.width) || 1920) / 1920);
+    const pinSize = 34 * u;
+    const pinFont = 16 * u;
+
+    if (pins.length === 0 && !pending && !cut.pinMode) return null;
+
+    return (
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          overflow: "hidden",
+        }}
+      >
+        {pins.map((item) => {
+          const active = cut.selectedId === item.markerId;
+          return (
+            <button
+              aria-label={`${noteNumber.get(item.markerId) ?? ""} ${item.text}`}
+              key={item.markerId}
+              onClick={(event) => {
+                event.stopPropagation();
+                setStore({ selectedId: item.markerId });
+              }}
+              style={{
+                position: "absolute",
+                left: `${(item.pin?.x ?? 0.5) * 100}%`,
+                top: `${(item.pin?.y ?? 0.5) * 100}%`,
+                transform: "translate(-50%, -50%)",
+                width: pinSize,
+                height: pinSize,
+                padding: 0,
+                borderRadius: 999,
+                border: `${2 * u}px solid #ffffff`,
+                backgroundColor: item.resolved ? "#10b981" : "#ef4444",
+                color: "#111111",
+                fontSize: pinFont,
+                fontWeight: 800,
+                lineHeight: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                pointerEvents: "auto",
+                cursor: "pointer",
+                zIndex: 5,
+                boxShadow: active
+                  ? `0 0 0 ${3 * u}px rgba(59,130,246,0.95)`
+                  : `0 ${2 * u}px ${6 * u}px rgba(0,0,0,0.35)`,
+              }}
+              title={`${item.resolved ? t("已处理") : t("待处理")} · ${formatTimelineTimecode(item.frame, fps)} · ${item.text}`}
+              type="button"
+            >
+              {noteNumber.get(item.markerId)}
+            </button>
+          );
+        })}
+        {pending && (
+          <div
+            style={{
+              position: "absolute",
+              left: `${pending.x * 100}%`,
+              top: `${pending.y * 100}%`,
+              transform: "translate(-50%, -50%)",
+              width: pinSize,
+              height: pinSize,
+              borderRadius: 999,
+              border: `${2 * u}px solid #ffffff`,
+              backgroundColor: "#3b82f6",
+              color: "#ffffff",
+              fontSize: pinFont,
+              fontWeight: 800,
+              lineHeight: 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              pointerEvents: "none",
+              zIndex: 6,
+              boxShadow: `0 0 0 ${3 * u}px rgba(59,130,246,0.45)`,
+            }}
+          >
+            +
+          </div>
+        )}
+        {cut.pinMode && (
+          <div
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const x = Math.max(
+                0,
+                Math.min(1, (event.clientX - rect.left) / rect.width),
+              );
+              const y = Math.max(
+                0,
+                Math.min(1, (event.clientY - rect.top) / rect.height),
+              );
+              setStore({
+                pendingPin: {
+                  x: Math.round(x * 1000) / 1000,
+                  y: Math.round(y * 1000) / 1000,
+                  frame,
+                },
+                pinMode: false,
+              });
+            }}
+            style={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "auto",
+              cursor: "crosshair",
+              zIndex: 10,
+            }}
+            title={t("点击画面选择位置")}
+          />
+        )}
+        {cut.pinMode && (
+          <div
+            style={{
+              position: "absolute",
+              top: 18 * u,
+              left: "50%",
+              transform: "translateX(-50%)",
+              pointerEvents: "none",
+              zIndex: 11,
+              backgroundColor: "rgba(0,0,0,0.78)",
+              color: "#ffffff",
+              fontSize: 22 * u,
+              padding: `${8 * u}px ${18 * u}px`,
+              borderRadius: 10 * u,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {t("点击画面选择位置")}
+          </div>
+        )}
       </div>
     );
   }
@@ -528,6 +1010,16 @@ export function apply(ctx: PluginClientContext) {
         name: "workspace.panels",
       },
       CutReviewPanel,
+    ),
+  );
+
+  ctx.slots.inject("viewer.overlay", () =>
+    ctx.slots.register(
+      {
+        id: "cut-review-viewer",
+        name: "viewer.overlay",
+      },
+      CutReviewOverlay,
     ),
   );
 }

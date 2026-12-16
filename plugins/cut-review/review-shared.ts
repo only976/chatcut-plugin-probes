@@ -1,20 +1,23 @@
 /**
  * Shared review-note conventions for the review plugins.
  *
- * Review records are native project timeline markers so the built-in Agent
- * can read and edit them with its own marker tools:
+ * Records are native project timeline markers so the built-in Agent can read
+ * and edit them with its own marker tools:
  * - cut review: markers targeted at the timeline or at a clip item.
  * - asset review: markers targeted at an asset (id carries the asset id).
  *
- * Human-visible status is encoded in the marker note prefix:
- *   【成片审阅·待处理】... / 【成片审阅·已处理】...
- *   【素材审阅·待处理】... / 【素材审阅·已处理】...
+ * Human-visible status and optional on-frame pin are encoded in the marker
+ * note prefix:
+ *   【成片审阅·待处理】正文
+ *   【成片审阅·待处理】#pin=0.48,0.62 正文
+ *   【素材审阅·已处理】@00:05.12 正文
  * The marker color mirrors the status for native UI (red/yellow -> open,
  * green -> resolved). Marker ids are prefixed so the plugin can still find
  * its records after the note is edited by the Agent.
  */
 
 export type ReviewCategory = "asset" | "cut";
+export type ReviewPin = { x: number; y: number };
 
 export const REVIEW_CATEGORY_LABEL: Record<ReviewCategory, string> = {
   asset: "素材审阅",
@@ -24,30 +27,47 @@ export const REVIEW_CATEGORY_LABEL: Record<ReviewCategory, string> = {
 export const REVIEW_OPEN_LABEL = "待处理";
 export const REVIEW_RESOLVED_LABEL = "已处理";
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
 export function formatReviewNote(
   category: ReviewCategory,
   resolved: boolean,
   text: string,
+  pin?: ReviewPin | null,
 ): string {
   const label = REVIEW_CATEGORY_LABEL[category];
   const status = resolved ? REVIEW_RESOLVED_LABEL : REVIEW_OPEN_LABEL;
-  return `【${label}·${status}】${text.trim()}`;
+  const pinToken = pin
+    ? `#pin=${clamp01(pin.x).toFixed(2)},${clamp01(pin.y).toFixed(2)} `
+    : "";
+  return `【${label}·${status}】${pinToken}${text.trim()}`;
 }
 
 export type ParsedReviewNote = {
   category: ReviewCategory;
   resolved: boolean;
   text: string;
+  pin: ReviewPin | null;
 };
 
 export function parseReviewNote(note: unknown): ParsedReviewNote | null {
   if (typeof note !== "string") return null;
-  const match = note.match(/^【(素材审阅|成片审阅)·(待处理|已处理)】\s*([\s\S]*)$/);
+  const match = note.match(
+    /^【(素材审阅|成片审阅)·(待处理|已处理)】\s*(?:#pin=([0-9.]+),([0-9.]+)\s*)?([\s\S]*)$/,
+  );
   if (!match) return null;
+  const pinX = match[3] !== undefined ? Number(match[3]) : NaN;
+  const pinY = match[4] !== undefined ? Number(match[4]) : NaN;
   return {
     category: match[1] === "素材审阅" ? "asset" : "cut",
     resolved: match[2] === "已处理",
-    text: match[3] ?? "",
+    text: match[5] ?? "",
+    pin:
+      Number.isFinite(pinX) && Number.isFinite(pinY)
+        ? { x: clamp01(pinX), y: clamp01(pinY) }
+        : null,
   };
 }
 
@@ -85,16 +105,18 @@ export function isCutReviewMarker(marker: ReviewMarkerLike): boolean {
 export function readCutReviewMarker(marker: ReviewMarkerLike): {
   resolved: boolean;
   text: string;
+  pin: ReviewPin | null;
 } | null {
   if (!isCutReviewMarker(marker)) return null;
   const parsed = parseReviewNote(marker.note);
   if (parsed?.category === "cut") {
-    return { resolved: parsed.resolved, text: parsed.text };
+    return { resolved: parsed.resolved, text: parsed.text, pin: parsed.pin };
   }
   const text = typeof marker.note === "string" ? marker.note.trim() : "";
   return {
     resolved: marker.color === "green",
     text,
+    pin: null,
   };
 }
 
@@ -157,6 +179,16 @@ export function normalizeFps(value: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 30;
 }
 
+export function formatTimelineTimecode(frame: number, fps: number): string {
+  const f = normalizeFps(fps);
+  const safe = Math.max(0, Math.round(frame));
+  const totalSec = safe / f;
+  const m = Math.floor(totalSec / 60);
+  const s = Math.floor(totalSec % 60);
+  const ff = Math.floor(safe % Math.max(1, Math.round(f)));
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ff).padStart(2, "0")}`;
+}
+
 function isTimedItem(item: ReviewMarkerItem): boolean {
   return item.type === "audio" || item.type === "video" || item.type === "gif";
 }
@@ -191,6 +223,7 @@ export function itemCoversFrame(
 export function canFollowItemAtFrame(
   item: ReviewMarkerItem,
   frame: number,
+  _fps?: number,
 ): boolean {
   if (item.enabled === false) return false;
   if (!itemCoversFrame(item, frame)) return false;
