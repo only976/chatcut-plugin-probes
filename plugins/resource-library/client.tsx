@@ -1,8 +1,9 @@
 import "@chatcut/plugin/remote";
-import type { PluginClientContext, PreparedDrag } from "@chatcut/plugin";
+import type { Drag, PluginClientContext, PreparedDrag } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
 import {
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type ReactNode,
   useEffect,
   useMemo,
@@ -409,6 +410,56 @@ function VideoFrameThumb({ src }: { src: string }) {
   );
 }
 
+// Prepares a drag for a project asset before dragstart. Retries briefly because
+// a just-imported asset can still be propagating from the host into the
+// renderer project store when the card first mounts.
+function usePreparedAssetDrag(drag: Drag | undefined, assetId?: string) {
+  const [ready, setReady] = useState(false);
+  const preparedRef = useRef<PreparedDrag | null>(null);
+  useEffect(() => {
+    preparedRef.current?.release();
+    preparedRef.current = null;
+    setReady(false);
+    if (!drag || !assetId) return;
+    const controller = new AbortController();
+    let active = true;
+    let retryTimer: number | undefined;
+    let attempts = 0;
+    const attempt = () => {
+      drag.actions
+        .prepare([{ kind: "asset", assetId }], controller.signal)
+        .then((prepared) => {
+          if (!active || controller.signal.aborted) {
+            prepared.release();
+            return;
+          }
+          preparedRef.current?.release();
+          preparedRef.current = prepared;
+          setReady(true);
+        })
+        .catch(() => {
+          if (!active || controller.signal.aborted) return;
+          attempts += 1;
+          if (attempts <= 12) {
+            retryTimer = window.setTimeout(attempt, 250);
+          } else {
+            setReady(false);
+          }
+        });
+    };
+    attempt();
+    return () => {
+      active = false;
+      window.clearTimeout(retryTimer);
+      controller.abort();
+      preparedRef.current?.release();
+      preparedRef.current = null;
+      setReady(false);
+    };
+  }, [assetId, drag]);
+  return { ready, preparedRef };
+}
+
 function HoverVideo({
   src,
   poster,
@@ -458,6 +509,9 @@ function HoverableMedia({
   poster,
   className,
   style,
+  drag,
+  dragAssetId,
+  onBlockedDragStart,
   children,
 }: {
   kind: string;
@@ -465,12 +519,34 @@ function HoverableMedia({
   poster?: string;
   className?: string;
   style?: CSSProperties;
+  drag?: Drag;
+  dragAssetId?: string;
+  onBlockedDragStart?: () => void;
   children: ReactNode;
 }) {
   const [hovering, setHovering] = useState(false);
   const [active, setActive] = useState(false);
   const [failed, setFailed] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
+  const assetDrag = usePreparedAssetDrag(drag, dragAssetId);
+  const handleMediaDragStart = (event: ReactDragEvent<HTMLDivElement>) => {
+    setHovering(false);
+    setActive(false);
+    window.clearTimeout(timerRef.current);
+    if (!drag) return;
+    if (!dragAssetId) {
+      // Remote search/favorite results are not project assets yet; explain
+      // instead of letting the drag silently do nothing.
+      event.preventDefault();
+      onBlockedDragStart?.();
+      return;
+    }
+    const prepared = assetDrag.preparedRef.current;
+    if (!prepared || !prepared.start(event.dataTransfer, event.currentTarget)) {
+      event.preventDefault();
+      drag.actions.reportFailure();
+    }
+  };
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
   useEffect(() => {
     window.clearTimeout(timerRef.current);
@@ -485,9 +561,18 @@ function HoverableMedia({
   return (
     <div
       className={className}
+      draggable={Boolean(drag)}
+      onDragStart={drag ? handleMediaDragStart : undefined}
       onPointerEnter={() => setHovering(true)}
       onPointerLeave={() => setHovering(false)}
       style={style}
+      title={
+        drag
+          ? dragAssetId
+            ? "拖到时间线轨道即可加入；悬停可预览"
+            : "先点「导入」加入素材池，再拖到时间线"
+          : undefined
+      }
     >
       {children}
       {playable ? (
@@ -556,50 +641,7 @@ export function apply(ctx: PluginClientContext) {
     label?: string;
     compact?: boolean;
   }) {
-    const [ready, setReady] = useState(false);
-    const preparedRef = useRef<PreparedDrag | null>(null);
-    useEffect(() => {
-      if (!drag || !assetId) return;
-      const controller = new AbortController();
-      let active = true;
-      let retryTimer: number | undefined;
-      let attempts = 0;
-      setReady(false);
-      const attempt = () => {
-        drag.actions
-          .prepare([{ kind: "asset", assetId }], controller.signal)
-          .then((prepared) => {
-            if (!active || controller.signal.aborted) {
-              prepared.release();
-              return;
-            }
-            preparedRef.current?.release();
-            preparedRef.current = prepared;
-            setReady(true);
-          })
-          .catch(() => {
-            if (!active || controller.signal.aborted) return;
-            // Right after import the asset can still be propagating from the
-            // host into the project store; retry briefly instead of staying
-            // permanently non-draggable.
-            attempts += 1;
-            if (attempts <= 12) {
-              retryTimer = window.setTimeout(attempt, 250);
-            } else {
-              setReady(false);
-            }
-          });
-      };
-      attempt();
-      return () => {
-        active = false;
-        window.clearTimeout(retryTimer);
-        controller.abort();
-        preparedRef.current?.release();
-        preparedRef.current = null;
-        setReady(false);
-      };
-    }, [assetId, drag]);
+    const { ready, preparedRef } = usePreparedAssetDrag(drag, assetId);
     if (!drag) return null;
     return (
       <span
@@ -1246,6 +1288,13 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    function importedAssetIdFor(item: AssetView): string | undefined {
+      const record = importsList.find(
+        (row) => row.provider === item.provider && row.sourceId === item.id,
+      );
+      return record?.assetId || undefined;
+    }
+
     function openDetail(item: AssetView) {
       setSelected(item);
       setVariantIndex(preferredVariantIndex(item));
@@ -1488,7 +1537,7 @@ export function apply(ctx: PluginClientContext) {
             设置
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.6.1
+            v0.6.2
           </span>
         </div>
 
@@ -1905,6 +1954,8 @@ export function apply(ctx: PluginClientContext) {
                     >
                       <HoverableMedia
                         className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
+                        drag={drag}
+                        dragAssetId={record.assetId || undefined}
                         kind={record.kind}
                         poster={record.thumbnailUrl}
                         previewUrl={record.previewUrl}
@@ -2085,7 +2136,17 @@ export function apply(ctx: PluginClientContext) {
                     >
                       <HoverableMedia
                         className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
+                        drag={drag}
+                        dragAssetId={
+                          (quickDone && importState?.assetId) ||
+                          importedAssetIdFor(item)
+                        }
                         kind={item.kind}
+                        onBlockedDragStart={() =>
+                          setToast(
+                            "先点「导入」加入素材池，导入后可直接把卡片拖到时间线",
+                          )
+                        }
                         poster={item.thumbnailUrl}
                         previewUrl={item.previewUrl}
                         style={{
@@ -2570,7 +2631,17 @@ export function apply(ctx: PluginClientContext) {
                       >
                         <HoverableMedia
                           className="bg-surface-raised relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-control"
+                          drag={drag}
+                          dragAssetId={
+                            (quickDone && importState?.assetId) ||
+                            importedAssetIdFor(item)
+                          }
                           kind={item.kind}
+                          onBlockedDragStart={() =>
+                            setToast(
+                              "先点「导入」加入素材池，导入后可直接把卡片拖到时间线",
+                            )
+                          }
                           poster={item.thumbnailUrl}
                           previewUrl={item.previewUrl}
                           style={{

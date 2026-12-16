@@ -95,3 +95,9 @@
 - 悬停预览在 0.4.2 为消除「放大遮挡 + 与拖拽冲突」被整体移除；0.6.1 以不放大、不弹浮层的方式恢复：`HoverableMedia` 包装搜索结果/收藏/已导入三类瓦片，仅视频在悬停 180ms 后在瓦片内原位挂载 `HoverVideo`（muted/loop/playsInline/autoPlay、pointer-events-none、z-10 覆盖在静态缩略图之上、onPlaying 后淡入；离开/出错即卸载或回退缩略图）。不改变瓦片尺寸、不遮住相邻卡片；拖拽手柄在瓦片下方卡片正文中，指针移向手柄即触发父级 pointerleave 停止预览，因此不会与拖拽竞争。
 - `DragToTimelineHandle` 的 `prepare()` 增加最多 12 次 × 250ms 的失败重试：刚导入的素材在 Host 返回 assetId 后可能尚未同步到 renderer project store，旧逻辑一次失败即永久停用拖拽并显示「准备中…」。
 - 拖到时间线仍走公开 `ctx.drag`（与内置 Media Pool 同一条 HTML5 drag 通道：`buildLibraryAssetDrag` + `beginLocalDrag` + `ASSET_DRAG_MIME`）；可拖动的是已进入当前项目素材池的 asset（已导入卡片、详情导入后、搜索结果导入成功后），未导入远程结果受公开契约限制（DragItem 只接受已有项目 asset 或 File）需先导入。
+
+## 0.6.2 瓦片整体可拖入时间线 + 未导入拖动提示
+
+- 用户反馈「拖动没有生效」：检查 ChatCut Dev 项目与插件存储，当前项目里只有 0.3 时代的旧 Openverse 导入记录（无 projectId/assetId，已被 listImports 过滤），0.4+ 之后没有新的 import 记录 —— 即用户拖的是搜索结果卡片本身。远程结果不是项目 asset，`ctx.drag.actions.prepare` 只接受已有项目 asset 或本地 File，拖起来原本完全没有反应。
+- 改进：抽出 `usePreparedAssetDrag`（保留准备失败重试）；`HoverableMedia`（三类瓦片：已导入/收藏/搜索结果）自身变为可拖拽面，已导入的 asset（当前会话导入状态或 `importsList` 里按 provider+sourceId 查到的 assetId）可直接按住缩略图拖到时间线；拖拽开始时停止悬停预览。未导入的瓦片 `draggable=true`，dragstart 时 `preventDefault()` 并 toast「先点导入加入素材池，导入后可直接把卡片拖到时间线」。
+- `DragToTimelineHandle` 复用同一 hook，行为不变。
