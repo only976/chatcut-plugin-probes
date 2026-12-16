@@ -62,3 +62,17 @@
 - 参照内置 Media Pool（`asset-tile-styles.ts` / `asset-card.tsx` / `toolbar.tsx`）：统一为紧凑文字工具栏 tabs、无卡片外框的 16:9 缩略图瓦片（`rounded-control` + 1px divider 边框、悬停/选中描边、`bg-popover/88` 时长徽标、标题+元信息在瓦片下方）；设置页使用 `rounded-control` 卡片。
 - 免 API Key 提供商（Openverse、Iconify）在设置页也显示官网与接口文档链接；新增「更多素材站（外链直达）」区块（Mixkit / Coverr / Videvo / Unsplash / BBC Sound Effects / Free Music Archive），标注类型与许可提示。
 - 真机报错修复：多来源并行搜索时多个 `remote.search` 同时进入 Host 的 `readConfig()` → `storageDomain.open(spec)`，触发 `domain 'chatcut_resource_library' is already open`（搜索页提示「1 个来源失败: Iconify」）。现在 Host 用 `storageTail` 队列串行化所有 storageDomain open/operation/close，覆盖并行搜索、导入后并行刷新 imports/cache、并行导入等所有路径。
+
+## 0.5.0 API Key 链路核查（2026-12-16）
+
+| 来源 | 核查结果 | 接入方式 |
+| --- | --- | --- |
+| Pexels | **官方 API 页明示新 Key 发放暂停（2026-09-30 起，无时间表）**；已有 Key 仍可调用，200 req/h、20k/月不变 | 保留提供商但设置页显示暂停提示，链接改为「查看官方说明」，placeholder 改为「已有 Pexels API Key」 |
+| Pixabay | 官方 API 文档页仍正常（登录/注册后显示 key），未见暂停公告（有社区传闻但官方无通知） | 保留 API Key 接入，获取链接指向 docs 页 |
+| Freesound | `/apiv2/apply/` 可访问（未登录跳登录），需先注册/登录 Freesound 账号再申请 API 凭证 | 保留 API Key 接入，原始文件下载仍需 OAuth2（预览导入） |
+| Openverse | 免 Key 可用（匿名约 100/min、1000/day）；官网改为 openverse.org，文档 docs.openverse.org | 保留免 Key 接入，OAuth 可选 |
+| Iconify | 免 Key 官方 API 可用 | 保留免 Key 接入 |
+| Unsplash | 开发者页可注册应用获取 Access Key；Demo 50 req/h、生产 1000 req/h 需申请；API 要求 hotlink 显示、署名与 download_location 下载追踪 | 0.5.0 新增提供商：搜索图片，展示 API 返回的 hotlink URL；导入前调用 photo detail + download_location；署名/链接带 UTM |
+| Jamendo | 开发者门户需注册后申请 client_id（仍有 OAuth 授权流程） | 暂未接入（外部链接/后续可加音乐） |
+
+同时提供无 API/条款受限站点外链：Mixkit、Coverr、Videvo、BBC Sound Effects、Free Music Archive。

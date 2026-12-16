@@ -146,7 +146,7 @@ function cacheExtension(
 }
 
 type ProviderKind = "image" | "video" | "audio" | "icon";
-type ProviderId = "openverse" | "pexels" | "pixabay" | "freesound" | "iconify";
+type ProviderId = "openverse" | "pexels" | "pixabay" | "unsplash" | "freesound" | "iconify";
 
 type ProviderMeta = {
   id: ProviderId;
@@ -167,7 +167,7 @@ const PROVIDERS: ProviderMeta[] = [
     description: "开放许可图片与音频聚合，免密钥直接检索",
     requiresKey: false,
     kinds: ["image", "audio"],
-    keyUrl: "https://api.openverse.org/",
+    keyUrl: "https://openverse.org/",
     docsUrl: "https://docs.openverse.org/",
     accent: "#f97316",
     keyPlaceholder: "",
@@ -175,13 +175,24 @@ const PROVIDERS: ProviderMeta[] = [
   {
     id: "pexels",
     name: "Pexels",
-    description: "高质量免费商用照片与视频",
+    description: "高质量免费商用照片与视频（官方已暂停发放新 Key，已有 Key 仍可用）",
     requiresKey: true,
     kinds: ["image", "video"],
     keyUrl: "https://www.pexels.com/api/",
     docsUrl: "https://www.pexels.com/api/documentation/",
     accent: "#10b981",
-    keyPlaceholder: "Pexels API Key",
+    keyPlaceholder: "已有 Pexels API Key",
+  },
+  {
+    id: "unsplash",
+    name: "Unsplash",
+    description: "高质量免费照片（开发者 Access Key；Demo 50 次/小时，需遵守署名/热链条款）",
+    requiresKey: true,
+    kinds: ["image"],
+    keyUrl: "https://unsplash.com/developers",
+    docsUrl: "https://unsplash.com/documentation",
+    accent: "#0f172a",
+    keyPlaceholder: "Unsplash Access Key",
   },
   {
     id: "pixabay",
@@ -223,6 +234,7 @@ const DEFAULT_PROVIDER_CONFIG: Record<ProviderId, { enabled: boolean; apiKey: st
   iconify: { enabled: true, apiKey: "" },
   pexels: { enabled: false, apiKey: "" },
   pixabay: { enabled: false, apiKey: "" },
+  unsplash: { enabled: false, apiKey: "" },
   freesound: { enabled: false, apiKey: "" },
 };
 
@@ -678,6 +690,131 @@ async function pexelsSearchVideos(
     results,
     total,
     hasMore: Boolean(json?.next_page) || page * perPage < total,
+    notice: "",
+  };
+}
+
+function unsplashLicense(): LicenseInfo {
+  return {
+    id: "unsplash-license",
+    name: "Unsplash License",
+    url: "https://unsplash.com/license",
+    attributionRequired: true,
+    commercialUse: true,
+    derivatives: true,
+    shareAlike: false,
+    attributionText: "",
+  };
+}
+
+async function searchUnsplash(
+  query: string,
+  apiKey: string,
+  kind: string,
+  page: number,
+  perPage: number,
+): Promise<SearchOutput> {
+  if (kind !== "all" && kind !== "image") {
+    return { results: [], total: 0, hasMore: false, notice: "Unsplash 仅支持图片检索" };
+  }
+  const params = new URLSearchParams({
+    query,
+    page: String(page),
+    per_page: String(Math.min(30, Math.max(3, perPage))),
+    content_filter: "high",
+  });
+  const json = await fetchJson(
+    `https://api.unsplash.com/search/photos?${params.toString()}`,
+    {
+      Authorization: `Client-ID ${apiKey}`,
+      "Accept-Version": "v1",
+    },
+  );
+  const raw = Array.isArray(json?.results) ? json.results : [];
+  const results: AssetResult[] = raw.map((photo: any) => {
+    const urls = photo.urls && typeof photo.urls === "object" ? photo.urls : {};
+    const user = photo.user && typeof photo.user === "object" ? photo.user : {};
+    const links = photo.links && typeof photo.links === "object" ? photo.links : {};
+    const userLinks =
+      user.links && typeof user.links === "object" ? user.links : {};
+    const appendUtm = (value: unknown) => {
+      const rawUrl = typeof value === "string" ? value : "";
+      if (!rawUrl) return "";
+      try {
+        const parsed = new URL(rawUrl);
+        if (!parsed.searchParams.has("utm_source")) {
+          parsed.searchParams.set("utm_source", "chatcut_resource_library");
+          parsed.searchParams.set("utm_medium", "referral");
+        }
+        return parsed.toString();
+      } catch {
+        return rawUrl;
+      }
+    };
+    const width = Number(photo.width) || 0;
+    const height = Number(photo.height) || 0;
+    const variants: Variant[] = [];
+    const add = (label: string, url: unknown) => {
+      if (typeof url !== "string" || !url) return;
+      if (variants.some((variant) => variant.url === url)) return;
+      variants.push({
+        label,
+        url,
+        width,
+        height,
+        fps: 0,
+        mime: "image/jpeg",
+        fileSizeBytes: 0,
+      });
+    };
+    add("Full 原图", urls.full);
+    add("Regular", urls.regular);
+    add("Small", urls.small);
+    const license = unsplashLicense();
+    const authorName = String(user.name || user.username || "Unsplash creator");
+    license.attributionText = `Photo by ${authorName} on Unsplash`;
+    const tags: string[] = Array.isArray(photo.tags)
+      ? photo.tags
+          .map((tag: any) => String(tag?.title || tag?.slug || ""))
+          .filter(Boolean)
+          .slice(0, 8)
+      : Array.isArray(photo.tags_preview)
+        ? photo.tags_preview
+            .map((tag: any) => String(tag?.title || ""))
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+    return {
+      provider: "unsplash",
+      id: String(photo.id ?? ""),
+      kind: "image",
+      title: String(
+        photo.description ||
+          photo.alt_description ||
+          `Unsplash photo ${photo.id}`,
+      ),
+      description: String(photo.alt_description || photo.description || ""),
+      tags,
+      creator: authorName,
+      creatorUrl: appendUtm(userLinks.html),
+      sourcePageUrl: appendUtm(links.html),
+      thumbnailUrl: String(urls.small || urls.regular || urls.full || ""),
+      previewUrl: String(urls.regular || urls.small || urls.full || ""),
+      license,
+      width,
+      height,
+      durationMs: 0,
+      format: "jpeg",
+      variants,
+      importNote: "Unsplash 导入时会先调用官方 download_location 记录下载；请保留作者署名与来源链接。",
+    };
+  });
+  const total = Number(json?.total) || results.length;
+  const totalPages = Number(json?.total_pages) || 0;
+  return {
+    results,
+    total,
+    hasMore: totalPages > 0 ? page < totalPages : results.length >= perPage,
     notice: "",
   };
 }
@@ -1587,6 +1724,9 @@ export class ResourceLibraryService extends TypertRemoteService {
       case "pixabay":
         output = await searchPixabay(query, apiKey, kind, page, perPage);
         break;
+      case "unsplash":
+        output = await searchUnsplash(query, apiKey, kind, page, perPage);
+        break;
       case "freesound":
         if (kind !== "all" && kind !== "audio") {
           output = {
@@ -1706,6 +1846,11 @@ export class ResourceLibraryService extends TypertRemoteService {
         await fetchJson(
           `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=nature&per_page=3`,
         );
+      } else if (provider.id === "unsplash") {
+        await fetchJson("https://api.unsplash.com/photos?per_page=1", {
+          Authorization: `Client-ID ${apiKey}`,
+          "Accept-Version": "v1",
+        });
       } else if (provider.id === "freesound") {
         await fetchJson(
           `https://freesound.org/apiv2/search/?query=cat&page_size=1&fields=id,name&token=${encodeURIComponent(apiKey)}`,
@@ -1849,6 +1994,27 @@ export class ResourceLibraryService extends TypertRemoteService {
     );
     if (previous?.assetId && (await this.assetExists(previous.assetId))) {
       return { assetId: previous.assetId, reused: true, cacheHit: true };
+    }
+    if (input.provider === "unsplash") {
+      try {
+        const apiKey = await this.keyFor("unsplash");
+        const detail = await fetchJson(
+          `https://api.unsplash.com/photos/${encodeURIComponent(input.sourceId)}`,
+          {
+            Authorization: `Client-ID ${apiKey}`,
+            "Accept-Version": "v1",
+          },
+        );
+        const trackUrl = String(detail?.links?.download_location || "");
+        if (trackUrl) {
+          await fetchJson(trackUrl, {
+            Authorization: `Client-ID ${apiKey}`,
+            "Accept-Version": "v1",
+          });
+        }
+      } catch {
+        // Best-effort download tracking per Unsplash API guidelines.
+      }
     }
     const cached = await this.ensureCached({
       provider: input.provider,

@@ -2,13 +2,14 @@
 
 - **用户故事**：不想离开 ChatCut 到处切图库/视频库/音效库。面板里像 Cherry Studio 一样管理外部素材提供商：勾选启用来源、填写各自的 API Key、测试连接；在搜索页按关键词 + 类型（图片/视频/音频/图标）+「仅可商用」筛选，查看缩略图/预览/时长/尺寸/作者/许可徽标，点开详情看许可与建议署名文本，选导入规格后一键导入素材池；来源、许可与署名记录随项目保存。
 - **内置提供商**：
-  - `Openverse`（免 Key；图片/音频，CC0/CC-BY/CC-BY-SA/CC-BY-NC 等，逐条返回许可与署名）；
-  - `Pexels`（API Key；图片/视频，Pexels License；默认 200 req/h、20k req/月）；
-  - `Pixabay`（API Key；图片/视频，Pixabay Content License；默认 100 req/60s）；
-  - `Freesound`（API Key；音效/环境声；导入高音质预览 MP3，原始文件需 OAuth2）；
+  - `Openverse`（免 Key；图片/音频，CC0/CC-BY/CC-BY-SA/CC-BY-NC 等，逐条返回许可与署名；官网 openverse.org）；
+  - `Pexels`（API Key；图片/视频，Pexels License；**官方 2026-09 起暂停发放新 Key，已有 Key 仍可用**，设置页明确提示并改为「查看官方说明」）；
+  - `Pixabay`（API Key；图片/视频，Pixabay Content License；2026-12 核查官方文档未发布暂停公告，登录/注册后可在 API 文档页查看 Key）；
+  - `Unsplash`（0.5.0 新增；Access Key，图片；官方开发者页可注册，Demo 50 req/h、生产 1000 req/h 需申请；遵守署名/热链要求，导入前调用 download_location 记录下载）；
+  - `Freesound`（API Key；音效/环境声；申请页需先登录 Freesound 账号；导入高音质预览 MP3，原始文件需 OAuth2）；
   - `Iconify`（免 Key；开源图标 SVG，按图标集返回 SPDX 许可）。
 - **设置页体验**：提供商卡片支持开关启用、密码框填写/显示 API Key、测试连接（显示延迟/错误）、修改自动保存；需要 Key 的展示「获取 API Key / 接口文档」，**免 Key 提供商也展示「访问官网 / 接口文档」链接**；API Key 只存在本机插件 `storageDomain`，不随插件分发。
-- **更多素材站（外链）**：设置页列出无公开 API 或条款受限的站点快捷链接：Mixkit、Coverr、Videvo、Unsplash、BBC Sound Effects、Free Music Archive，标出类型与许可提示，点击新窗口打开。
+- **更多素材站（外链）**：设置页列出无公开 API 或条款受限的站点快捷链接：Mixkit、Coverr、Videvo、BBC Sound Effects、Free Music Archive（Unsplash 已升级为内置提供商），标出类型与许可提示，点击新窗口打开。
 - **设计语言对齐本地素材库（0.4.3）**：移除渐变 Logo 头图，改为与内置 Media Pool 一致的紧凑文字工具栏 Tabs（搜索 / 素材库 / 设置 + 版本号）；结果/收藏/已导入改为 Media Pool 风格的无外框 16:9 缩略图瓦片（细边框 + 圆角、悬停高亮、底部名称与元信息、`bg-popover` 风格时长徽标）；网格密度接近 Media Pool（约 140px 自适应列）；设置页卡片改为 `rounded-control` 紧凑工具风。
 - **检索体验**：多来源聚合「全部来源」+ 单提供商 chips 切换；搜索框 Enter/点击搜索；类型分段筛选 + 仅可商用 + 构图方向（横向/竖向/方形）+ 时长范围（15s 内 / 15–60s / 60s+）；最近搜索历史 chips；无限滚动（IntersectionObserver 自动加载 + 手动加载更多兜底）；首屏推荐关键词；加载骨架/空结果/错误提示；密钥缺失时一键跳转设置；部分来源失败时保留其它来源结果并提示；移除了会放大遮挡的悬浮预览弹窗与缩略图悬停缩放；卡片直接显示缩略图/视频封面/音频波形/图标，点击卡片在详情弹窗里看大图与试听/播放，避免与「拖入时间线」手柄冲突。
 - **素材详情与导入**：结果卡片右下角有「导入」快捷按钮（默认规格直接导入素材池，无需打开详情）；卡片右上角勾选框多选后出现「并行导入」批量条，最多 4 路并发导入并逐项显示「导入中/已导入/已复用/重试」；单卡片多次点击互不阻塞；点卡片仍可打开详情；图片/视频/图标预览；音频卡片与详情用波形频谱可视化 + 音频图标占位，详情可试听；显示作者、来源页、尺寸/时长/格式/大小、许可徽标、建议署名（可复制）、许可原文链接；多规格素材（Pexels/Pixabay）可选分辨率/规格；导入后保存来源与许可快照到 `imports` 表；Iconify 图标下载 SVG 到临时文件后按本地 svg 导入。

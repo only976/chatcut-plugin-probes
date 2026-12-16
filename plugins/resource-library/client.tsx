@@ -98,12 +98,6 @@ const EXTERNAL_RESOURCE_LINKS = [
     note: "免费与付费混合，逐条确认许可",
   },
   {
-    name: "Unsplash",
-    url: "https://unsplash.com/",
-    kinds: "图片",
-    note: "免费照片；官方 API 有热链/审批限制，首版仅外链",
-  },
-  {
     name: "BBC Sound Effects",
     url: "https://sound-effects.bbcrewind.co.uk/",
     kinds: "音效",
@@ -118,6 +112,7 @@ const EXTERNAL_RESOURCE_LINKS = [
 ];
 
 const ALL_PROVIDERS_ID = "__all__";
+const PAUSED_KEY_PROVIDERS = new Set(["pexels"]);
 const FAVORITES_STORAGE_KEY = "chatcut.resource-library.favorites.v1";
 const RECENT_STORAGE_KEY = "chatcut.resource-library.recent-searches.v1";
 
@@ -397,6 +392,10 @@ export function apply(ctx: PluginClientContext) {
       all: ["nature", "city", "technology", "abstract", "people"],
       image: ["nature", "city", "texture", "space", "animals"],
       video: ["nature", "city", "clouds", "ocean", "animation"],
+    },
+    unsplash: {
+      all: ["nature", "city", "people", "architecture", "texture"],
+      image: ["nature", "city", "people", "architecture", "texture"],
     },
     freesound: {
       all: ["piano", "rain", "whoosh", "applause", "ambience"],
@@ -1288,7 +1287,7 @@ export function apply(ctx: PluginClientContext) {
             设置
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.4.3
+            v0.5.0
           </span>
         </div>
 
@@ -1439,6 +1438,18 @@ export function apply(ctx: PluginClientContext) {
                             {showKey[provider.id] ? "隐藏" : "显示"}
                           </button>
                         </div>
+                        {PAUSED_KEY_PROVIDERS.has(provider.id) ? (
+                          <div
+                            className="rounded-control border px-2 py-1 text-[10px] leading-relaxed"
+                            style={{
+                              borderColor: "rgba(245,158,11,0.32)",
+                              backgroundColor: "rgba(245,158,11,0.1)",
+                              color: "rgb(180,83,9)",
+                            }}
+                          >
+                            Pexels 官方已暂停发放新的 API Key（2026-09 起，无恢复时间表）；已有 Key 仍可继续使用并测试连接。
+                          </div>
+                        ) : null}
                         <div className="flex items-center justify-between text-[10px]">
                           <a
                             className="text-text-secondary hover:text-text-primary inline-flex items-center gap-1 underline decoration-dotted underline-offset-2"
@@ -1446,7 +1457,9 @@ export function apply(ctx: PluginClientContext) {
                             rel="noreferrer"
                             target="_blank"
                           >
-                            获取 API Key
+                            {PAUSED_KEY_PROVIDERS.has(provider.id)
+                              ? "查看官方说明"
+                              : "获取 API Key"}
                             <Icon name="external" size={10} />
                           </a>
                           <a
