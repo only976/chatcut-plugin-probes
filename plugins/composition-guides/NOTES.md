@@ -13,9 +13,14 @@
    - 绕过（0.2.9）：识别全画布 MG（宽高均 ≥ 合成画布 85%）后，不再用整块外框参与遮挡区/安全区碰撞；面板空状态改为提示「全屏 MG ×N 需看预览确认」，AI 审查 prompt 明确标注全屏 MG 并要求实际查看帧确认内部元素位置。
    - 契约缺口：插件公开契约拿不到 MG 内部 DOM/子元素布局或原生命中框；若要精确检测，需要宿主暴露 MG 子元素包围盒/已呈现几何目标，或提供逐帧视觉主体检测。
 
-3. **面板切换标签页后预览 seek 超时（0.2.4 修复）**
+3. **切换标签页后预览屏残留覆盖在 Viewer 上（0.2.10 修复）**
+   - 现象：从插件页切回 Viewer 后，插件面板内容已隐藏，但 9:16 预览屏（含安全区/遮挡叠层）仍留在 Viewer 上。
+   - 原因：Dockview 用 `visibility: hidden` 隐藏面板，而预览屏内联写了 `visibility: visible`，后代显式 `visible` 会覆盖祖先的 `hidden`；面板里其它元素继承 `hidden` 正常隐藏。改为用 `opacity` 控制首帧未测量状态，不再设置 `visibility`。
+   - 经验：插件面板内不要对子元素写死 `visibility: visible`，否则会穿透宿主 tab 隐藏。
+
+4. **面板切换标签页后预览 seek 超时（0.2.4 修复）**
    - 现象：在 Viewer 与插件页之间来回切换再 seek，偶发 `Player frame presentation timed out` / 不能正常播放。
    - 原因：Dockview 用 `visibility: hidden` 隐藏面板而不卸载，隐藏的预览 `<Player>` 继续同步会等不到帧呈现；现已检测面板可见性，隐藏时卸载 Player，切回时重新挂载并对齐播放头。可见性判断不要用 `checkVisibility()` 的复杂 options（曾误判隐藏导致预览无画面），改用 `getBoundingClientRect()` + 计算样式 `display/visibility/opacity`。
 
-4. **Viewer overlay 无法画到合成画布之外（契约边界）**
+5. **Viewer overlay 无法画到合成画布之外（契约边界）**
    - `viewer.overlay` 被 `overflow: hidden` 裁剪在合成画布内；完整平台屏幕（含黑边和平台 UI）放在 workspace 面板用 `playback.Player` 渲染。主 Viewer 只投影与视频内容重叠的遮挡区/安全区。

@@ -841,7 +841,7 @@ export function apply(ctx: PluginClientContext) {
               border: "1px solid rgba(15,23,42,0.32)",
               boxShadow: "0 8px 22px rgba(15,23,42,0.2)",
               boxSizing: "border-box",
-              visibility: screenW > 0 ? "visible" : "hidden",
+              opacity: screenW > 0 ? 1 : 0,
             }}
           >
             {/* Actual video content, contain-fitted inside the platform viewport */}
