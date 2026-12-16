@@ -528,9 +528,6 @@ export function apply(ctx: PluginClientContext) {
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-            <p className="text-text-secondary text-ui-caption">
-              {t("副标题")}
-            </p>
           </div>
           <div className="text-text-tertiary shrink-0 text-right text-[11px] tabular-nums">
             <div>
@@ -565,8 +562,8 @@ export function apply(ctx: PluginClientContext) {
       <div
         className={
           error
-            ? "border-destructive/40 bg-destructive/10 text-destructive shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
-            : "border-divider bg-surface-overlay text-text-secondary shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
+            ? "border-destructive/40 bg-destructive/10 text-destructive pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
+            : "border-divider bg-surface-overlay text-text-secondary pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
         }
       >
         {error ?? status}
@@ -800,11 +797,9 @@ export function apply(ctx: PluginClientContext) {
       </>
     );
 
-    const rootScrolls = panelWidth > 0 && panelWidth < 560;
-
     return (
       <div
-        className={`bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 p-3 ${rootScrolls && !wide ? "overflow-y-auto" : "overflow-hidden"}`}
+        className="bg-background text-text-primary relative flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2"
         ref={rootRef}
       >
         {header}

@@ -407,7 +407,7 @@ export function apply(ctx: PluginClientContext) {
     const playerRef = useRef<PlayerController | null>(null);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
-    const [panelWidth, setPanelWidth] = useState(0);
+    const [panelSize, setPanelSize] = useState({ width: 0, height: 0 });
     const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
     const [general, setGeneral] = useState(false);
     const [pinMode, setPinMode] = useState(false);
@@ -421,10 +421,19 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       const el = rootRef.current;
       if (!el) return;
-      setPanelWidth(el.getBoundingClientRect().width);
+      const sync = (width: number, height: number) => {
+        if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+        setPanelSize((prev) =>
+          Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+            ? prev
+            : { width, height },
+        );
+      };
+      const rect = el.getBoundingClientRect();
+      sync(rect.width, rect.height);
       const observer = new ResizeObserver((entries) => {
-        const next = entries[0]?.contentRect.width;
-        if (typeof next === "number") setPanelWidth(next);
+        const box = entries[0]?.contentRect;
+        if (box) sync(box.width, box.height);
       });
       observer.observe(el);
       return () => observer.disconnect();
@@ -619,14 +628,31 @@ export function apply(ctx: PluginClientContext) {
     const pinsAtFrame = frameNotes.filter(
       (item) => item.pin && item.sourceFrame === previewFrame,
     );
-    const threeCol = panelWidth >= 820;
-    const twoCol = panelWidth >= 560 && panelWidth < 820;
+    const panelWidth = panelSize.width;
+    const panelHeight = panelSize.height;
+    const threeCol = panelWidth >= 900 && panelHeight >= 440;
+    const twoCol = !threeCol && panelWidth >= 620 && panelHeight >= 400;
+    const compact = !threeCol && !twoCol;
     const baseTimeline =
       (snap.timelines as Record<string, { compositionWidth?: number; compositionHeight?: number } | undefined>)[
         snap.state.timelineId
       ] ?? Object.values(snap.timelines ?? {})[0];
     const compWidth = Number(baseTimeline?.compositionWidth) || 1920;
     const compHeight = Number(baseTimeline?.compositionHeight) || 1080;
+    const compRatio = compWidth / compHeight;
+    const innerWidth = Math.max(160, panelWidth - 16);
+    const innerHeight = Math.max(200, panelHeight - 16);
+    const viewerWidth = threeCol
+      ? Math.max(180, innerWidth - 170 - 280 - 20)
+      : twoCol
+        ? Math.max(180, innerWidth - 260 - 10)
+        : innerWidth;
+    const maxStageByHeight = compact
+      ? Math.max(104, innerHeight * 0.27)
+      : innerHeight - 70;
+    const stageHeight = Math.round(
+      Math.max(104, Math.min(viewerWidth / compRatio, maxStageByHeight, 420)),
+    );
 
     function seekPreview(frame: number) {
       const safe = Math.max(0, Math.min(currentFrames - 1, frame));
@@ -828,8 +854,8 @@ export function apply(ctx: PluginClientContext) {
         <button
           className={
             active
-              ? "border-primary bg-surface-overlay rounded-md border p-1.5 text-left"
-              : "border-divider hover:bg-surface-overlay rounded-md border p-1.5 text-left"
+              ? `border-primary bg-surface-overlay rounded-md border text-left ${vertical ? "p-1.5" : "p-1"}`
+              : `border-divider hover:bg-surface-overlay rounded-md border text-left ${vertical ? "p-1.5" : "p-1"}`
           }
           key={asset.id}
           onClick={() => setManualAssetId(asset.id)}
@@ -867,8 +893,10 @@ export function apply(ctx: PluginClientContext) {
               </div>
             </div>
           ) : (
-            <div className="w-[124px]">
-              <div className="bg-surface-elevated text-text-tertiary relative flex h-14 w-full items-center justify-center overflow-hidden rounded text-[11px]">
+            <div className={compact ? "w-[104px]" : "w-[112px]"}>
+              <div
+                className={`bg-surface-elevated text-text-tertiary relative flex w-full items-center justify-center overflow-hidden rounded text-[11px] ${compact ? "h-8" : "h-9"}`}
+              >
                 {thumb ? (
                   <img
                     alt=""
@@ -887,12 +915,14 @@ export function apply(ctx: PluginClientContext) {
                   </span>
                 )}
               </div>
-              <div className="text-text-primary mt-1 truncate text-[11px] font-medium">
+              <div className="text-text-primary mt-0.5 truncate text-[10px] font-medium">
                 {assetLabel(asset)}
               </div>
-              <div className="text-text-tertiary truncate text-[10px]">
-                {meta}
-              </div>
+              {!compact && (
+                <div className="text-text-tertiary truncate text-[9px]">
+                  {meta}
+                </div>
+              )}
             </div>
           )}
         </button>
@@ -900,40 +930,23 @@ export function apply(ctx: PluginClientContext) {
     };
 
     const renderViewer = () => (
-      <div className="border-divider bg-surface-overlay flex min-h-0 flex-col overflow-hidden rounded-lg border">
-        <div className="border-divider flex items-center justify-between gap-2 border-b px-2.5 py-1.5">
-          <div className="min-w-0">
-            <div className="truncate text-xs font-medium">
+      <div className="border-divider bg-surface-overlay flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border">
+        {!compact && (
+          <div className="border-divider flex items-center justify-between gap-2 border-b px-2 py-1">
+            <div className="min-w-0 truncate text-xs font-medium">
               {assetLabel(activeAsset)}
             </div>
-            <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 text-[11px]">
-              <span>
-                {TYPE_LABEL[String(activeAsset?.type)] ?? activeAsset?.type}
-              </span>
-              {sourceLabel && <span>· {sourceLabel}</span>}
-              {activeAsset?.duration ? (
-                <span>· {formatSeconds(Number(activeAsset.duration))}</span>
-              ) : null}
-              {counts.open > 0 ? (
-                <span style={{ color: "#f59e0b" }}>
-                  · {t("待处理")} {counts.open}
-                </span>
-              ) : counts.all > 0 ? (
-                <span style={{ color: "#10b981" }}>· {t("已清")}</span>
-              ) : (
-                <span>· {t("未审")}</span>
-              )}
+            <div className="text-text-tertiary shrink-0 text-[11px] tabular-nums">
+              {sourceLabel ? `${sourceLabel} · ` : ""}
+              {formatSourceTimecode(previewFrame, fps)} · {previewFrame}/
+              {Math.max(0, currentFrames - 1)}
+              {t("帧")}
             </div>
           </div>
-          <div className="text-text-tertiary shrink-0 text-[11px] tabular-nums">
-            {formatSourceTimecode(previewFrame, fps)} · {previewFrame}/
-            {Math.max(0, currentFrames - 1)}
-            {t("帧")}
-          </div>
-        </div>
+        )}
         <div
           className="relative w-full shrink-0 bg-black"
-          style={{ aspectRatio: `${compWidth} / ${compHeight}` }}
+          style={{ height: stageHeight }}
         >
           {previewModel ? (
             <Player
@@ -1019,7 +1032,7 @@ export function apply(ctx: PluginClientContext) {
             </div>
           )}
         </div>
-        <div className="space-y-1.5 px-2.5 py-2">
+        <div className="shrink-0 space-y-1 px-2 py-1.5">
           <div className="flex items-center gap-1">
             <Button
               disabled={!canPreview}
@@ -1027,7 +1040,7 @@ export function apply(ctx: PluginClientContext) {
               size="compact"
               variant="outline"
             >
-              {playerState.playing ? t("暂停") : t("播放")}
+              {playerState.playing ? `❚❚ ${t("暂停")}` : `▶ ${t("播放")}`}
             </Button>
             <Button
               disabled={!canPreview}
@@ -1072,7 +1085,7 @@ export function apply(ctx: PluginClientContext) {
             </span>
           </div>
           <div
-            className="relative h-4 cursor-pointer select-none"
+            className="relative h-5 cursor-pointer touch-none select-none"
             onClick={(event) => {
               if (!canPreview) return;
               const rect = event.currentTarget.getBoundingClientRect();
@@ -1083,11 +1096,42 @@ export function apply(ctx: PluginClientContext) {
               );
               seekPreview(Math.round(ratio * (currentFrames - 1)));
             }}
+            onPointerDown={(event) => {
+              if (!canPreview || event.button !== 0) return;
+              const target = event.target as HTMLElement;
+              if (target.closest("button")) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const ratio = Math.max(
+                0,
+                Math.min(1, (event.clientX - rect.left) / rect.width),
+              );
+              seekPreview(Math.round(ratio * (currentFrames - 1)));
+            }}
+            onPointerMove={(event) => {
+              if (!canPreview) return;
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+                return;
+              }
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const ratio = Math.max(
+                0,
+                Math.min(1, (event.clientX - rect.left) / rect.width),
+              );
+              seekPreview(Math.round(ratio * (currentFrames - 1)));
+            }}
+            onPointerUp={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
             title={t("跳到该帧")}
           >
-            <div className="bg-surface-elevated absolute top-1.5 right-0 left-0 h-1 rounded-full" />
+            <div className="bg-surface-elevated absolute top-2 right-0 left-0 h-1.5 rounded-full" />
             <div
-              className="bg-text-primary absolute top-0 h-4 w-0.5 -translate-x-1/2"
+              className="bg-text-primary absolute top-1 h-3 w-0.5 -translate-x-1/2"
               style={{ left: `${scrubPercent}%` }}
             />
             {frameNotes.map((note) => {
@@ -1095,12 +1139,13 @@ export function apply(ctx: PluginClientContext) {
               return (
                 <button
                   aria-label={`${formatSourceTimecode(note.sourceFrame, fps)} ${note.text}`}
-                  className="absolute top-0.5 h-3 w-1.5 -translate-x-1/2 cursor-pointer rounded-full border-0 p-0"
+                  className="absolute top-1 h-3 w-1.5 -translate-x-1/2 cursor-pointer rounded-full border-0 p-0"
                   key={note.markerId}
                   onClick={(event) => {
                     event.stopPropagation();
                     selectNote(note);
                   }}
+                  onPointerDown={(event) => event.stopPropagation()}
                   style={{
                     left: `${Math.max(0, Math.min(100, (note.sourceFrame / Math.max(1, currentFrames - 1)) * 100))}%`,
                     backgroundColor: note.resolved ? "#10b981" : "#f59e0b",
@@ -1118,14 +1163,42 @@ export function apply(ctx: PluginClientContext) {
     );
 
     const renderComposer = () => (
-      <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2">
-        <div className="text-text-tertiary flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-          <span className="tabular-nums">
-            {general
-              ? t("整条意见")
-              : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${t("第几帧")} ${previewFrame} ${t("帧")}`}
-          </span>
-          <label className="ml-auto flex cursor-pointer items-center gap-1">
+      <div className="border-divider bg-surface-overlay shrink-0 space-y-1 rounded-lg border p-1.5">
+        <div className="flex items-end gap-1.5">
+          <textarea
+            className="border-divider-strong bg-background text-text-primary rounded-control max-h-20 min-h-8 w-full flex-1 resize-none border px-2 py-1 text-xs leading-relaxed outline-none"
+            disabled={!activeAssetId}
+            onChange={(event) => setText(event.target.value)}
+            onFocus={() => {
+              if (!general && playerState.playing) {
+                void playerRef.current?.pause();
+              }
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                void handleAdd();
+              }
+            }}
+            placeholder={activeAssetId ? t("输入意见") : t("无素材")}
+            ref={composerRef}
+            rows={2}
+            value={text}
+          />
+          <Button
+            disabled={Boolean(busy) || !activeAssetId || !text.trim()}
+            onClick={() => void handleAdd()}
+            size="compact"
+          >
+            {general ? t("提交整条") : t("提交批注")}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="text-text-tertiary flex cursor-pointer items-center gap-1 text-[10px]">
             <input
               checked={general}
               onChange={(event) => {
@@ -1139,32 +1212,6 @@ export function apply(ctx: PluginClientContext) {
             />
             {t("整条素材")}
           </label>
-        </div>
-        <textarea
-          className="border-divider-strong bg-background text-text-primary rounded-control w-full resize-none border px-2 py-1.5 text-xs leading-relaxed outline-none"
-          disabled={!activeAssetId}
-          onChange={(event) => setText(event.target.value)}
-          onFocus={() => {
-            if (!general && playerState.playing) {
-              void playerRef.current?.pause();
-            }
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault();
-              void handleAdd();
-            }
-          }}
-          placeholder={activeAssetId ? t("输入意见") : t("无素材")}
-          ref={composerRef}
-          rows={2}
-          value={text}
-        />
-        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             disabled={general || !canPreview}
             onClick={() => {
@@ -1182,44 +1229,50 @@ export function apply(ctx: PluginClientContext) {
               ? `◎ ${t("已标位置")} · ${t("重选位置")}`
               : `◎ ${t("在画面上点位置")}`}
           </Button>
-          <span className="text-text-tertiary text-[10px]">
+          <span className="text-text-tertiary ml-auto truncate text-[10px] tabular-nums">
             {general
               ? t("整条意见")
               : pinMode
                 ? t("点击画面选择位置")
-                : t("当前帧意见")}
+                : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
           </span>
-          <Button
-            className="ml-auto"
-            disabled={Boolean(busy) || !activeAssetId || !text.trim()}
-            onClick={() => void handleAdd()}
-            size="compact"
-          >
-            {general ? t("提交整条") : t("提交批注")}
-          </Button>
         </div>
       </div>
     );
 
-    const renderCommentsColumn = (stacked = false) => {
-      const header = (
-        <div className="border-divider space-y-1.5 border-b p-2">
+    const renderCommentsColumn = () => {
+      const filterButtons = (["all", "open", "resolved"] as const).map(
+        (key) => (
+          <Button
+            key={key}
+            onClick={() => setFilter(key)}
+            size="compact"
+            variant={filter === key ? "secondary" : "ghost"}
+          >
+            {key === "all"
+              ? t("全部")
+              : key === "open"
+                ? t("待处理")
+                : t("已处理")}{" "}
+            {counts[key]}
+          </Button>
+        ),
+      );
+      const header = compact ? (
+        <div className="border-divider flex shrink-0 items-center gap-1 border-b px-1.5 py-1">
+          {filterButtons}
+          <div className="min-w-0 flex-1">
+            <Input
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={t("搜索")}
+              value={search}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="border-divider shrink-0 space-y-1 border-b px-2 py-1.5">
           <div className="flex items-center gap-1">
-            {(["all", "open", "resolved"] as const).map((key) => (
-              <Button
-                key={key}
-                onClick={() => setFilter(key)}
-                size="compact"
-                variant={filter === key ? "secondary" : "ghost"}
-              >
-                {key === "all"
-                  ? t("全部")
-                  : key === "open"
-                    ? t("待处理")
-                    : t("已处理")}{" "}
-                {counts[key]}
-              </Button>
-            ))}
+            {filterButtons}
             <span className="text-text-tertiary ml-auto text-[10px]">
               {t("意见")} {displayItems.length}
             </span>
@@ -1342,56 +1395,54 @@ export function apply(ctx: PluginClientContext) {
         </>
       );
 
-      if (stacked) {
-        return (
-          <div className="border-divider bg-surface-overlay/40 flex flex-col rounded-lg border">
-            {header}
-            <div className="p-2">{renderComposer()}</div>
-            <div className="space-y-1.5 p-2 pt-0">{list}</div>
-          </div>
-        );
-      }
       return (
-        <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-1 flex-col rounded-lg border">
+        <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
           {header}
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-1.5">
             {list}
           </div>
-          <div className="border-divider border-t p-2">{renderComposer()}</div>
+          <div className="border-divider shrink-0 border-t p-1.5">
+            {renderComposer()}
+          </div>
         </div>
       );
     };
 
-    const rootScrolls = panelWidth > 0 && panelWidth < 560;
+    const showShortcuts = panelHeight >= 660 || threeCol || twoCol;
 
     return (
       <div
-        className={`bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 p-3 ${rootScrolls ? "overflow-y-auto" : "overflow-hidden"}`}
+        className="bg-background text-text-primary relative flex h-full min-h-0 flex-col gap-1.5 overflow-hidden p-2"
         ref={rootRef}
       >
-        <div className="min-w-0 shrink-0">
-          <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-          <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
-        </div>
-
         {(error || status) && (
           <div
             className={
               error
-                ? "border-destructive/40 bg-destructive/10 text-destructive shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
-                : "border-divider bg-surface-overlay text-text-secondary shrink-0 rounded-md border px-2.5 py-1.5 text-xs"
+                ? "border-destructive/40 bg-destructive/10 text-destructive pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
+                : "border-divider bg-surface-overlay text-text-secondary pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
             }
           >
             {error ?? status}
           </div>
         )}
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <h2 className="text-ui-body shrink-0 font-medium">{t("标题")}</h2>
+          <div className="text-text-tertiary flex items-center gap-2 text-[11px] tabular-nums">
+            <span style={{ color: counts.open > 0 ? "#f59e0b" : undefined }}>
+              {t("待处理")} {counts.open}
+            </span>
+            <span
+              style={{ color: counts.resolved > 0 ? "#10b981" : undefined }}
+            >
+              {t("已处理")} {counts.resolved}
+            </span>
+          </div>
+        </div>
 
         {threeCol ? (
-          <div className="grid min-h-0 flex-1 grid-cols-[190px_minmax(0,1fr)_280px] gap-2.5">
-            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-lg border p-1.5">
-              <div className="text-text-tertiary px-1 text-[11px]">
-                {t("素材")} {mediaAssets.length}
-              </div>
+          <div className="grid min-h-0 flex-1 grid-cols-[170px_minmax(0,1fr)_280px] gap-2 overflow-hidden">
+            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col gap-1 overflow-y-auto rounded-lg border p-1">
               {mediaAssets.map((asset) => renderAssetCard(asset, true))}
             </div>
             <div className="min-h-0 min-w-0 overflow-y-auto">
@@ -1400,11 +1451,11 @@ export function apply(ctx: PluginClientContext) {
             {renderCommentsColumn()}
           </div>
         ) : twoCol ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-            <div className="flex shrink-0 gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
+            <div className="flex shrink-0 gap-1 overflow-x-auto pb-0.5">
               {mediaAssets.map((asset) => renderAssetCard(asset, false))}
             </div>
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_260px] gap-2.5">
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_260px] gap-2 overflow-hidden">
               <div className="min-h-0 min-w-0 overflow-y-auto">
                 {renderViewer()}
               </div>
@@ -1412,18 +1463,19 @@ export function apply(ctx: PluginClientContext) {
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
-            <div className="flex shrink-0 gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
+            <div className="flex shrink-0 gap-1 overflow-x-auto pb-0.5">
               {mediaAssets.map((asset) => renderAssetCard(asset, false))}
             </div>
             {renderViewer()}
-            {renderCommentsColumn(true)}
+            {renderCommentsColumn()}
           </div>
         )}
-
-        <div className="text-text-tertiary shrink-0 text-center text-[10px]">
-          {t("快捷键")}
-        </div>
+        {showShortcuts && (
+          <div className="text-text-tertiary shrink-0 text-center text-[10px]">
+            {t("快捷键")}
+          </div>
+        )}
       </div>
     );
   }
