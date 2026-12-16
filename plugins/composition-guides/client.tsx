@@ -302,6 +302,10 @@ export function apply(ctx: PluginClientContext) {
     const cropHeight = (crop.h / compH) * 100;
     const cropRight = 100 - cropLeft - cropWidth;
     const cropBottom = 100 - cropTop - cropHeight;
+    // Viewer overlay is laid out in composition pixels and CSS-scaled with the
+    // surface, so size overlay text/widgets relative to a 1920px-wide frame.
+    const u = Math.max(0.4, compW / 1920);
+    const fs = (px: number) => Math.round(px * u);
     const dim = "rgba(0, 0, 0, 0.45)";
     const guide = "rgba(255, 255, 255, 0.72)";
     const riskItems = new Map<string, { rect: RiskWarning["rect"]; label: string }>();
@@ -412,7 +416,7 @@ export function apply(ctx: PluginClientContext) {
             top: `${cropTop}%`,
             width: `${cropWidth}%`,
             height: `${cropHeight}%`,
-            border: "1.5px dashed rgba(255,255,255,0.9)",
+            border: `${Math.max(2, fs(1.5))}px dashed rgba(255,255,255,0.9)`,
             boxSizing: "border-box",
           }}
         />
@@ -436,26 +440,26 @@ export function apply(ctx: PluginClientContext) {
                       : "rgba(245, 158, 11, 0.2)",
                   border:
                     zone.severity === "blocking"
-                      ? "1px dashed rgba(248, 113, 113, 0.9)"
-                      : "1px dashed rgba(251, 191, 36, 0.85)",
+                      ? `${Math.max(1, fs(1.5))}px dashed rgba(248, 113, 113, 0.9)`
+                      : `${Math.max(1, fs(1.5))}px dashed rgba(251, 191, 36, 0.85)`,
                   boxSizing: "border-box",
                 }}
               >
                 <span
                   style={{
                     position: "absolute",
-                    left: 4,
-                    top: 4,
-                    maxWidth: "calc(100% - 8px)",
+                    left: fs(4),
+                    top: fs(4),
+                    maxWidth: `calc(100% - ${fs(8)}px)`,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
-                    padding: "2px 7px",
-                    borderRadius: 5,
-                    backgroundColor: "rgba(15, 23, 42, 0.86)",
+                    padding: `${fs(3)}px ${fs(8)}px`,
+                    borderRadius: fs(6),
+                    backgroundColor: "rgba(15, 23, 42, 0.88)",
                     color: "#fecaca",
-                    fontSize: 13,
-                    lineHeight: "17px",
+                    fontSize: fs(30),
+                    lineHeight: `${fs(38)}px`,
                     fontWeight: 700,
                   }}
                 >
@@ -474,21 +478,21 @@ export function apply(ctx: PluginClientContext) {
               top: `${((crop.y + profile.safeZone.y * crop.h) / compH) * 100}%`,
               width: `${((profile.safeZone.w * crop.w) / compW) * 100}%`,
               height: `${((profile.safeZone.h * crop.h) / compH) * 100}%`,
-              border: "1px solid rgba(16, 185, 129, 0.95)",
+              border: `${Math.max(2, fs(1.8))}px solid rgba(16, 185, 129, 0.95)`,
               boxSizing: "border-box",
             }}
           >
             <span
               style={{
                 position: "absolute",
-                left: 4,
-                top: 4,
-                padding: "2px 7px",
-                borderRadius: 5,
+                left: fs(4),
+                top: fs(4),
+                padding: `${fs(3)}px ${fs(8)}px`,
+                borderRadius: fs(6),
                 backgroundColor: "rgba(16, 185, 129, 0.92)",
                 color: "#fff",
-                fontSize: 13,
-                lineHeight: "17px",
+                fontSize: fs(30),
+                lineHeight: `${fs(38)}px`,
                 fontWeight: 700,
               }}
             >
@@ -504,7 +508,7 @@ export function apply(ctx: PluginClientContext) {
                 position: "absolute",
                 left: `${cropLeft + cropWidth / 3}%`,
                 top: `${cropTop}%`,
-                width: 1,
+                width: Math.max(1, fs(1.5)),
                 height: `${cropHeight}%`,
                 backgroundColor: guide,
               }}
@@ -514,7 +518,7 @@ export function apply(ctx: PluginClientContext) {
                 position: "absolute",
                 left: `${cropLeft + (cropWidth * 2) / 3}%`,
                 top: `${cropTop}%`,
-                width: 1,
+                width: Math.max(1, fs(1.5)),
                 height: `${cropHeight}%`,
                 backgroundColor: guide,
               }}
@@ -525,7 +529,7 @@ export function apply(ctx: PluginClientContext) {
                 left: `${cropLeft}%`,
                 top: `${cropTop + cropHeight / 3}%`,
                 width: `${cropWidth}%`,
-                height: 1,
+                height: Math.max(1, fs(1.5)),
                 backgroundColor: guide,
               }}
             />
@@ -535,7 +539,7 @@ export function apply(ctx: PluginClientContext) {
                 left: `${cropLeft}%`,
                 top: `${cropTop + (cropHeight * 2) / 3}%`,
                 width: `${cropWidth}%`,
-                height: 1,
+                height: Math.max(1, fs(1.5)),
                 backgroundColor: guide,
               }}
             />
@@ -549,7 +553,7 @@ export function apply(ctx: PluginClientContext) {
                 position: "absolute",
                 left: `${cropLeft + cropWidth / 2}%`,
                 top: `${cropTop}%`,
-                width: 1,
+                width: Math.max(1, fs(1.5)),
                 height: `${cropHeight}%`,
                 backgroundColor: "rgba(245, 158, 11, 0.55)",
               }}
@@ -560,7 +564,7 @@ export function apply(ctx: PluginClientContext) {
                 left: `${cropLeft}%`,
                 top: `${cropTop + cropHeight / 2}%`,
                 width: `${cropWidth}%`,
-                height: 1,
+                height: Math.max(1, fs(1.5)),
                 backgroundColor: "rgba(245, 158, 11, 0.55)",
               }}
             />
@@ -609,13 +613,13 @@ export function apply(ctx: PluginClientContext) {
                         left: "50%",
                         top: "100%",
                         transform: "translateX(-50%)",
-                        marginTop: 1,
-                        padding: "1px 5px",
-                        borderRadius: 4,
-                        backgroundColor: "rgba(15, 23, 42, 0.78)",
+                        marginTop: fs(2),
+                        padding: `${fs(2)}px ${fs(8)}px`,
+                        borderRadius: fs(6),
+                        backgroundColor: "rgba(15, 23, 42, 0.82)",
                         color: "#f8fafc",
-                        fontSize: 12,
-                        lineHeight: "15px",
+                        fontSize: fs(28),
+                        lineHeight: `${fs(34)}px`,
                         fontWeight: 600,
                         whiteSpace: "nowrap",
                         textShadow: "0 1px 2px rgba(0,0,0,0.8)",
@@ -638,7 +642,7 @@ export function apply(ctx: PluginClientContext) {
                   top: `${(top / compH) * 100}%`,
                   width: `${((element.w * crop.w) / compW) * 100}%`,
                   height: `${((element.h * crop.h) / compH) * 100}%`,
-                  border: "1px dashed rgba(255,255,255,0.75)",
+                  border: `${Math.max(1, fs(1.5))}px dashed rgba(255,255,255,0.75)`,
                   borderRadius: 999,
                   backgroundColor: "rgba(15, 23, 42, 0.38)",
                   color: "#f8fafc",
@@ -646,11 +650,11 @@ export function apply(ctx: PluginClientContext) {
                   alignItems: "center",
                   justifyContent: "center",
                   boxSizing: "border-box",
-                  padding: "0 6px",
+                  padding: `0 ${fs(8)}px`,
                   overflow: "hidden",
                   whiteSpace: "nowrap",
                   textOverflow: "ellipsis",
-                  fontSize: 12,
+                  fontSize: fs(30),
                   fontWeight: 600,
                   lineHeight: 1.1,
                   textShadow: "0 1px 2px rgba(0,0,0,0.8)",
@@ -671,9 +675,9 @@ export function apply(ctx: PluginClientContext) {
               top: `${(risk.rect.y / compH) * 100}%`,
               width: `${(risk.rect.w / compW) * 100}%`,
               height: `${(risk.rect.h / compH) * 100}%`,
-              border: "2px solid rgba(239, 68, 68, 0.95)",
+              border: `${Math.max(2, fs(2.5))}px solid rgba(239, 68, 68, 0.95)`,
               boxSizing: "border-box",
-              borderRadius: 3,
+              borderRadius: fs(5),
             }}
           />
         ))}
@@ -687,21 +691,21 @@ export function apply(ctx: PluginClientContext) {
             position: "absolute",
             ...(dragPos
               ? { left: `${dragPos.left}%`, top: `${dragPos.top}%` }
-              : { right: 12, top: 12 }),
+              : { right: fs(24), top: fs(24) }),
             pointerEvents: "auto",
             display: "flex",
             flexDirection: "column",
-            gap: 8,
-            minWidth: 300,
-            maxWidth: 390,
-            padding: "10px 12px",
-            borderRadius: 12,
-            backgroundColor: "rgba(15, 23, 42, 0.94)",
-            border: "1px solid rgba(148, 163, 184, 0.5)",
-            boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+            gap: fs(14),
+            width: fs(760),
+            maxWidth: fs(980),
+            padding: `${fs(18)}px ${fs(22)}px`,
+            borderRadius: fs(20),
+            backgroundColor: "rgba(15, 23, 42, 0.95)",
+            border: `${Math.max(1, fs(1.5))}px solid rgba(148, 163, 184, 0.55)`,
+            boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
             color: "#f8fafc",
-            fontSize: 13,
-            lineHeight: 1.4,
+            fontSize: fs(28),
+            lineHeight: 1.45,
             cursor: "default",
             userSelect: "none",
           }}
@@ -715,19 +719,19 @@ export function apply(ctx: PluginClientContext) {
               cursor: "grab",
             }}
           >
-            <span style={{ opacity: 0.65, letterSpacing: -1, fontSize: 16 }}>⋮⋮</span>
-            <span style={{ fontWeight: 700, fontSize: 14 }}>{t("悬浮标题")}</span>
+            <span style={{ opacity: 0.65, letterSpacing: -1, fontSize: fs(34) }}>⋮⋮</span>
+            <span style={{ fontWeight: 700, fontSize: fs(34) }}>{t("悬浮标题")}</span>
             <span
               style={{
                 marginLeft: "auto",
-                padding: "2px 8px",
+                padding: `${fs(4)}px ${fs(10)}px`,
                 borderRadius: 999,
                 backgroundColor:
                   warnings.length > 0
-                    ? "rgba(239, 68, 68, 0.32)"
-                    : "rgba(16, 185, 129, 0.28)",
+                    ? "rgba(239, 68, 68, 0.34)"
+                    : "rgba(16, 185, 129, 0.3)",
                 color: warnings.length > 0 ? "#fecaca" : "#a7f3d0",
-                fontSize: 12,
+                fontSize: fs(26),
                 fontWeight: 600,
                 whiteSpace: "nowrap",
               }}
@@ -743,21 +747,21 @@ export function apply(ctx: PluginClientContext) {
                 persistPrefs({ ...state, visible: false })
               }
               style={{
-                border: "1px solid rgba(148,163,184,0.4)",
-                borderRadius: 6,
-                background: "rgba(30,41,59,0.8)",
+                border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.45)`,
+                borderRadius: fs(10),
+                background: "rgba(30,41,59,0.85)",
                 color: "#e2e8f0",
                 cursor: "pointer",
-                fontSize: 12,
-                lineHeight: "18px",
-                padding: "1px 7px",
+                fontSize: fs(26),
+                lineHeight: `${fs(34)}px`,
+                padding: `${fs(3)}px ${fs(12)}px`,
               }}
               type="button"
             >
               − {t("隐藏参考线").replace("参考线", "")}
             </button>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: fs(10) }}>
             <select
               aria-label={t("平台")}
               value={state.platform}
@@ -767,13 +771,13 @@ export function apply(ctx: PluginClientContext) {
               style={{
                 flex: 1,
                 minWidth: 0,
-                height: 34,
-                borderRadius: 7,
-                border: "1px solid rgba(148, 163, 184, 0.5)",
+                height: fs(64),
+                borderRadius: fs(12),
+                border: `${Math.max(1, fs(1.3))}px solid rgba(148, 163, 184, 0.55)`,
                 backgroundColor: "rgba(30, 41, 59, 0.98)",
                 color: "#f8fafc",
-                fontSize: 13,
-                padding: "0 8px",
+                fontSize: fs(30),
+                padding: `0 ${fs(14)}px`,
               }}
             >
               {PLATFORM_PROFILES.map((item) => (
@@ -784,18 +788,18 @@ export function apply(ctx: PluginClientContext) {
             </select>
             <span
               style={{
-                padding: "3px 8px",
-                borderRadius: 7,
+                padding: `${fs(5)}px ${fs(12)}px`,
+                borderRadius: fs(12),
                 backgroundColor: "rgba(255,255,255,0.14)",
                 fontWeight: 700,
-                fontSize: 13,
+                fontSize: fs(30),
                 whiteSpace: "nowrap",
               }}
             >
               {profile.ratioLabel}
             </span>
           </div>
-          <div style={{ opacity: 0.86, fontSize: 12, lineHeight: 1.45 }}>
+          <div style={{ opacity: 0.86, fontSize: fs(26), lineHeight: 1.45 }}>
             {profile.summary}
           </div>
         </div>
