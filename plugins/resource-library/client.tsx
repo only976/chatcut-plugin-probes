@@ -1,9 +1,9 @@
 import "@chatcut/plugin/remote";
-import type { PluginClientContext } from "@chatcut/plugin";
+import type { PluginClientContext, PreparedDrag } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-export const inject = ["slots", "locale", "remote"];
+export const inject = ["slots", "locale", "remote", "drag"];
 
 type ProviderInfo = {
   id: string;
@@ -331,7 +331,7 @@ function AudioWave({
 }
 
 export function apply(ctx: PluginClientContext) {
-  const { locale, remote, slots } = ctx;
+  const { drag, locale, remote, slots } = ctx;
   if (!locale || !slots) return;
 
   const zh: Record<string, string> = {
@@ -368,6 +368,73 @@ export function apply(ctx: PluginClientContext) {
       icon: ["home", "heart", "star", "settings", "play", "arrow"],
     },
   };
+
+  function DragToTimelineHandle({
+    assetId,
+    label = "拖入时间线",
+    compact = false,
+  }: {
+    assetId: string;
+    label?: string;
+    compact?: boolean;
+  }) {
+    const [ready, setReady] = useState(false);
+    const preparedRef = useRef<PreparedDrag | null>(null);
+    useEffect(() => {
+      if (!drag || !assetId) return;
+      const controller = new AbortController();
+      let active = true;
+      setReady(false);
+      void drag.actions
+        .prepare([{ kind: "asset", assetId }], controller.signal)
+        .then((prepared) => {
+          if (!active || controller.signal.aborted) {
+            prepared.release();
+            return;
+          }
+          preparedRef.current?.release();
+          preparedRef.current = prepared;
+          setReady(true);
+        })
+        .catch(() => {
+          if (active) setReady(false);
+        });
+      return () => {
+        active = false;
+        controller.abort();
+        preparedRef.current?.release();
+        preparedRef.current = null;
+        setReady(false);
+      };
+    }, [assetId]);
+    if (!drag) return null;
+    return (
+      <span
+        className="border-divider bg-background text-text-secondary hover:text-text-primary hover:bg-surface-elevated inline-flex cursor-grab items-center gap-1 rounded-md border font-medium select-none active:cursor-grabbing"
+        draggable={ready}
+        onClick={(event) => event.stopPropagation()}
+        onDragStart={(event) => {
+          const prepared = preparedRef.current;
+          if (
+            !prepared ||
+            !prepared.start(event.dataTransfer, event.currentTarget)
+          ) {
+            event.preventDefault();
+            drag.actions.reportFailure();
+          }
+        }}
+        style={{
+          padding: compact ? "2px 5px" : "2px 6px",
+          fontSize: compact ? 10 : 10,
+          opacity: ready ? 1 : 0.55,
+        }}
+        title={ready ? "按住拖到时间线轨道放置" : "正在准备拖拽…"}
+      >
+        <span style={{ letterSpacing: -1 }}>⋮⋮</span>
+        {label}
+      </span>
+    );
+  }
 
   function ResourceLibraryPanel() {
     useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
@@ -427,6 +494,7 @@ export function apply(ctx: PluginClientContext) {
           status: "importing" | "done" | "error";
           error?: string;
           reused?: boolean;
+          assetId?: string;
         }
       >
     >({});
@@ -618,6 +686,15 @@ export function apply(ctx: PluginClientContext) {
       },
       [],
     );
+
+    useEffect(() => {
+      if (!selected) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") setSelected(null);
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, [selected]);
 
     useEffect(() => {
       if (view === "library") void refreshImports();
@@ -999,6 +1076,7 @@ export function apply(ctx: PluginClientContext) {
         status: "importing" | "done" | "error";
         error?: string;
         reused?: boolean;
+        assetId?: string;
       },
     ) {
       setImportStates((prev) => ({ ...prev, [key]: next }));
@@ -1018,6 +1096,7 @@ export function apply(ctx: PluginClientContext) {
         markImportState(key, {
           status: "done",
           reused: result.reused,
+          assetId: result.assetId,
         });
         setToast(importSuccessText(selected.title, result));
         void refreshImports();
@@ -1039,6 +1118,7 @@ export function apply(ctx: PluginClientContext) {
           markImportState(key, {
             status: "done",
             reused: result.reused,
+            assetId: result.assetId,
           });
           setToast(importSuccessText(item.title, result));
           void refreshImports();
@@ -1088,6 +1168,7 @@ export function apply(ctx: PluginClientContext) {
             markImportState(key, {
               status: "done",
               reused: result.reused,
+              assetId: result.assetId,
             });
           } catch (err) {
             failed += 1;
@@ -1194,12 +1275,17 @@ export function apply(ctx: PluginClientContext) {
               <Icon name="spark" size={15} />
             </span>
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold leading-tight">
-                {view === "settings"
-                  ? t("提供商设置")
-                  : view === "library"
-                    ? "素材库"
-                    : t("标题")}
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-semibold leading-tight">
+                  {view === "settings"
+                    ? t("提供商设置")
+                    : view === "library"
+                      ? "素材库"
+                      : t("标题")}
+                </span>
+                <span className="text-text-tertiary bg-surface-elevated shrink-0 rounded px-1 py-0.5 text-[9px] font-medium tabular-nums">
+                  v0.4.1
+                </span>
               </div>
               <div className="text-text-tertiary truncate text-[10px] leading-tight">
                 {view === "settings"
@@ -1648,6 +1734,9 @@ export function apply(ctx: PluginClientContext) {
                             ID {record.assetId.slice(0, 8)}…
                           </span>
                         </div>
+                        <div className="flex items-center gap-1.5">
+                          <DragToTimelineHandle assetId={record.assetId} compact />
+                        </div>
                         <div className="mt-auto flex items-center justify-between gap-2 border-t border-divider pt-1.5 text-[10px]">
                           <span className="text-text-tertiary truncate">
                             {record.creator || "素材池素材"}
@@ -1814,33 +1903,34 @@ export function apply(ctx: PluginClientContext) {
                         </div>
                         <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                           <LicenseBadge compact license={item.license} />
-                          <button
-                            className={
-                              quickFailed
-                                ? "border-destructive/40 text-destructive inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
-                                : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
-                            }
-                            disabled={quickBusy || quickDone}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              quickImport(item);
-                            }}
-                            type="button"
-                          >
-                            <Icon
-                              name={quickDone ? "check" : "download"}
-                              size={10}
+                          {quickDone && importState?.assetId ? (
+                            <DragToTimelineHandle
+                              assetId={importState.assetId}
+                              compact
+                              label="拖入"
                             />
-                            {quickBusy
-                              ? "导入中…"
-                              : quickDone
-                                ? importState?.reused
-                                  ? "已复用"
-                                  : "已导入"
+                          ) : (
+                            <button
+                              className={
+                                quickFailed
+                                  ? "border-destructive/40 text-destructive inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                                  : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                              }
+                              disabled={quickBusy}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                quickImport(item);
+                              }}
+                              type="button"
+                            >
+                              <Icon name="download" size={10} />
+                              {quickBusy
+                                ? "导入中…"
                                 : quickFailed
                                   ? "重试"
                                   : "导入"}
-                          </button>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2369,38 +2459,39 @@ export function apply(ctx: PluginClientContext) {
                           </div>
                           <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                             <LicenseBadge compact license={item.license} />
-                            <button
-                              className={
-                                quickFailed
-                                  ? "border-destructive/40 text-destructive hover:bg-destructive/10 inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
-                                  : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
-                              }
-                              disabled={quickBusy || quickDone}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                quickImport(item);
-                              }}
-                              title={
-                                quickFailed
-                                  ? `导入失败：${importState?.error ?? "未知错误"}，点击重试`
-                                  : "使用默认规格直接导入素材池"
-                              }
-                              type="button"
-                            >
-                              <Icon
-                                name={quickDone ? "check" : "download"}
-                                size={10}
+                            {quickDone && importState?.assetId ? (
+                              <DragToTimelineHandle
+                                assetId={importState.assetId}
+                                compact
+                                label="拖入"
                               />
-                              {quickBusy
-                                ? "导入中…"
-                                : quickDone
-                                  ? importState?.reused
-                                    ? "已复用"
-                                    : "已导入"
+                            ) : (
+                              <button
+                                className={
+                                  quickFailed
+                                    ? "border-destructive/40 text-destructive hover:bg-destructive/10 inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                                    : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                                }
+                                disabled={quickBusy}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  quickImport(item);
+                                }}
+                                title={
+                                  quickFailed
+                                    ? `导入失败：${importState?.error ?? "未知错误"}，点击重试`
+                                    : "使用默认规格直接导入素材池"
+                                }
+                                type="button"
+                              >
+                                <Icon name="download" size={10} />
+                                {quickBusy
+                                  ? "导入中…"
                                   : quickFailed
                                     ? "重试"
                                     : "导入"}
-                            </button>
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -2451,9 +2542,7 @@ export function apply(ctx: PluginClientContext) {
           <div
             className="absolute inset-0 z-40 flex items-center justify-center p-3"
             style={{ backgroundColor: "rgba(15,23,42,0.48)" }}
-            onClick={() => {
-              if (!importing) setSelected(null);
-            }}
+            onClick={() => setSelected(null)}
           >
             <div
               className="border-divider bg-background flex max-h-full w-full max-w-[620px] flex-col overflow-hidden rounded-xl border shadow-2xl"
@@ -2469,7 +2558,6 @@ export function apply(ctx: PluginClientContext) {
                 <button
                   aria-label="关闭"
                   className="text-text-tertiary hover:text-text-primary flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-surface-elevated"
-                  disabled={importing}
                   onClick={() => setSelected(null)}
                   type="button"
                 >
@@ -2734,8 +2822,10 @@ export function apply(ctx: PluginClientContext) {
                       ? "已收藏"
                       : "收藏"}
                   </Button>
+                  {importedId ? (
+                    <DragToTimelineHandle assetId={importedId} label="拖入时间线" />
+                  ) : null}
                   <Button
-                    disabled={importing}
                     onClick={() => setSelected(null)}
                     size="compact"
                     variant="ghost"

@@ -2,7 +2,7 @@
   "id": "chatcut.resource-library",
   "name": "素材资源库",
   "description": "在插件内配置并检索外部开放素材库（Openverse / Pexels / Pixabay / Freesound / Iconify），预览许可与署名信息并一键导入素材池。",
-  "version": "0.3.0",
+  "version": "0.4.1",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },
