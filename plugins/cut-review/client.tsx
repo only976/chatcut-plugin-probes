@@ -5,8 +5,6 @@ import type {
   SelectionTarget,
   ViewerOverlayProps,
 } from "@chatcut/plugin";
-import { Button } from "@chatcut/ui/button";
-import { Input } from "@chatcut/ui/input";
 import {
   useEffect,
   useRef,
@@ -164,6 +162,91 @@ function readCutItems(
   return items;
 }
 
+
+const CUT_REVIEW_CSS = `
+.cr-root { position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
+.cr-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 28px; }
+.cr-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); }
+.cr-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.cr-count { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--divider); background: var(--surface-raised); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+.cr-count.is-open { color: #b45309; background: color-mix(in oklab, #f59e0b 12%, var(--surface-raised)); border-color: color-mix(in oklab, #f59e0b 30%, transparent); }
+.cr-count.is-done { color: #047857; background: color-mix(in oklab, #10b981 11%, var(--surface-raised)); border-color: color-mix(in oklab, #10b981 26%, transparent); }
+.cr-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--divider); background: var(--surface-raised); color: var(--text-secondary); font: inherit; font-size: 11px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+.cr-btn:hover:not(:disabled) { color: var(--text-primary); border-color: var(--divider-strong); background: var(--surface-overlay); }
+.cr-btn:disabled { opacity: 0.42; cursor: default; }
+.cr-btn.is-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground, #ffffff); }
+.cr-btn.is-primary:hover:not(:disabled) { background: var(--primary); color: var(--primary-foreground, #ffffff); filter: brightness(0.95); }
+.cr-btn.is-active { background: color-mix(in oklab, var(--primary) 12%, var(--surface-raised)); border-color: color-mix(in oklab, var(--primary) 46%, transparent); color: var(--text-primary); }
+.cr-btn.is-ghost { background: transparent; border-color: transparent; }
+.cr-btn.is-ghost:hover:not(:disabled) { background: var(--surface-overlay); border-color: var(--divider); }
+.cr-btn.is-danger:hover:not(:disabled) { color: #dc2626; border-color: color-mix(in oklab, #ef4444 35%, transparent); background: color-mix(in oklab, #ef4444 8%, transparent); }
+.cr-aibar { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 9px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface-raised); font-size: 11px; color: var(--text-secondary); }
+.cr-aibar-text { flex: 1 1 200px; min-width: 0; line-height: 1.45; }
+.cr-select { height: 26px; max-width: 170px; border: 1px solid var(--divider); border-radius: 6px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 11px; padding: 0 6px; }
+.cr-toast { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 60; max-width: 86%; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--divider); background: var(--surface-overlay); color: var(--text-secondary); font-size: 11px; line-height: 1.45; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); pointer-events: none; text-align: center; }
+.cr-toast.is-error { border-color: color-mix(in oklab, #ef4444 35%, transparent); background: color-mix(in oklab, #ef4444 10%, var(--surface-overlay)); color: #dc2626; }
+.cr-map { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; padding: 7px 10px 8px; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); }
+.cr-map-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cr-map-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.cr-map-meta { font-size: 10px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.cr-map-track { position: relative; height: 24px; margin: 2px 6px 0; cursor: pointer; user-select: none; }
+.cr-map-track::before { content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 4px; border-radius: 999px; background: var(--surface-base); box-shadow: inset 0 0 0 1px var(--divider); }
+.cr-map-run { position: absolute; left: 0; top: 10px; height: 4px; border-radius: 999px; background: color-mix(in oklab, var(--text-primary) 34%, transparent); pointer-events: none; }
+.cr-map-head-line { position: absolute; top: 5px; width: 3px; height: 14px; border-radius: 2px; transform: translateX(-50%); background: var(--text-primary); pointer-events: none; z-index: 4; box-shadow: 0 0 0 1px var(--surface-raised); }
+.cr-map-note { position: absolute; top: 2px; width: 18px; height: 18px; padding: 0; transform: translateX(-50%); border-radius: 999px; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; color: #111111; font: inherit; font-size: 9px; font-weight: 700; line-height: 1; cursor: pointer; z-index: 5; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); }
+.cr-map-note:hover { filter: brightness(0.95); }
+.cr-map-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 6; }
+.cr-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 10px; overflow: hidden; }
+.cr-stack { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.cr-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.cr-side { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.cr-comments { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); }
+.cr-stack .cr-comments { flex: 1 1 0; min-height: 120px; }
+.cr-comments-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-bottom: 1px solid var(--divider); }
+.cr-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.cr-filter-row { display: flex; align-items: center; gap: 6px; }
+.cr-filter-row .cr-search { flex: 1 1 auto; min-width: 0; }
+.cr-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; background: var(--surface-base); }
+.cr-seg button { border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: 10px; line-height: 1; padding: 4px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.cr-seg button:hover { color: var(--text-primary); }
+.cr-seg button.is-active { background: var(--surface-overlay); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); }
+.cr-search { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--divider); border-radius: 6px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 11px; outline: none; box-sizing: border-box; }
+.cr-search:focus { border-color: var(--divider-strong); }
+.cr-search::placeholder { color: var(--text-tertiary); }
+.cr-comments-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 7px; display: flex; flex-direction: column; gap: 6px; }
+.cr-empty-list { border: 1px dashed var(--divider); border-radius: 8px; padding: 18px 12px; text-align: center; color: var(--text-tertiary); font-size: 11px; line-height: 1.6; }
+.cr-note { display: flex; flex-direction: column; gap: 5px; padding: 8px 9px; border: 1px solid var(--divider); border-left: 3px solid #ef4444; border-radius: 8px; background: var(--surface-overlay); cursor: pointer; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.cr-note:hover { border-color: var(--divider-strong); border-left-color: #ef4444; }
+.cr-note.is-resolved { border-left-color: #10b981; }
+.cr-note.is-resolved:hover { border-left-color: #10b981; }
+.cr-note.is-active { border-color: color-mix(in oklab, var(--primary) 55%, transparent); border-left-color: var(--primary); box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 24%, transparent); }
+.cr-note.is-hidden { opacity: 0.66; }
+.cr-note-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cr-num { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 17px; padding: 0 4px; border-radius: 5px; background: var(--surface-base); color: var(--text-secondary); font-size: 9.5px; font-weight: 700; line-height: 1; }
+.cr-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 5px; border: 0; border-radius: 5px; background: var(--surface-base); color: var(--text-secondary); font: inherit; font-size: 9.5px; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.cr-chip.is-anchor { color: var(--text-tertiary); }
+.cr-note-status { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.cr-note-status.is-open { color: #b45309; }
+.cr-note-status.is-resolved { color: #047857; }
+.cr-note-text { font-size: 12px; line-height: 1.55; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cr-note-meta { font-size: 10px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cr-note-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.cr-note-actions .cr-btn { height: 22px; padding: 0 7px; font-size: 10px; border-radius: 5px; }
+.cr-spacer { flex: 1 1 auto; }
+.cr-composer { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px 9px; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); }
+.cr-composer-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.cr-tc { font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cr-tc strong { color: var(--text-primary); font-weight: 600; }
+.cr-target { font-size: 10px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cr-input { width: 100%; min-height: 48px; max-height: 104px; resize: vertical; padding: 7px 8px; border: 1px solid var(--divider); border-radius: 8px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 12px; line-height: 1.5; outline: none; box-sizing: border-box; }
+.cr-input:focus { border-color: var(--divider-strong); }
+.cr-input::placeholder { color: var(--text-tertiary); }
+.cr-composer-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cr-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cr-frame-hint { min-width: 0; flex: 1 1 auto; font-size: 10px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.cr-shortcuts { flex: 0 0 auto; text-align: center; font-size: 10px; color: var(--text-tertiary); line-height: 1.4; }
+`;
+
 export function apply(ctx: PluginClientContext) {
   const { locale, playback, project, remote, selection, sessions, slots } = ctx;
   if (!project || !slots || !playback || !selection || !sessions || !locale)
@@ -224,6 +307,9 @@ export function apply(ctx: PluginClientContext) {
     上一条: "上一条意见 (↑)",
     下一条: "下一条意见 (↓)",
     当前时间线: "当前时间线",
+    批注地图: "批注地图",
+    点击跳转: "点击跳转",
+    点击时间线跳转: "点击时间线跳转",
     交给AI修改: "交给 AI 修改",
     发送给AI: "发送给 AI",
     发送中: "发送中…",
@@ -286,6 +372,7 @@ export function apply(ctx: PluginClientContext) {
     const [anchor, setAnchor] = useState<"item" | "timeline">("item");
     const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
     const [search, setSearch] = useState("");
+    const [categoryFilter, setCategoryFilter] = useState("all");
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
@@ -371,6 +458,9 @@ export function apply(ctx: PluginClientContext) {
     const visibleItems = items.filter((item) => {
       if (filter === "open" && item.resolved) return false;
       if (filter === "resolved" && !item.resolved) return false;
+      if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        return false;
+      }
       if (query && !item.text.toLowerCase().includes(query)) return false;
       return true;
     });
@@ -690,69 +780,56 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    const wide = panelWidth >= 720;
-    const resolvedPercent =
-      counts.all > 0 ? (counts.resolved / counts.all) * 100 : 0;
+    const wide = panelWidth >= 760;
+    const durationFrames = Math.max(
+      1,
+      Number(editorSnap.durationFrames) || 0,
+      ...Object.values(timeline?.items ?? {}).map(
+        (item) => Number(item.startFrame || 0) + Number(item.durationFrames || 0),
+      ),
+    );
+    const mapPercent = Math.max(
+      0,
+      Math.min(100, (playFrame / Math.max(1, durationFrames - 1)) * 100),
+    );
 
-    const header = (
-      <div className="min-w-0 shrink-0 space-y-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-          </div>
-          <div className="text-text-tertiary shrink-0 text-right text-[11px] tabular-nums">
-            <div>
-              <span style={{ color: "#ef4444" }}>
-                {t("待处理")} {counts.open}
-              </span>
-              <span className="mx-1">·</span>
-              <span style={{ color: "#10b981" }}>
-                {t("已处理")} {counts.resolved}
-              </span>
-            </div>
-            <div className="text-[10px]">
-              {t("进度")} {counts.resolved}/{counts.all}
-            </div>
-            <Button
-              className="mt-1"
-              disabled={counts.open === 0 || aiBusy}
-              onClick={() => setAiOpen((prev) => !prev)}
-              size="compact"
-              title={
-                counts.open === 0
-                  ? t("没有待处理标注")
-                  : "把当前时间线的待处理批注发送给 AI 修改"
-              }
-              variant={aiOpen ? "secondary" : "outline"}
-            >
-              {t("交给AI修改")}
-              {counts.open > 0 ? ` (${counts.open})` : ""}
-            </Button>
-          </div>
+    const topbar = (
+      <div className="cr-topbar">
+        <h2 className="cr-title">{t("标题")}</h2>
+        <div className="cr-topmeta">
+          <span className="cr-count is-open">
+            {t("待处理")} {counts.open}
+          </span>
+          <span className="cr-count is-done">
+            {t("已处理")} {counts.resolved}/{counts.all}
+          </span>
+          <button
+            className={`cr-btn ${aiOpen ? "is-active" : ""}`}
+            disabled={counts.open === 0 || aiBusy}
+            onClick={() => setAiOpen((prev) => !prev)}
+            title={
+              counts.open === 0
+                ? t("没有待处理标注")
+                : "把当前时间线的待处理批注发送给 AI 修改"
+            }
+            type="button"
+          >
+            ✦ {t("交给AI修改")}
+            {counts.open > 0 ? ` (${counts.open})` : ""}
+          </button>
         </div>
-        {counts.all > 0 && (
-          <div className="bg-surface-elevated h-1 w-full overflow-hidden rounded-full">
-            <div
-              className="h-full rounded-full transition-all"
-              style={{
-                width: `${resolvedPercent}%`,
-                backgroundColor: "#10b981",
-              }}
-            />
-          </div>
-        )}
       </div>
     );
 
     const aiBar =
       aiOpen && counts.open > 0 ? (
-        <div className="border-divider bg-surface-overlay flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px]">
-          <span className="text-text-secondary min-w-0 flex-1 leading-snug">
+        <div className="cr-aibar">
+          <span className="cr-aibar-text">
             AI 将按 {counts.open} 条待处理批注修改当前时间线，并把对应批注回写为已处理
           </span>
           <select
             aria-label={t("目标对话")}
-            className="border-divider bg-background text-text-primary h-6 max-w-[150px] min-w-0 rounded border px-1 text-[11px]"
+            className="cr-select"
             onChange={(event) => setAiChatId(event.target.value)}
             value={
               aiChatId ||
@@ -767,62 +844,119 @@ export function apply(ctx: PluginClientContext) {
             ))}
             <option value="__new__">{t("新建对话")}</option>
           </select>
-          <Button
+          <button
+            className="cr-btn is-primary"
             disabled={aiBusy || counts.open === 0}
             onClick={() => void sendCutReviewToAi()}
-            size="compact"
-            variant="secondary"
+            type="button"
           >
             {aiBusy ? t("发送中") : t("发送给AI")}
-          </Button>
-          <Button
+          </button>
+          <button
+            className="cr-btn is-ghost"
             disabled={aiBusy}
             onClick={() => setAiOpen(false)}
-            size="compact"
-            variant="ghost"
+            type="button"
           >
             {t("取消")}
-          </Button>
+          </button>
         </div>
       ) : null;
 
     const alert = (error || status) && (
-      <div
-        className={
-          error
-            ? "border-destructive/40 bg-destructive/10 text-destructive pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
-            : "border-divider bg-surface-overlay text-text-secondary pointer-events-none absolute top-1.5 left-1/2 z-50 max-w-[92%] -translate-x-1/2 rounded-md border px-2.5 py-1 text-xs shadow"
-        }
-      >
+      <div className={`cr-toast ${error ? "is-error" : ""}`}>
         {error ?? status}
       </div>
     );
 
-    const composer = (
-      <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-text-secondary text-[11px] tabular-nums">
-            {t("当前帧")} {formatTimelineTimecode(playFrame, fps)} ·{" "}
-            {t("第几帧")} {playFrame} {t("帧")}
+    const reviewMap = (
+      <div className="cr-map">
+        <div className="cr-map-head">
+          <span className="cr-map-title">
+            {t("批注地图")}{" "}
+            <span className="cr-map-meta">
+              {items.length} {t("意见")} ·{" "}
+              {formatTimelineTimecode(playFrame, fps)} /{" "}
+              {formatTimelineTimecode(Math.max(0, durationFrames - 1), fps)}
+            </span>
           </span>
-          <div className="ml-auto flex gap-1">
-            <Button
+          <span className="cr-map-meta">{t("点击跳转")}</span>
+        </div>
+        <div
+          className="cr-map-track"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const ratio = Math.max(
+              0,
+              Math.min(1, (event.clientX - rect.left) / rect.width),
+            );
+            void playback!.editor.seek(
+              Math.round(ratio * (durationFrames - 1)) as never,
+            );
+          }}
+          title={t("点击时间线跳转")}
+        >
+          <div
+            className="cr-map-run"
+            style={{ width: `${mapPercent}%` }}
+          />
+          <div
+            className="cr-map-head-line"
+            style={{ left: `${mapPercent}%` }}
+          />
+          {items.map((item) => {
+            const active = cut.selectedId === item.markerId;
+            return (
+              <button
+                aria-label={`${noteNumber.get(item.markerId) ?? ""} ${item.text}`}
+                className={`cr-map-note ${active ? "is-active" : ""}`}
+                key={item.markerId}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  selectItem(item);
+                }}
+                style={{
+                  left: `${Math.max(0, Math.min(100, (item.frame / Math.max(1, durationFrames - 1)) * 100))}%`,
+                  backgroundColor: item.resolved ? "#10b981" : "#ef4444",
+                }}
+                title={`#${noteNumber.get(item.markerId) ?? ""} · ${item.resolved ? t("已处理") : t("待处理")} ${formatTimelineTimecode(item.frame, fps)} · ${item.text}`}
+                type="button"
+              >
+                {noteNumber.get(item.markerId)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+
+    const composer = (
+      <div className="cr-composer">
+        <div className="cr-composer-meta">
+          <span className="cr-tc">
+            {t("当前帧")} <strong>{formatTimelineTimecode(playFrame, fps)}</strong>{" "}
+            · {playFrame}
+            {t("帧")}
+          </span>
+          <div className="cr-seg">
+            <button
+              className={anchor === "item" ? "is-active" : ""}
               onClick={() => setAnchor("item")}
-              size="compact"
-              variant={anchor === "item" ? "secondary" : "ghost"}
+              type="button"
             >
               {t("跟随片段")}
-            </Button>
-            <Button
+            </button>
+            <button
+              className={anchor === "timeline" ? "is-active" : ""}
               onClick={() => setAnchor("timeline")}
-              size="compact"
-              variant={anchor === "timeline" ? "secondary" : "ghost"}
+              type="button"
             >
               {t("时间点")}
-            </Button>
+            </button>
           </div>
         </div>
-        <div className="text-text-tertiary text-[11px]">
+        <div className="cr-target">
           {anchor === "timeline"
             ? t("标在时间点")
             : follow
@@ -830,7 +964,7 @@ export function apply(ctx: PluginClientContext) {
               : t("无片段回退")}
         </div>
         <textarea
-          className="border-divider-strong bg-background text-text-primary rounded-control w-full resize-none border px-2 py-1.5 text-xs leading-relaxed outline-none"
+          className="cr-input"
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (
@@ -847,28 +981,28 @@ export function apply(ctx: PluginClientContext) {
           rows={2}
           value={text}
         />
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
+        <div className="cr-composer-row">
+          <button
+            className={`cr-btn ${cut.pinMode || cut.pendingPin ? "is-active" : ""}`}
             onClick={togglePinMode}
-            size="compact"
-            variant={cut.pinMode || cut.pendingPin ? "secondary" : "ghost"}
+            type="button"
           >
             {cut.pendingPin
               ? `◎ ${t("已标位置")} · ${t("重选位置")}`
               : `◎ ${t("在画面上点位置")}`}
-          </Button>
-          <Button
+          </button>
+          <button
+            className={`cr-btn ${cut.boxMode || cut.pendingBox ? "is-active" : ""}`}
             onClick={toggleBoxMode}
-            size="compact"
-            variant={cut.boxMode || cut.pendingBox ? "secondary" : "ghost"}
+            type="button"
           >
             {cut.pendingBox
               ? `▭ ${t("已画框")} · ${t("重画框")}`
               : `▭ ${t("在画面上画框")}`}
-          </Button>
+          </button>
           <select
             aria-label={t("分类")}
-            className="border-divider-strong bg-background text-text-primary rounded-control h-6 border px-1 text-[11px]"
+            className="cr-select"
             onChange={(event) => setCategory(event.target.value)}
             value={category}
           >
@@ -879,7 +1013,9 @@ export function apply(ctx: PluginClientContext) {
               </option>
             ))}
           </select>
-          <span className="text-text-tertiary min-w-0 flex-1 truncate text-[10px]">
+        </div>
+        <div className="cr-composer-foot">
+          <span className="cr-frame-hint">
             {cut.pinMode
               ? t("点击画面选择位置")
               : cut.boxMode
@@ -890,52 +1026,75 @@ export function apply(ctx: PluginClientContext) {
                     ? t("已框选区域")
                     : t("当前时间线")}
           </span>
-          <Button
-            className="ml-auto"
+          <button
+            className="cr-btn is-primary"
             disabled={Boolean(busy) || !text.trim()}
             onClick={() => void handleAdd()}
-            size="compact"
+            type="button"
           >
             {t("添加审阅")}
-          </Button>
+          </button>
         </div>
       </div>
     );
 
     const filters = (
-      <div className="border-divider space-y-1.5 border-b p-2">
-        <div className="flex items-center gap-1">
-          {(["all", "open", "resolved"] as const).map((key) => (
-            <Button
-              key={key}
-              onClick={() => setFilter(key)}
-              size="compact"
-              variant={filter === key ? "secondary" : "ghost"}
-            >
-              {key === "all"
-                ? t("全部")
-                : key === "open"
-                  ? t("待处理")
-                  : t("已处理")}{" "}
-              {counts[key]}
-            </Button>
-          ))}
-          <span className="text-text-tertiary ml-auto text-[10px]">
-            {t("意见")} {items.length}
+      <div className="cr-comments-head">
+        <div className="cr-pane-head">
+          <span className="cr-map-title">
+            {t("意见")}{" "}
+            <span className="cr-map-meta">
+              {visibleItems.length}/{items.length}
+            </span>
           </span>
+          <div className="cr-seg">
+            {(["all", "open", "resolved"] as const).map((key) => (
+              <button
+                className={filter === key ? "is-active" : ""}
+                key={key}
+                onClick={() => setFilter(key)}
+                type="button"
+              >
+                {key === "all"
+                  ? t("全部")
+                  : key === "open"
+                    ? t("待处理")
+                    : t("已处理")}{" "}
+                {counts[key]}
+              </button>
+            ))}
+          </div>
         </div>
-        <Input
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={t("搜索")}
-          value={search}
-        />
+        <div className="cr-filter-row">
+          <input
+            className="cr-search"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={t("搜索")}
+            value={search}
+          />
+          <select
+            aria-label={t("分类")}
+            className="cr-select"
+            onChange={(event) => setCategoryFilter(event.target.value)}
+            value={categoryFilter}
+          >
+            <option value="all">
+              {t("分类")}：{t("全部")}
+            </option>
+            {REVIEW_TAGS.map((tag) => (
+              <option key={tag} value={tag}>
+                {tag}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
     );
 
     const list = (
       <>
         {visibleItems.length === 0 ? (
-          <div className="text-text-tertiary border-divider rounded-lg border border-dashed px-3 py-4 text-center text-xs">
+          <div className="cr-empty-list">
             {items.length === 0 ? t("暂无") : t("无匹配")}
           </div>
         ) : (
@@ -944,63 +1103,76 @@ export function apply(ctx: PluginClientContext) {
             const ordinal = noteNumber.get(item.markerId);
             return (
               <div
-                className={
-                  active
-                    ? "border-primary bg-surface-overlay hover:border-divider-strong cursor-pointer space-y-1.5 rounded-lg border p-2.5"
-                    : "border-divider bg-surface-overlay hover:border-divider-strong cursor-pointer space-y-1.5 rounded-lg border p-2.5"
-                }
+                className={`cr-note ${item.resolved ? "is-resolved" : "is-open"} ${active ? "is-active" : ""} ${item.hidden ? "is-hidden" : ""}`}
                 key={item.markerId}
                 onClick={() => selectItem(item)}
-                style={{
-                  borderLeft: `3px solid ${item.resolved ? "#10b981" : "#ef4444"}`,
-                  opacity: item.hidden ? 0.7 : 1,
-                }}
               >
-                <div className="flex items-start gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-text-tertiary flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
-                      {ordinal !== undefined && (
-                        <span className="bg-surface-elevated text-text-secondary rounded px-1 text-[10px] font-semibold">
-                          #{ordinal}
-                        </span>
-                      )}
-                      <span
-                        style={{
-                          color: item.resolved ? "#10b981" : "#ef4444",
-                        }}
-                      >
-                        ● {item.resolved ? t("已处理") : t("待处理")}
-                      </span>
-                      <span className="tabular-nums">
-                        {formatTimelineTimecode(item.frame, fps)}
-                      </span>
-                      <span className="tabular-nums">
-                        {t("第几帧")} {item.frame} {t("帧")}
-                      </span>
-                      <span>
-                        ·{" "}
-                        {item.anchor === "item"
-                          ? `${t("跟随片段")}${item.itemLabel ? `：${item.itemLabel}` : ""}`
-                          : t("时间点")}
-                      </span>
-                      {item.category && <span title={t("分类")}>{item.category}</span>}
-                      {item.box ? (
-                        <span title={t("已画框")}>▭ {t("已画框")}</span>
-                      ) : item.pin ? (
-                        <span title={t("含位置")}>
-                          ◎ {t("已标位置")}
-                        </span>
-                      ) : null}
-                      {item.hidden && (
-                        <span>· {t("当前裁剪后不可见")}</span>
-                      )}
-                    </div>
-                    <div className="text-text-primary text-xs leading-relaxed break-words whitespace-pre-wrap">
-                      {item.text || t("空内容")}
-                    </div>
-                  </div>
+                <div className="cr-note-head">
+                  <span className="cr-num">#{ordinal ?? "-"}</span>
+                  {item.category ? (
+                    <span className="cr-chip">{item.category}</span>
+                  ) : null}
+                  {item.box ? (
+                    <span className="cr-chip">▭ {t("已画框")}</span>
+                  ) : item.pin ? (
+                    <span className="cr-chip">◎ {t("已标位置")}</span>
+                  ) : null}
+                  <span className="cr-chip is-anchor">
+                    {item.anchor === "item"
+                      ? `${t("跟随片段")}${item.itemLabel ? `：${item.itemLabel}` : ""}`
+                      : t("时间点")}
+                  </span>
+                  <span
+                    className={`cr-note-status ${item.resolved ? "is-resolved" : "is-open"}`}
+                  >
+                    ● {item.resolved ? t("已处理") : t("待处理")}
+                  </span>
+                </div>
+                <div className="cr-note-text">
+                  {item.text || t("空内容")}
+                </div>
+                <div className="cr-note-meta">
+                  {formatTimelineTimecode(item.frame, fps)} · {t("第几帧")}{" "}
+                  {item.frame} {t("帧")}
+                  {item.hidden ? ` · ${t("当前裁剪后不可见")}` : ""}
+                </div>
+                <div className="cr-note-actions">
                   <button
-                    className="text-text-tertiary hover:text-destructive shrink-0 px-1 text-xs"
+                    className="cr-btn"
+                    disabled={item.hidden}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      selectItem(item);
+                    }}
+                    type="button"
+                  >
+                    {t("跳转")}
+                  </button>
+                  <button
+                    className="cr-btn"
+                    disabled={Boolean(busy)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleToggle(item);
+                    }}
+                    type="button"
+                  >
+                    {item.resolved ? t("重新打开") : t("标记已处理")}
+                  </button>
+                  <button
+                    className="cr-btn is-ghost"
+                    disabled={Boolean(busy)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleMove(item);
+                    }}
+                    type="button"
+                  >
+                    {t("移到播放头")}
+                  </button>
+                  <span className="cr-spacer" />
+                  <button
+                    className="cr-btn is-ghost is-danger"
                     disabled={Boolean(busy)}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1012,41 +1184,6 @@ export function apply(ctx: PluginClientContext) {
                     ×
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    disabled={item.hidden}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      selectItem(item);
-                    }}
-                    size="compact"
-                    variant="secondary"
-                  >
-                    {t("跳转")}
-                  </Button>
-                  <Button
-                    disabled={Boolean(busy)}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void handleToggle(item);
-                    }}
-                    size="compact"
-                    variant="outline"
-                  >
-                    {item.resolved ? t("重新打开") : t("标记已处理")}
-                  </Button>
-                  <Button
-                    disabled={Boolean(busy)}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void handleMove(item);
-                    }}
-                    size="compact"
-                    variant="ghost"
-                  >
-                    {t("移到播放头")}
-                  </Button>
-                </div>
               </div>
             );
           })
@@ -1055,43 +1192,33 @@ export function apply(ctx: PluginClientContext) {
     );
 
     return (
-      <div
-        className="bg-background text-text-primary relative flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2"
-        ref={rootRef}
-      >
-        {header}
+      <div className="cr-root" ref={rootRef}>
+        <style>{CUT_REVIEW_CSS}</style>
         {alert}
+        {topbar}
         {aiBar}
+        {reviewMap}
         {wide ? (
-          <div
-            className="grid min-h-0 flex-1 gap-2.5"
-            style={{ gridTemplateColumns: "minmax(0, 1fr) 320px" }}
-          >
-            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-col rounded-lg border">
-              {filters}
-              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
-                {list}
+          <div className="cr-grid-wide">
+            <div className="cr-column">
+              <div className="cr-comments">
+                {filters}
+                <div className="cr-comments-list">{list}</div>
               </div>
             </div>
-            <div className="min-h-0 space-y-2 overflow-y-auto">
+            <div className="cr-side">
               {composer}
-              <div className="text-text-tertiary px-1 text-[10px] leading-relaxed">
-                {t("快捷键")}
-              </div>
+              <div className="cr-shortcuts">{t("快捷键")}</div>
             </div>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+          <div className="cr-stack">
             {composer}
-            <div className="border-divider bg-surface-overlay/40 flex min-h-0 flex-1 flex-col rounded-lg border">
+            <div className="cr-comments">
               {filters}
-              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
-                {list}
-              </div>
+              <div className="cr-comments-list">{list}</div>
             </div>
-            <div className="text-text-tertiary shrink-0 text-center text-[10px]">
-              {t("快捷键")}
-            </div>
+            <div className="cr-shortcuts">{t("快捷键")}</div>
           </div>
         )}
       </div>
