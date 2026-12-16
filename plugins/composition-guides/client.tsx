@@ -131,6 +131,36 @@ function useElementVisible(ref: { current: HTMLElement | null }): boolean {
   return visible;
 }
 
+function useElementSize(ref: { current: HTMLElement | null }): {
+  width: number;
+  height: number;
+} {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => {
+      const rect = el.getBoundingClientRect();
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      setSize((prev) =>
+        prev.width === width && prev.height === height
+          ? prev
+          : { width, height },
+      );
+    };
+    read();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", read);
+      return () => window.removeEventListener("resize", read);
+    }
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return size;
+}
+
 /**
  * Platforms play a source video inside their fixed viewport using "contain":
  * when the aspect differs, the player adds black bars (letterbox top/bottom for
@@ -564,12 +594,16 @@ export function apply(ctx: PluginClientContext) {
           >
             {editorSnap.playing ? t("暂停") : t("播放")}
           </Button>
-          <span className="text-text-secondary text-ui-caption tabular-nums">
-            {formatTime(shownFrame, fps)} / {formatTime(maxFrame, fps)}
+          <span className="text-text-secondary font-mono text-[11px] tabular-nums">
+            {formatTime(shownFrame, fps)}
+            <span className="text-text-tertiary">
+              {" "}
+              / {formatTime(maxFrame, fps)}
+            </span>
           </span>
           <input
             aria-label="平台预览播放位置"
-            className="min-w-[80px] flex-1"
+            className="min-w-0 flex-1"
             max={maxFrame}
             min={0}
             onBlur={(event) => {
@@ -622,6 +656,8 @@ export function apply(ctx: PluginClientContext) {
   }) {
     const [player, setPlayer] = useState<PlayerController | null>(null);
     const [stageError, setStageError] = useState<string | null>(null);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const stageSize = useElementSize(stageRef);
     const bindPlayer = useCallback((node: PlayerController | null) => {
       setPlayer(node);
     }, []);
@@ -747,34 +783,63 @@ export function apply(ctx: PluginClientContext) {
       };
     }, [active, player, editor]);
 
+    const stagePad = 12;
+    const availW = Math.max(0, stageSize.width - stagePad * 2);
+    const availH = Math.max(0, stageSize.height - stagePad * 2);
+    const ratio = profile.ratio > 0 ? profile.ratio : 1;
+    let screenW = 0;
+    let screenH = 0;
+    if (availW > 0 && availH > 0) {
+      if (availW / availH > ratio) {
+        screenH = availH;
+        screenW = screenH * ratio;
+      } else {
+        screenW = availW;
+        screenH = screenW / ratio;
+      }
+    }
+
     return (
-      <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-lg border p-2.5">
-        <div className="text-text-secondary flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-medium">
-            {t("播放预览")} · {profile.name} {profile.ratioLabel}
+      <div className="border-divider bg-surface-overlay flex flex-col gap-2.5 rounded-xl border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="text-text-secondary truncate text-[11px] font-medium">
+              {t("播放预览")}
+            </span>
+            <span className="text-text-tertiary truncate text-[11px]">
+              {profile.name} · {profile.ratioLabel}
+            </span>
+          </div>
+          <span className="text-text-tertiary bg-surface-elevated shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
+            {profile.referenceFrame}
           </span>
-          <span className="text-text-tertiary">{profile.referenceFrame}</span>
         </div>
-        <div className="flex justify-center overflow-hidden rounded-lg bg-[#0b1020] p-2">
+        <div
+          className="flex items-center justify-center overflow-hidden rounded-xl"
+          ref={stageRef}
+          style={{
+            height: "clamp(240px, 40vh, 360px)",
+            width: "100%",
+            padding: stagePad,
+            boxSizing: "border-box",
+            background:
+              "radial-gradient(circle at 50% 35%, rgba(51,65,85,0.95), #0b1020 72%)",
+            border: "1px solid rgba(148,163,184,0.22)",
+          }}
+        >
           <div
             style={{
               position: "relative",
-              ...(profile.ratio < 1
-                ? {
-                    height: "min(38vh, 380px)",
-                    aspectRatio: String(profile.ratio),
-                    maxWidth: "100%",
-                  }
-                : {
-                    width: "100%",
-                    aspectRatio: String(profile.ratio),
-                    maxHeight: "38vh",
-                  }),
+              width: screenW > 0 ? screenW : "100%",
+              height: screenH > 0 ? screenH : "100%",
+              flexShrink: 0,
               backgroundColor: "#000",
               overflow: "hidden",
-              borderRadius: 10,
-              border: "1px solid rgba(148,163,184,0.35)",
+              borderRadius: 12,
+              border: "1px solid rgba(148,163,184,0.45)",
+              boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
               boxSizing: "border-box",
+              visibility: screenW > 0 ? "visible" : "hidden",
             }}
           >
             {/* Actual video content, contain-fitted inside the platform viewport */}
@@ -1885,16 +1950,20 @@ export function apply(ctx: PluginClientContext) {
         className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3"
         ref={rootRef}
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-ui-body font-medium">{t("标题")}</h2>
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="bg-surface-elevated text-text-secondary flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px]">
+              ▣
+            </span>
+            <h2 className="text-ui-body truncate font-medium">{t("标题")}</h2>
           </div>
           <select
             aria-label={t("平台")}
-            className="border-divider bg-surface-overlay text-text-primary h-7 rounded-md border px-2 text-xs"
+            className="border-divider bg-surface-overlay text-text-primary h-7 shrink-0 rounded-md border px-2 text-xs"
             onChange={(event) =>
               void update({ ...state, platform: event.target.value })
             }
+            style={{ width: 152 }}
             value={state.platform}
           >
             {PLATFORM_OPTIONS.map((item) => (
@@ -1935,7 +2004,7 @@ export function apply(ctx: PluginClientContext) {
           style={{
             display: "flex",
             flexWrap: "wrap",
-            gap: 10,
+            gap: 12,
             alignItems: "flex-start",
           }}
         >
@@ -1962,26 +2031,33 @@ export function apply(ctx: PluginClientContext) {
               gap: 8,
             }}
           >
-            <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium">{t("碰撞检查")}</span>
+            <div
+              className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-3"
+              style={{ height: 156 }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium">{t("碰撞检查")}</span>
                 <span
                   className={
                     warnings.length > 0
-                      ? "text-destructive text-[11px] font-medium tabular-nums"
-                      : "text-success text-[11px] font-medium"
+                      ? "text-destructive inline-flex items-center gap-1 text-[11px] font-medium tabular-nums"
+                      : "text-success inline-flex items-center gap-1 text-[11px] font-medium"
                   }
                 >
+                  <span
+                    className="inline-block h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: "currentColor" }}
+                  />
                   {warnings.length > 0
                     ? `${warnings.length} ${t("处遮挡")}`
                     : t("无碰撞短")}
                 </span>
               </div>
-              {warnings.length > 0 && (
-                <div className="space-y-1">
+              {warnings.length > 0 ? (
+                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
                   {warnings.slice(0, 12).map((warning, idx) => (
                     <button
-                      className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-[11px]"
+                      className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors"
                       key={`${warning.itemId}-${warning.zoneId}-${idx}`}
                       onClick={() => void playbackForFrame(warning.frame)}
                       type="button"
@@ -2006,10 +2082,15 @@ export function apply(ctx: PluginClientContext) {
                     </button>
                   ))}
                 </div>
+              ) : (
+                <div className="text-text-tertiary flex flex-1 flex-col items-center justify-center gap-1 text-[11px]">
+                  <span className="text-success text-sm leading-none">✓</span>
+                  <span>未发现字幕/文字/MG 遮挡</span>
+                </div>
               )}
             </div>
 
-            <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
+            <div className="border-divider bg-surface-overlay space-y-2.5 rounded-xl border p-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                 <label className="flex cursor-pointer items-center gap-1.5">
                   <input
@@ -2067,32 +2148,37 @@ export function apply(ctx: PluginClientContext) {
                   />
                   {t("中心线")}
                 </label>
-                <label className="text-text-secondary flex items-center gap-2">
+              </div>
+              <div className="border-divider flex items-center gap-2 border-t pt-2.5 text-xs">
+                <span className="text-text-secondary shrink-0">
                   {t("不透明度")}
-                  <input
-                    className="w-16"
-                    max={100}
-                    min={20}
-                    onChange={(event) =>
-                      void update({
-                        ...state,
-                        opacity: Number(event.target.value) / 100,
-                      })
-                    }
-                    type="range"
-                    value={Math.round(state.opacity * 100)}
-                  />
-                </label>
+                </span>
+                <input
+                  className="min-w-0 flex-1"
+                  max={100}
+                  min={20}
+                  onChange={(event) =>
+                    void update({
+                      ...state,
+                      opacity: Number(event.target.value) / 100,
+                    })
+                  }
+                  type="range"
+                  value={Math.round(state.opacity * 100)}
+                />
+                <span className="text-text-tertiary w-9 shrink-0 text-right text-[11px] tabular-nums">
+                  {Math.round(state.opacity * 100)}%
+                </span>
               </div>
             </div>
 
-            <div className="border-divider bg-surface-overlay space-y-1.5 rounded-lg border p-2.5 text-[11px]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-medium">
+            <div className="border-divider bg-surface-overlay space-y-2 rounded-xl border p-3 text-[11px]">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="text-text-secondary truncate text-xs font-medium">
                   {profile.name} · {profile.ratioLabel} · {profile.referenceFrame}
                 </span>
                 {profile.id !== NO_OCCLUSION_ID && (
-                  <span className="text-text-tertiary bg-surface-elevated rounded px-1.5 py-0.5 text-[10px]">
+                  <span className="text-text-tertiary bg-surface-elevated ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px]">
                     {CONFIDENCE_LABEL[profile.dataConfidence] ??
                       profile.dataConfidence}
                   </span>
