@@ -1,14 +1,26 @@
-import { randomUUID } from "node:crypto";
-import { unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { homedir } from "node:os";
+import { extname, join } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 import type { PluginHostContext } from "@chatcut/plugin";
 import { z } from "zod";
 
-export const inject = ["assets", "storageDomain", "typert"];
+export const inject = ["project", "assets", "storageDomain", "typert"];
 
 const providerConfigSchema = z.object({
   id: z.string(),
@@ -35,6 +47,24 @@ const importRecordSchema = z.object({
   attributionText: z.string(),
   variantLabel: z.string(),
   importedAt: z.string(),
+  projectId: z.string().optional(),
+  assetId: z.string().optional(),
+  cacheKey: z.string().optional(),
+  thumbnailUrl: z.string().optional(),
+  creatorUrl: z.string().optional(),
+  mime: z.string().optional(),
+});
+const cacheEntrySchema = z.object({
+  key: z.string(),
+  contentSha256: z.string(),
+  fileName: z.string(),
+  size: z.number(),
+  mime: z.string(),
+  provider: z.string(),
+  sourceId: z.string(),
+  sourceUrl: z.string(),
+  title: z.string(),
+  updatedAt: z.string(),
 });
 const spec = defineDomain({
   name: "chatcut_resource_library",
@@ -42,8 +72,78 @@ const spec = defineDomain({
   tables: {
     settings: domainTable(settingsSchema),
     imports: domainTable(importRecordSchema),
+    cache: domainTable(cacheEntrySchema),
   },
 });
+
+function cacheDirectory(): string {
+  const override = process.env.CHATCUT_RESOURCE_CACHE_DIR?.trim();
+  if (override) return override;
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Caches", "ChatCut", "resource-library");
+  }
+  if (process.platform === "win32") {
+    return join(
+      process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"),
+      "ChatCut",
+      "resource-library-cache",
+    );
+  }
+  return join(
+    process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
+    "chatcut",
+    "resource-library",
+  );
+}
+
+function cacheKeyFor(provider: string, sourceId: string, url: string): string {
+  return createHash("sha256")
+    .update(`${provider}
+${sourceId}
+${url}`)
+    .digest("hex");
+}
+
+function cacheExtension(
+  url: string,
+  format: string,
+  kind: string,
+  contentType: string,
+  provider: string,
+): string {
+  const allowed = new Set([
+    "jpg",
+    "jpeg",
+    "png",
+    "webp",
+    "gif",
+    "svg",
+    "mp4",
+    "webm",
+    "mov",
+    "m4v",
+    "mp3",
+    "wav",
+    "ogg",
+    "m4a",
+    "aac",
+    "flac",
+  ]);
+  const candidates: string[] = [];
+  try {
+    candidates.push(extname(new URL(url).pathname).slice(1).toLowerCase());
+  } catch {
+    // ignore invalid url segment
+  }
+  candidates.push(format.toLowerCase());
+  const ct = contentType.split("/")[1]?.split(";")[0]?.trim().toLowerCase();
+  if (ct) candidates.push(ct);
+  for (const candidate of candidates) {
+    if (allowed.has(candidate)) return candidate === "jpeg" ? "jpg" : candidate;
+  }
+  if (provider === "iconify" || kind === "icon") return "svg";
+  return kind === "video" ? "mp4" : kind === "audio" ? "mp3" : "jpg";
+}
 
 type ProviderKind = "image" | "video" | "audio" | "icon";
 type ProviderId = "openverse" | "pexels" | "pixabay" | "freesound" | "iconify";
@@ -994,11 +1094,23 @@ function safeImportName(input: {
   return base.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? base : `${base}.${ext}`;
 }
 
+type CachedFile = {
+  path: string;
+  fileName: string;
+  contentSha256: string;
+  size: number;
+  mime: string;
+  ext: string;
+  cacheHit: boolean;
+};
+
 export class ResourceLibraryService extends TypertRemoteService {
-  static inject = ["assets", "storageDomain", "typert"];
+  static inject = ["project", "assets", "storageDomain", "typert"];
   private readonly host: Context;
+  private readonly project: NonNullable<PluginHostContext["project"]>;
   private readonly assets: NonNullable<PluginHostContext["assets"]>;
   private readonly collectionCache = new Map<string, Promise<any>>();
+  private readonly pendingDownloads = new Map<string, Promise<CachedFile>>();
 
   constructor(host: Context) {
     super(host, "resourceLibrary");
@@ -1007,7 +1119,11 @@ export class ResourceLibraryService extends TypertRemoteService {
     if (!hostCtx.assets) {
       throw new Error("ResourceLibrary requires assets access");
     }
+    if (!hostCtx.project) {
+      throw new Error("ResourceLibrary requires project access");
+    }
     this.assets = hostCtx.assets;
+    this.project = hostCtx.project;
   }
 
   private async withDb<T>(operation: (db: any) => Promise<T> | T): Promise<T> {
@@ -1052,6 +1168,298 @@ export class ResourceLibraryService extends TypertRemoteService {
       throw new Error(`请先在「提供商设置」中填写 ${provider.name} API Key`);
     }
     return key;
+  }
+
+  private async currentProjectId(): Promise<string> {
+    const hostCtx = this.host as PluginHostContext;
+    if (hostCtx.projectId) return hostCtx.projectId;
+    const snapshot = await this.project.read();
+    return snapshot.project.projectId;
+  }
+
+  private async assetExists(assetId: string): Promise<boolean> {
+    try {
+      const snapshot = await this.project.read();
+      return Boolean((snapshot.project as any).assets?.[assetId]);
+    } catch {
+      return false;
+    }
+  }
+
+  private async ensureCached(input: {
+    provider: string;
+    sourceId: string;
+    url: string;
+    title: string;
+    kind: string;
+    format: string;
+    mime: string;
+  }): Promise<CachedFile> {
+    const key = cacheKeyFor(input.provider, input.sourceId, input.url);
+    const pending = this.pendingDownloads.get(key);
+    if (pending) return pending;
+    const work = this.downloadToCache(key, input).finally(() => {
+      this.pendingDownloads.delete(key);
+    });
+    this.pendingDownloads.set(key, work);
+    return work;
+  }
+
+  private async downloadToCache(
+    key: string,
+    input: {
+      provider: string;
+      sourceId: string;
+      url: string;
+      title: string;
+      kind: string;
+      format: string;
+      mime: string;
+    },
+  ): Promise<CachedFile> {
+    const dir = cacheDirectory();
+    await mkdir(dir, { recursive: true });
+    const existing = await this.withDb((db) => db.table("cache").get(key));
+    if (existing?.fileName) {
+      const existingPath = join(dir, existing.fileName);
+      try {
+        const info = await stat(existingPath);
+        if (info.isFile() && info.size > 0) {
+          return {
+            path: existingPath,
+            fileName: existing.fileName,
+            contentSha256: existing.contentSha256,
+            size: info.size,
+            mime: existing.mime || input.mime,
+            ext: extname(existing.fileName).slice(1) || "bin",
+            cacheHit: true,
+          };
+        }
+      } catch {
+        // stale cache row; fall through and re-download
+      }
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 300000);
+    const tmpPath = join(dir, `download-${randomUUID()}.part`);
+    try {
+      let response: Response;
+      try {
+        response = await fetch(input.url, {
+          method: "GET",
+          headers: { "User-Agent": USER_AGENT, Accept: "*/*" },
+          redirect: "follow",
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          throw new Error("素材下载超时，请检查网络后重试");
+        }
+        throw error;
+      }
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          throw new Error(`素材下载被拒绝（HTTP ${response.status}）`);
+        }
+        throw new Error(`素材下载失败（HTTP ${response.status}）`);
+      }
+      if (!response.body) throw new Error("素材下载响应为空");
+      const contentType = response.headers.get("content-type") || "";
+      const mime =
+        input.mime ||
+        contentType.split(";")[0]?.trim() ||
+        "application/octet-stream";
+      const ext = cacheExtension(
+        input.url,
+        input.format || "",
+        input.kind,
+        contentType,
+        input.provider,
+      );
+      const hash = createHash("sha256");
+      const hasher = new Transform({
+        transform(chunk, _encoding, callback) {
+          hash.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(
+        Readable.fromWeb(response.body as any),
+        hasher,
+        createWriteStream(tmpPath),
+      );
+      const digest = hash.digest("hex");
+      const fileName = `${digest}.${ext}`;
+      const finalPath = join(dir, fileName);
+      try {
+        await stat(finalPath);
+        await unlink(tmpPath).catch(() => {});
+      } catch {
+        await rename(tmpPath, finalPath);
+      }
+      const info = await stat(finalPath);
+      const now = new Date().toISOString();
+      await this.withDb((db) =>
+        db.table("cache").put(key, {
+          key,
+          contentSha256: digest,
+          fileName,
+          size: info.size,
+          mime,
+          provider: input.provider,
+          sourceId: input.sourceId,
+          sourceUrl: input.url,
+          title: input.title,
+          updatedAt: now,
+        }),
+      );
+      await writeFile(
+        join(dir, `${digest}.json`),
+        JSON.stringify(
+          {
+            contentSha256: digest,
+            mime,
+            provider: input.provider,
+            sourceId: input.sourceId,
+            sourceUrl: input.url,
+            title: input.title,
+            cachedAt: now,
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      ).catch(() => {});
+      return {
+        path: finalPath,
+        fileName,
+        contentSha256: digest,
+        size: info.size,
+        mime,
+        ext,
+        cacheHit: false,
+      };
+    } catch (error) {
+      await unlink(tmpPath).catch(() => {});
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async cacheStats(): Promise<{
+    dir: string;
+    fileCount: number;
+    totalBytes: number;
+  }> {
+    const dir = cacheDirectory();
+    await mkdir(dir, { recursive: true });
+    let fileCount = 0;
+    let totalBytes = 0;
+    try {
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        if (entry.name.endsWith(".json") || entry.name.endsWith(".part")) continue;
+        fileCount += 1;
+        try {
+          totalBytes += (await stat(join(dir, entry.name))).size;
+        } catch {
+          // ignore disappeared cache file
+        }
+      }
+    } catch {
+      // ignore unreadable cache directory
+    }
+    return { dir, fileCount, totalBytes };
+  }
+
+  @Remote async getCacheInfo(): Promise<{
+    dir: string;
+    fileCount: number;
+    totalBytes: number;
+  }> {
+    return this.cacheStats();
+  }
+
+  @Remote async clearCache(): Promise<{
+    dir: string;
+    fileCount: number;
+    totalBytes: number;
+  }> {
+    const dir = cacheDirectory();
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    await this.withDb(async (db) => {
+      for (const [key] of db.table("cache").entries()) {
+        await db.table("cache").delete(key);
+      }
+    });
+    return this.cacheStats();
+  }
+
+  @Remote async listImports(): Promise<{
+    projectId: string;
+    imports: {
+      assetId: string;
+      provider: string;
+      sourceId: string;
+      kind: string;
+      title: string;
+      creator: string;
+      creatorUrl: string;
+      sourcePageUrl: string;
+      thumbnailUrl: string;
+      licenseId: string;
+      licenseName: string;
+      licenseUrl: string;
+      attributionRequired: boolean;
+      commercialUse: boolean;
+      derivatives: boolean;
+      shareAlike: boolean;
+      attributionText: string;
+      variantLabel: string;
+      mime: string;
+      importedAt: string;
+    }[];
+  }> {
+    const projectId = await this.currentProjectId();
+    const rows = await this.withDb(async (db) => {
+      const result: any[] = [];
+      for (const [, row] of db.table("imports").entries()) {
+        if (!row || row.projectId !== projectId || !row.assetId) continue;
+        result.push(row);
+      }
+      return result;
+    });
+    rows.sort((a, b) =>
+      String(b.importedAt || "").localeCompare(String(a.importedAt || "")),
+    );
+    return {
+      projectId,
+      imports: rows.slice(0, 200).map((row) => ({
+        assetId: String(row.assetId || ""),
+        provider: String(row.provider || ""),
+        sourceId: String(row.sourceId || ""),
+        kind: String(row.kind || "image"),
+        title: String(row.title || "未命名素材"),
+        creator: String(row.creator || ""),
+        creatorUrl: String(row.creatorUrl || ""),
+        sourcePageUrl: String(row.sourcePageUrl || ""),
+        thumbnailUrl: String(row.thumbnailUrl || ""),
+        licenseId: String(row.licenseId || ""),
+        licenseName: String(row.licenseName || ""),
+        licenseUrl: String(row.licenseUrl || ""),
+        attributionRequired: Boolean(row.attributionRequired),
+        commercialUse: row.commercialUse !== false,
+        derivatives: row.derivatives !== false,
+        shareAlike: Boolean(row.shareAlike),
+        attributionText: String(row.attributionText || ""),
+        variantLabel: String(row.variantLabel || ""),
+        mime: String(row.mime || ""),
+        importedAt: String(row.importedAt || ""),
+      })),
+    };
   }
 
   private async getCollection(prefix: string): Promise<any> {
@@ -1300,6 +1708,7 @@ export class ResourceLibraryService extends TypertRemoteService {
     creator: string;
     creatorUrl: string;
     sourcePageUrl: string;
+    thumbnailUrl: string;
     url: string;
     variantLabel: string;
     mime: string;
@@ -1312,61 +1721,77 @@ export class ResourceLibraryService extends TypertRemoteService {
     derivatives: boolean;
     shareAlike: boolean;
     attributionText: string;
-  }): Promise<{ assetId: string }> {
+  }): Promise<{
+    assetId: string;
+    reused: boolean;
+    cacheHit: boolean;
+  }> {
     const url = input.url.trim();
-    if (!/^https:\/\//i.test(url)) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new Error("素材地址格式无效");
+    }
+    if (parsedUrl.protocol !== "https:") {
       throw new Error("仅支持 HTTPS 素材地址");
     }
-    const name = safeImportName(input);
-    let assetId = "";
-    if (input.provider === "iconify") {
-      const parsed = new URL(url);
-      if (parsed.hostname !== "api.iconify.design") {
-        throw new Error("图标地址不在 Iconify 允许的域名内");
-      }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let svg = "";
-      try {
-        const response = await fetch(url, {
-          headers: { "User-Agent": USER_AGENT, Accept: "image/svg+xml" },
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`图标下载失败（HTTP ${response.status}）`);
-        svg = await response.text();
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!svg.includes("<svg")) throw new Error("图标内容不是有效 SVG");
-      const path = join(tmpdir(), `chatcut-icon-${randomUUID()}.svg`);
-      await writeFile(path, svg, "utf8");
-      try {
-        const imported = await this.assets.import({
-          source: { type: "file", path },
-          type: "svg",
-          name,
-        });
-        assetId = imported.assetId;
-      } finally {
-        await unlink(path).catch(() => {});
-      }
-    } else {
-      // URL imports detect downloaded media automatically; AssetImportInput
-      // rejects explicit `type` for URL sources (only file imports accept it).
-      const imported = await this.assets.import({
-        source: { type: "url", url },
-        name,
-      });
-      assetId = imported.assetId;
+    if (input.provider === "iconify" && parsedUrl.hostname !== "api.iconify.design") {
+      throw new Error("图标地址不在 Iconify 允许的域名内");
     }
+    const projectId = await this.currentProjectId();
+    const cacheKey = cacheKeyFor(input.provider, input.sourceId, url);
+    const dedupeKey = `${projectId}:${cacheKey}`;
+    const previous = await this.withDb((db) =>
+      db.table("imports").get(dedupeKey),
+    );
+    if (previous?.assetId && (await this.assetExists(previous.assetId))) {
+      return { assetId: previous.assetId, reused: true, cacheHit: true };
+    }
+    const cached = await this.ensureCached({
+      provider: input.provider,
+      sourceId: input.sourceId,
+      url,
+      title: input.title,
+      kind: input.kind,
+      format: input.format,
+      mime: input.mime,
+    });
+    if (input.provider === "iconify") {
+      const svg = await readFile(cached.path, "utf8");
+      if (!svg.includes("<svg")) throw new Error("图标内容不是有效 SVG");
+    }
+    const name = safeImportName({
+      provider: input.provider,
+      sourceId: input.sourceId,
+      title: input.title,
+      kind: input.kind,
+      format: cached.ext,
+      mime: cached.mime,
+    });
+    const imported =
+      input.provider === "iconify"
+        ? await this.assets.import({
+            source: { type: "file", path: cached.path },
+            type: "svg",
+            name,
+          })
+        : await this.assets.import({
+            source: { type: "file", path: cached.path },
+            name,
+            ...(input.kind === "audio" ? { skipTranscription: true } : {}),
+          });
+    const assetId = imported.assetId;
     await this.withDb((db) =>
-      db.table("imports").put(assetId, {
+      db.table("imports").put(dedupeKey, {
         provider: input.provider,
         sourceId: input.sourceId,
         kind: input.kind,
         title: input.title,
         creator: input.creator,
+        creatorUrl: input.creatorUrl,
         sourcePageUrl: input.sourcePageUrl,
+        thumbnailUrl: input.thumbnailUrl,
         licenseId: input.licenseId,
         licenseName: input.licenseName,
         licenseUrl: input.licenseUrl,
@@ -1376,10 +1801,14 @@ export class ResourceLibraryService extends TypertRemoteService {
         shareAlike: input.shareAlike,
         attributionText: input.attributionText,
         variantLabel: input.variantLabel,
+        mime: cached.mime,
         importedAt: new Date().toISOString(),
+        projectId,
+        assetId,
+        cacheKey,
       }),
     );
-    return { assetId };
+    return { assetId, reused: false, cacheHit: cached.cacheHit };
   }
 }
 

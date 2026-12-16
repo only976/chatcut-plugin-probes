@@ -73,6 +73,39 @@ type SearchMeta = {
   total: number;
 };
 
+type ImportRecord = {
+  assetId: string;
+  provider: string;
+  sourceId: string;
+  kind: string;
+  title: string;
+  creator: string;
+  creatorUrl: string;
+  sourcePageUrl: string;
+  thumbnailUrl: string;
+  licenseId: string;
+  licenseName: string;
+  licenseUrl: string;
+  attributionRequired: boolean;
+  commercialUse: boolean;
+  derivatives: boolean;
+  shareAlike: boolean;
+  attributionText: string;
+  variantLabel: string;
+  mime: string;
+  importedAt: string;
+};
+
+type CacheInfo = { dir: string; fileCount: number; totalBytes: number };
+
+type ImportResult = { assetId: string; reused: boolean; cacheHit: boolean };
+
+function formatImportedAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 const ICON_PATHS: Record<string, string> = {
   search:
     "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M16.5 16.5L21 21",
@@ -321,7 +354,7 @@ export function apply(ctx: PluginClientContext) {
     const [loadError, setLoadError] = useState<string | null>(null);
     const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
     const firstLoadRef = useRef(true);
-    const [view, setView] = useState<"search" | "settings">("search");
+    const [view, setView] = useState<"search" | "imports" | "settings">("search");
     const [activeId, setActiveId] = useState("");
     const [query, setQuery] = useState("");
     const [kind, setKind] = useState<SearchKind>("all");
@@ -338,16 +371,73 @@ export function apply(ctx: PluginClientContext) {
     const [importing, setImporting] = useState(false);
     const [importError, setImportError] = useState<string | null>(null);
     const [importedId, setImportedId] = useState<string | null>(null);
-    const [quickImportingKey, setQuickImportingKey] = useState<string | null>(null);
-    const [quickImportedKeys, setQuickImportedKeys] = useState<Set<string>>(
+    const [importedReused, setImportedReused] = useState(false);
+    const [importsList, setImportsList] = useState<ImportRecord[]>([]);
+    const [cacheInfo, setCacheInfo] = useState<CacheInfo | null>(null);
+    const [cacheBusy, setCacheBusy] = useState(false);
+    const [importStates, setImportStates] = useState<
+      Record<
+        string,
+        {
+          status: "importing" | "done" | "error";
+          error?: string;
+          reused?: boolean;
+        }
+      >
+    >({});
+    const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
       () => new Set(),
     );
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const panelRef = useRef<HTMLDivElement | null>(null);
+    const hoverTimer = useRef<number | undefined>(undefined);
+    const [hoverPreview, setHoverPreview] = useState<{
+      item: AssetView;
+      left: number;
+      top: number;
+    } | null>(null);
     const [toast, setToast] = useState<string | null>(null);
     const [testingId, setTestingId] = useState<string | null>(null);
     const [testResults, setTestResults] = useState<
       Record<string, { ok: boolean; message: string; latencyMs: number }>
     >({});
     const [showKey, setShowKey] = useState<Record<string, boolean>>({});
+
+    async function refreshImports() {
+      try {
+        const res = await remote.resourceLibrary.listImports();
+        if (res.ok) setImportsList(res.value.imports as ImportRecord[]);
+      } catch {
+        // Imported list is non-critical; keep previous snapshot.
+      }
+    }
+
+    async function refreshCacheInfo() {
+      try {
+        const res = await remote.resourceLibrary.getCacheInfo();
+        if (res.ok) setCacheInfo(res.value as CacheInfo);
+      } catch {
+        // Cache info is non-critical.
+      }
+    }
+
+    async function clearCache() {
+      if (cacheBusy) return;
+      if (!window.confirm("清空外部素材下载缓存？已导入项目的素材不受影响，之后导入同一素材会重新下载。")) {
+        return;
+      }
+      setCacheBusy(true);
+      try {
+        const res = await remote.resourceLibrary.clearCache();
+        if (!res.ok) throw res.error;
+        setCacheInfo(res.value as CacheInfo);
+        setToast("下载缓存已清空");
+      } catch (err) {
+        setToast(`清理缓存失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setCacheBusy(false);
+      }
+    }
 
     useEffect(() => {
       let cancelled = false;
@@ -359,6 +449,8 @@ export function apply(ctx: PluginClientContext) {
           setProviders(res.value.providers);
           const firstEnabled = res.value.providers.find((provider) => provider.enabled);
           if (firstEnabled) setActiveId(firstEnabled.id);
+          void refreshImports();
+          void refreshCacheInfo();
         } catch (err) {
           if (!cancelled) {
             setLoadError(err instanceof Error ? err.message : String(err));
@@ -421,6 +513,8 @@ export function apply(ctx: PluginClientContext) {
       setResults([]);
       setSearchMeta(null);
       setSelected(null);
+      setSelectedKeys(new Set());
+      clearHoverPreview();
       setError(null);
       setNotice("");
       setImportedId(null);
@@ -431,6 +525,18 @@ export function apply(ctx: PluginClientContext) {
       const timer = window.setTimeout(() => setToast(null), 2600);
       return () => window.clearTimeout(timer);
     }, [toast]);
+
+    useEffect(
+      () => () => {
+        window.clearTimeout(hoverTimer.current);
+      },
+      [],
+    );
+
+    useEffect(() => {
+      if (view === "imports") void refreshImports();
+      if (view === "settings") void refreshCacheInfo();
+    }, [view]);
 
     const kindTabs: SearchKind[] = activeProvider
       ? (["all", ...activeProvider.kinds] as SearchKind[])
@@ -470,6 +576,8 @@ export function apply(ctx: PluginClientContext) {
         setResults([]);
         setSearchMeta(null);
         setNotice("");
+        setSelectedKeys(new Set());
+        clearHoverPreview();
       }
       try {
         const res = await remote.resourceLibrary.search({
@@ -583,14 +691,19 @@ export function apply(ctx: PluginClientContext) {
     }
 
     function openDetail(item: AssetView) {
+      clearHoverPreview();
       setSelected(item);
       setVariantIndex(0);
       setImportError(null);
       setImportedId(null);
+      setImportedReused(false);
       setImporting(false);
     }
 
-    async function importItem(item: AssetView, index: number): Promise<string> {
+    async function importItem(
+      item: AssetView,
+      index: number,
+    ): Promise<ImportResult> {
       const variant = item.variants[index] ?? item.variants[0];
       if (!variant) throw new Error("该素材没有可导入的文件地址");
       const res = await remote.resourceLibrary.importAsset({
@@ -601,6 +714,7 @@ export function apply(ctx: PluginClientContext) {
         creator: item.creator,
         creatorUrl: item.creatorUrl,
         sourcePageUrl: item.sourcePageUrl,
+        thumbnailUrl: item.thumbnailUrl,
         url: variant.url,
         variantLabel: variant.label,
         mime: variant.mime,
@@ -615,7 +729,24 @@ export function apply(ctx: PluginClientContext) {
         attributionText: item.license.attributionText,
       });
       if (!res.ok) throw res.error;
-      return res.value.assetId;
+      return res.value as ImportResult;
+    }
+
+    function importSuccessText(title: string, result: ImportResult): string {
+      if (result.reused) return `「${title}」已在素材池中，直接复用（未重复下载）`;
+      if (result.cacheHit) return `已从本地缓存导入「${title}」到素材池`;
+      return `已导入「${title}」到素材池`;
+    }
+
+    function markImportState(
+      key: string,
+      next: {
+        status: "importing" | "done" | "error";
+        error?: string;
+        reused?: boolean;
+      },
+    ) {
+      setImportStates((prev) => ({ ...prev, [key]: next }));
     }
 
     async function importSelected() {
@@ -623,10 +754,19 @@ export function apply(ctx: PluginClientContext) {
       setImporting(true);
       setImportError(null);
       setImportedId(null);
+      setImportedReused(false);
+      const key = `${selected.provider}:${selected.id}`;
       try {
-        const assetId = await importItem(selected, variantIndex);
-        setImportedId(assetId);
-        setToast(`已导入「${selected.title}」到素材池`);
+        const result = await importItem(selected, variantIndex);
+        setImportedId(result.assetId);
+        setImportedReused(result.reused);
+        markImportState(key, {
+          status: "done",
+          reused: result.reused,
+        });
+        setToast(importSuccessText(selected.title, result));
+        void refreshImports();
+        void refreshCacheInfo();
       } catch (err) {
         setImportError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -634,23 +774,122 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    async function quickImport(item: AssetView) {
+    function quickImport(item: AssetView) {
       const key = `${item.provider}:${item.id}`;
-      if (quickImportingKey) return;
-      setQuickImportingKey(key);
-      try {
-        await importItem(item, 0);
-        setQuickImportedKeys((prev) => {
-          const next = new Set(prev);
-          next.add(key);
-          return next;
+      const current = importStates[key];
+      if (current?.status === "importing" || current?.status === "done") return;
+      markImportState(key, { status: "importing" });
+      void importItem(item, 0)
+        .then((result) => {
+          markImportState(key, {
+            status: "done",
+            reused: result.reused,
+          });
+          setToast(importSuccessText(item.title, result));
+          void refreshImports();
+          void refreshCacheInfo();
+        })
+        .catch((err) => {
+          const message = err instanceof Error ? err.message : String(err);
+          markImportState(key, { status: "error", error: message });
+          setToast(`导入失败：${message}`);
         });
-        setToast(`已导入「${item.title}」到素材池`);
-      } catch (err) {
-        setToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        setQuickImportingKey(null);
+    }
+
+    function toggleSelect(key: string) {
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    }
+
+    async function importSelectedBatch() {
+      if (bulkBusy) return;
+      const items = results.filter((item) => {
+        const key = `${item.provider}:${item.id}`;
+        if (!selectedKeys.has(key)) return false;
+        const state = importStates[key];
+        return state?.status !== "importing" && state?.status !== "done";
+      });
+      if (items.length === 0) {
+        setToast("所选素材均已导入或正在导入");
+        return;
       }
+      setBulkBusy(true);
+      const queue = [...items];
+      let success = 0;
+      let failed = 0;
+      const worker = async () => {
+        while (queue.length > 0) {
+          const item = queue.shift();
+          if (!item) break;
+          const key = `${item.provider}:${item.id}`;
+          markImportState(key, { status: "importing" });
+          try {
+            const result = await importItem(item, 0);
+            success += 1;
+            markImportState(key, {
+              status: "done",
+              reused: result.reused,
+            });
+          } catch (err) {
+            failed += 1;
+            markImportState(key, {
+              status: "error",
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      };
+      const concurrency = Math.min(4, queue.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      setBulkBusy(false);
+      setToast(
+        `并行导入完成：成功 ${success} 项${failed > 0 ? `，失败 ${failed} 项` : ""}`,
+      );
+      void refreshImports();
+      void refreshCacheInfo();
+      if (failed === 0) setSelectedKeys(new Set());
+    }
+
+    function clearHoverPreview() {
+      window.clearTimeout(hoverTimer.current);
+      setHoverPreview(null);
+    }
+
+    function handleCardEnter(
+      event: React.MouseEvent<HTMLDivElement>,
+      item: AssetView,
+    ) {
+      if (selected) return;
+      const card = event.currentTarget;
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = window.setTimeout(() => {
+        const root = panelRef.current;
+        if (!root) return;
+        const cardRect = card.getBoundingClientRect();
+        const rootRect = root.getBoundingClientRect();
+        if (cardRect.bottom < rootRect.top || cardRect.top > rootRect.bottom) {
+          return;
+        }
+        const width = 280;
+        const estimatedHeight = 258;
+        let left = cardRect.right - rootRect.left + 10;
+        if (left + width > rootRect.width - 8) {
+          left = cardRect.left - rootRect.left - width - 10;
+        }
+        left = Math.max(8, Math.min(rootRect.width - width - 8, left));
+        let top = cardRect.top - rootRect.top;
+        top = Math.max(8, Math.min(rootRect.height - estimatedHeight - 8, top));
+        setHoverPreview({ item, left, top });
+      }, 320);
+    }
+
+    function handleCardLeave() {
+      window.clearTimeout(hoverTimer.current);
+      setHoverPreview(null);
     }
 
     if (!loaded) {
@@ -681,7 +920,10 @@ export function apply(ctx: PluginClientContext) {
     const showInitial = !loading && !showResults && !error && !searchMeta;
 
     return (
-      <div className="bg-background text-text-primary relative flex h-full min-h-0 flex-col overflow-hidden">
+      <div
+        className="bg-background text-text-primary relative flex h-full min-h-0 flex-col overflow-hidden"
+        ref={panelRef}
+      >
         {/* Header */}
         <div className="border-divider bg-background flex shrink-0 items-center gap-2 border-b px-3 py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -695,16 +937,22 @@ export function apply(ctx: PluginClientContext) {
             </span>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold leading-tight">
-                {view === "settings" ? t("提供商设置") : t("标题")}
+                {view === "settings"
+                  ? t("提供商设置")
+                  : view === "imports"
+                    ? "已导入素材"
+                    : t("标题")}
               </div>
               <div className="text-text-tertiary truncate text-[10px] leading-tight">
                 {view === "settings"
                   ? "勾选启用的来源并填写 API Key，修改自动保存"
-                  : "检索外部开放素材，查看许可并导入素材池"}
+                  : view === "imports"
+                    ? "当前项目素材池里来自资源库的素材与许可记录"
+                    : "检索外部开放素材，查看许可并导入素材池"}
               </div>
             </div>
           </div>
-          {view === "settings" ? (
+          {view !== "search" ? (
             <Button
               onClick={() => setView("search")}
               size="compact"
@@ -714,14 +962,24 @@ export function apply(ctx: PluginClientContext) {
               返回搜索
             </Button>
           ) : (
-            <Button
-              onClick={() => setView("settings")}
-              size="compact"
-              variant="outline"
-            >
-              <Icon name="settings" size={12} />
-              提供商设置
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                onClick={() => setView("imports")}
+                size="compact"
+                variant="outline"
+              >
+                <Icon name="download" size={12} />
+                已导入{importsList.length > 0 ? ` ${importsList.length}` : ""}
+              </Button>
+              <Button
+                onClick={() => setView("settings")}
+                size="compact"
+                variant="outline"
+              >
+                <Icon name="settings" size={12} />
+                设置
+              </Button>
+            </div>
           )}
         </div>
 
@@ -933,10 +1191,229 @@ export function apply(ctx: PluginClientContext) {
                 );
               })}
             </div>
+            <div className="border-divider bg-surface-overlay mt-3 space-y-2 rounded-xl border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold">下载缓存</span>
+                <span className="text-text-tertiary text-[10px] tabular-nums">
+                  {cacheInfo
+                    ? `${cacheInfo.fileCount} 个文件 · ${formatBytes(cacheInfo.totalBytes) || "0 KB"}`
+                    : "读取中…"}
+                </span>
+              </div>
+              <div className="text-text-tertiary text-[11px] leading-relaxed">
+                外部素材会先下载到本地缓存目录并按素材地址复用；同一项目重复导入同一素材会直接复用素材池中的记录，不重复下载，也不会创建重复副本。
+              </div>
+              {cacheInfo ? (
+                <div className="flex items-center gap-1.5">
+                  <code className="border-divider bg-background text-text-secondary min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-[10px]">
+                    {cacheInfo.dir}
+                  </code>
+                  <button
+                    className="text-text-tertiary hover:text-text-primary shrink-0 rounded-md border border-transparent px-1.5 py-1 text-[10px] hover:border-divider"
+                    onClick={() => void copyText(cacheInfo.dir, "已复制缓存目录")}
+                    type="button"
+                  >
+                    复制路径
+                  </button>
+                </div>
+              ) : null}
+              <div className="flex justify-end gap-1.5">
+                <Button
+                  onClick={() => void refreshCacheInfo()}
+                  size="compact"
+                  variant="ghost"
+                >
+                  刷新
+                </Button>
+                <Button
+                  disabled={cacheBusy}
+                  onClick={() => void clearCache()}
+                  size="compact"
+                  variant="outline"
+                >
+                  {cacheBusy ? "清理中…" : "清空缓存"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : view === "imports" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {importsList.length === 0 ? (
+              <div className="border-divider bg-surface-overlay flex flex-col items-center gap-3 rounded-xl border px-4 py-10 text-center">
+                <div className="bg-surface-elevated text-text-secondary flex h-10 w-10 items-center justify-center rounded-full">
+                  <Icon name="download" size={18} />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-medium">还没有导入记录</div>
+                  <div className="text-text-tertiary text-[11px] leading-relaxed">
+                    从搜索页导入的素材会出现在这里，并同步进入当前项目的素材池。
+                  </div>
+                </div>
+                <Button
+                  onClick={() => setView("search")}
+                  size="compact"
+                  variant="secondary"
+                >
+                  去搜索素材
+                </Button>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                  gap: 10,
+                }}
+              >
+                {importsList.map((record) => {
+                  const license: LicenseView = {
+                    id: record.licenseId,
+                    name: record.licenseName,
+                    url: record.licenseUrl,
+                    attributionRequired: record.attributionRequired,
+                    commercialUse: record.commercialUse,
+                    derivatives: record.derivatives,
+                    shareAlike: record.shareAlike,
+                    attributionText: record.attributionText,
+                  };
+                  return (
+                    <div
+                      className="border-divider bg-surface-overlay flex flex-col overflow-hidden rounded-xl border"
+                      key={`${record.assetId}-${record.importedAt}`}
+                    >
+                      <div
+                        className="relative flex items-center justify-center overflow-hidden"
+                        style={{
+                          aspectRatio: "16 / 9",
+                          backgroundColor:
+                            record.kind === "icon" ? "#f1f5f9" : "#0f172a",
+                          backgroundImage:
+                            record.kind === "icon"
+                              ? "linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%), linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%)"
+                              : record.kind === "audio"
+                                ? "radial-gradient(circle at 50% 42%, rgba(99,102,241,0.38), rgba(15,23,42,0) 72%)"
+                                : undefined,
+                          backgroundPosition:
+                            record.kind === "icon" ? "0 0, 8px 8px" : undefined,
+                          backgroundSize:
+                            record.kind === "icon" ? "16px 16px" : undefined,
+                        }}
+                      >
+                        {record.kind === "audio" ? (
+                          <AudioWave
+                            height={86}
+                            seed={`${record.provider}:${record.sourceId}`}
+                          />
+                        ) : record.thumbnailUrl ? (
+                          <img
+                            alt=""
+                            className={
+                              record.kind === "icon"
+                                ? "h-14 w-14 object-contain"
+                                : "h-full w-full object-cover"
+                            }
+                            src={record.thumbnailUrl}
+                            style={
+                              record.kind === "icon"
+                                ? { filter: "brightness(0.2)" }
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <span className="text-white/50">
+                            <Icon
+                              name={
+                                record.kind === "video"
+                                  ? "video"
+                                  : record.kind === "image"
+                                    ? "image"
+                                    : record.kind === "icon"
+                                      ? "spark"
+                                      : "audio"
+                              }
+                              size={22}
+                            />
+                          </span>
+                        )}
+                        <span
+                          className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white"
+                          style={{ backgroundColor: "rgba(15,23,42,0.62)" }}
+                        >
+                          已在素材池
+                        </span>
+                      </div>
+                      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-2.5">
+                        <div className="line-clamp-2 text-[11px] font-medium leading-snug">
+                          {record.title}
+                        </div>
+                        <div className="text-text-tertiary truncate text-[10px]">
+                          {record.provider}
+                          {record.variantLabel ? ` · ${record.variantLabel}` : ""}
+                          {record.importedAt
+                            ? ` · ${formatImportedAt(record.importedAt)}`
+                            : ""}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <LicenseBadge compact license={license} />
+                          <span
+                            className="text-text-tertiary truncate font-mono text-[9px]"
+                            title={record.assetId}
+                          >
+                            ID {record.assetId.slice(0, 8)}…
+                          </span>
+                        </div>
+                        <div className="mt-auto flex items-center justify-between gap-2 border-t border-divider pt-1.5 text-[10px]">
+                          <span className="text-text-tertiary truncate">
+                            {record.creator || "素材池素材"}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {record.attributionRequired ? (
+                              <button
+                                className="text-text-tertiary hover:text-text-primary inline-flex items-center gap-1 rounded px-1 py-0.5"
+                                onClick={() =>
+                                  void copyText(
+                                    record.attributionText ||
+                                      `"${record.title}" by ${record.creator || "Unknown"} · ${record.licenseName}`,
+                                    "已复制署名文本",
+                                  )
+                                }
+                                type="button"
+                              >
+                                <Icon name="copy" size={10} />
+                                署名
+                              </button>
+                            ) : null}
+                            {record.sourcePageUrl ? (
+                              <a
+                                className="text-text-tertiary hover:text-text-primary inline-flex items-center gap-1 rounded px-1 py-0.5"
+                                href={record.sourcePageUrl}
+                                rel="noreferrer"
+                                target="_blank"
+                              >
+                                来源
+                                <Icon name="external" size={10} />
+                              </a>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className="text-text-tertiary mt-5 text-center text-[10px] leading-relaxed">
+              已导入素材同时存在于当前项目素材池中；来源、许可与署名记录随项目保存。
+            </div>
           </div>
         ) : (
           <>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <div
+              className="min-h-0 flex-1 overflow-y-auto p-3"
+              onScroll={() => {
+                if (hoverPreview) clearHoverPreview();
+              }}
+            >
               {/* Provider picker */}
               <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
                 {enabledProviders.length === 0 ? (
@@ -1056,6 +1533,34 @@ export function apply(ctx: PluginClientContext) {
                 </span>
               </div>
 
+              {selectedKeys.size > 0 ? (
+                <div className="border-divider bg-surface-overlay mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]">
+                  <span className="text-text-secondary">
+                    已选 <span className="text-text-primary font-semibold tabular-nums">{selectedKeys.size}</span> 项
+                  </span>
+                  <button
+                    className="text-text-tertiary hover:text-text-primary text-[10px] underline underline-offset-2"
+                    disabled={bulkBusy}
+                    onClick={() => setSelectedKeys(new Set())}
+                    type="button"
+                  >
+                    清空
+                  </button>
+                  <span className="text-text-tertiary ml-auto hidden text-[10px] sm:inline">
+                    默认规格 · 最多 4 路并发
+                  </span>
+                  <Button
+                    disabled={bulkBusy}
+                    onClick={() => void importSelectedBatch()}
+                    size="compact"
+                    variant="secondary"
+                  >
+                    <Icon name="download" size={12} />
+                    {bulkBusy ? "并行导入中…" : "并行导入"}
+                  </Button>
+                </div>
+              ) : null}
+
               {/* Notices / errors */}
               {(error || notice) && (
                 <div
@@ -1160,11 +1665,18 @@ export function apply(ctx: PluginClientContext) {
                   >
                     {results.map((item) => {
                       const key = `${item.provider}:${item.id}`;
-                      const quickBusy = quickImportingKey === key;
-                      const quickDone = quickImportedKeys.has(key);
+                      const importState = importStates[key];
+                      const quickBusy = importState?.status === "importing";
+                      const quickDone = importState?.status === "done";
+                      const quickFailed = importState?.status === "error";
+                      const selectedCard = selectedKeys.has(key);
                       return (
                       <div
-                        className="border-divider bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
+                        className={
+                          selectedCard
+                            ? "bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-md transition-all"
+                            : "border-divider bg-surface-overlay group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left shadow-sm transition-all hover:shadow-md"
+                        }
                         key={key}
                         onClick={() => openDetail(item)}
                         onKeyDown={(event) => {
@@ -1176,7 +1688,19 @@ export function apply(ctx: PluginClientContext) {
                             openDetail(item);
                           }
                         }}
+                        onMouseEnter={(event) => handleCardEnter(event, item)}
+                        onMouseLeave={handleCardLeave}
                         role="button"
+                        style={
+                          selectedCard
+                            ? {
+                                borderColor:
+                                  "var(--color-editor-starter-accent, #2563eb)",
+                                boxShadow:
+                                  "0 0 0 1px var(--color-editor-starter-accent, #2563eb)",
+                              }
+                            : undefined
+                        }
                         tabIndex={0}
                       >
                         <div
@@ -1249,6 +1773,14 @@ export function apply(ctx: PluginClientContext) {
                           >
                             {KIND_LABEL[item.kind] ?? item.kind}
                           </span>
+                          <input
+                            aria-label={`选择 ${item.title}`}
+                            checked={selectedCard}
+                            className="absolute right-1.5 top-1.5 h-3.5 w-3.5 cursor-pointer accent-blue-600"
+                            onChange={() => toggleSelect(key)}
+                            onClick={(event) => event.stopPropagation()}
+                            type="checkbox"
+                          />
                           {item.durationMs > 0 ? (
                             <span
                               className="absolute bottom-1.5 right-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] text-white tabular-nums"
@@ -1271,20 +1803,36 @@ export function apply(ctx: PluginClientContext) {
                           <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                             <LicenseBadge compact license={item.license} />
                             <button
-                              className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
-                              disabled={quickBusy || Boolean(quickImportingKey)}
+                              className={
+                                quickFailed
+                                  ? "border-destructive/40 text-destructive hover:bg-destructive/10 inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                                  : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                              }
+                              disabled={quickBusy || quickDone}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                void quickImport(item);
+                                quickImport(item);
                               }}
-                              title="使用默认规格直接导入素材池"
+                              title={
+                                quickFailed
+                                  ? `导入失败：${importState?.error ?? "未知错误"}，点击重试`
+                                  : "使用默认规格直接导入素材池"
+                              }
                               type="button"
                             >
                               <Icon
                                 name={quickDone ? "check" : "download"}
                                 size={10}
                               />
-                              {quickBusy ? "导入中…" : quickDone ? "已导入" : "导入"}
+                              {quickBusy
+                                ? "导入中…"
+                                : quickDone
+                                  ? importState?.reused
+                                    ? "已复用"
+                                    : "已导入"
+                                  : quickFailed
+                                    ? "重试"
+                                    : "导入"}
                             </button>
                           </div>
                         </div>
@@ -1567,11 +2115,13 @@ export function apply(ctx: PluginClientContext) {
                     className="rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed"
                     style={{
                       borderColor: "rgba(16,185,129,0.32)",
-                      backgroundColor: "rgba(16,185,129,0.1)",
+                      backgroundColor: "rgba(16,185,129,0.13)",
                       color: "rgb(5,150,105)",
                     }}
                   >
-                    已导入到素材池（assetId: {importedId}），来源与许可记录已保存。
+                    {importedReused
+                      ? `已在当前项目素材池中，直接复用（assetId: ${importedId}），未重复下载。`
+                      : `已导入到素材池（assetId: ${importedId}），来源与许可记录已保存。`}
                   </div>
                 ) : null}
               </div>
@@ -1604,6 +2154,95 @@ export function apply(ctx: PluginClientContext) {
             </div>
           </div>
         )}
+
+        {hoverPreview && !selected ? (
+          <div
+            className="pointer-events-none absolute z-30"
+            style={{
+              left: hoverPreview.left,
+              top: hoverPreview.top,
+              width: 280,
+            }}
+          >
+            <div className="border-divider bg-background overflow-hidden rounded-xl border shadow-2xl">
+              <div
+                className="relative flex items-center justify-center overflow-hidden"
+                style={{
+                  aspectRatio: "16 / 10",
+                  backgroundColor:
+                    hoverPreview.item.kind === "icon" ? "#f1f5f9" : "#0f172a",
+                  backgroundImage:
+                    hoverPreview.item.kind === "icon"
+                      ? "linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%), linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%, transparent 75%, rgba(148,163,184,0.14) 75%)"
+                      : hoverPreview.item.kind === "audio"
+                        ? "radial-gradient(circle at 50% 42%, rgba(99,102,241,0.38), rgba(15,23,42,0) 72%)"
+                        : undefined,
+                  backgroundPosition:
+                    hoverPreview.item.kind === "icon" ? "0 0, 8px 8px" : undefined,
+                  backgroundSize:
+                    hoverPreview.item.kind === "icon" ? "16px 16px" : undefined,
+                }}
+              >
+                {hoverPreview.item.kind === "audio" ? (
+                  <AudioWave
+                    height={110}
+                    seed={`${hoverPreview.item.provider}:${hoverPreview.item.id}`}
+                  />
+                ) : hoverPreview.item.kind === "video" &&
+                  hoverPreview.item.previewUrl ? (
+                  <video
+                    autoPlay
+                    className="h-full w-full object-cover"
+                    loop
+                    muted
+                    playsInline
+                    poster={hoverPreview.item.thumbnailUrl || undefined}
+                    src={hoverPreview.item.previewUrl}
+                  />
+                ) : (
+                  <img
+                    alt=""
+                    className={
+                      hoverPreview.item.kind === "icon"
+                        ? "h-24 w-24 object-contain"
+                        : "h-full w-full object-contain"
+                    }
+                    src={
+                      hoverPreview.item.previewUrl ||
+                      hoverPreview.item.thumbnailUrl
+                    }
+                    style={
+                      hoverPreview.item.kind === "icon"
+                        ? { filter: "brightness(0.2)" }
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
+              <div className="space-y-1 p-2.5">
+                <div className="line-clamp-2 text-xs font-semibold leading-snug">
+                  {hoverPreview.item.title}
+                </div>
+                <div className="text-text-tertiary truncate text-[10px]">
+                  {hoverPreview.item.creator || KIND_LABEL[hoverPreview.item.kind]}
+                  {hoverPreview.item.width > 0 && hoverPreview.item.height > 0
+                    ? ` · ${formatDimensions(
+                        hoverPreview.item.width,
+                        hoverPreview.item.height,
+                      )}`
+                    : ""}
+                  {hoverPreview.item.durationMs > 0
+                    ? ` · ${formatDuration(hoverPreview.item.durationMs)}`
+                    : ""}
+                </div>
+                <div className="flex items-center justify-between gap-1 pt-0.5">
+                  <LicenseBadge compact license={hoverPreview.item.license} />
+                  <span className="text-text-tertiary text-[9px]">点击查看详情</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {toast ? (
           <div

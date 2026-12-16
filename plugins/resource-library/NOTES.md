@@ -21,3 +21,9 @@
    - 现象：Openverse 图片导入报错 `URL imports detect downloaded media; source type and dimensions are only supported for file imports`。
    - 原因：`AssetImportInput` 的 `type` / `width` / `height` / `duration` 仅适用于 `source.type === "file"`；URL 导入由宿主自动探测下载后的媒体类型。
    - 修复：URL 导入只传 `{ source: { type: "url", url }, name }`；Iconify SVG 仍下载到临时文件后按 `{ source: { type: "file", path }, type: "svg", name }` 导入。
+
+2. **导入体验割裂与重复下载（0.2.0 修复）**
+   - 真机观察：`assets.import({source:{type:"url"}})` 会把同样的 Openverse 图片在项目 `media/` 中落成两个不同 assetId 的副本（`fc1d...-_.jpg` 与 `2f54...-_.jpg`），且面板只有一次性 toast，用户感觉“只是下载了，没导入”；没有本地缓存目录与导入记录。
+   - 原因：之前每次导入都直接走宿主 URL 下载 + 每次新 assetId 插入；插件侧没有缓存索引/项目去重，也没有“已导入”可追溯列表。
+   - 方案（0.2.0）：Host 自己下载到平台缓存目录（`~/Library/Caches/ChatCut/resource-library` 等），流式计算 SHA-256、写 `<sha256>.<ext>` + `<sha256>.json` sidecar，storageDomain `cache` 表按 provider/sourceId/url 建索引；导入时先查 `imports` 表项目键 `${projectId}:${cacheKey}`，命中且 assetId 仍在项目内则返回 `reused: true`，不再下载也不再插入；未命中则用缓存本地文件 `assets.import({source:{type:"file", path}})` 进入素材池并写入导入记录。设置页显示缓存目录/占用/清空；新增「已导入」页展示当前项目导入记录（缩略图、许可、署名、assetId）。
+   - 仍待在真实 app 中验证：`storageDomain` 新增 `cache` 表与旧 `imports` 记录的兼容读写、清除缓存后再次导入行为、并行 4 路导入本地文件时的宿主队列表现。
