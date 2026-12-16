@@ -79,6 +79,14 @@ type AnyItem = MemoryProjectModel["timelines"][string]["items"][string];
 
 const MEDIA_TYPES = new Set(["video", "audio"]);
 
+function isReviewableAsset(asset: AssetLike | undefined): asset is AssetLike {
+  return (
+    Boolean(asset) &&
+    MEDIA_TYPES.has(String(asset!.type ?? "")) &&
+    asset!.hidden !== true
+  );
+}
+
 const TYPE_LABEL: Record<string, string> = {
   video: "视频",
   audio: "音频",
@@ -465,12 +473,7 @@ export function apply(ctx: PluginClientContext) {
     const mediaAssets = useMemo(
       () =>
         Object.values(snap.assets as Record<string, AssetLike | undefined>)
-          .filter(
-            (asset): asset is AssetLike =>
-              Boolean(asset) &&
-              MEDIA_TYPES.has(String(asset!.type ?? "")) &&
-              asset!.hidden !== true,
-          )
+          .filter((asset): asset is AssetLike => isReviewableAsset(asset))
           .sort(
             (a, b) =>
               Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0) ||
@@ -480,13 +483,23 @@ export function apply(ctx: PluginClientContext) {
     );
 
     const selectionKey = selectionSnap
-      .map((target) =>
-        target.kind === "asset"
-          ? `asset:${target.assetId}`
-          : target.kind === "item"
+      .map((target) => {
+        if (target.kind === "asset") {
+          return isReviewableAsset(assetOf(snap, target.assetId))
+            ? `asset:${target.assetId}`
+            : null;
+        }
+        if (target.kind === "item") {
+          const item = (snap.timelines as Record<string, TimelineLike | undefined>)[
+            target.timelineId
+          ]?.items?.[target.itemId];
+          return isReviewableAsset(assetOf(snap, item?.assetId))
             ? `item:${target.timelineId}:${target.itemId}`
-            : target.kind,
-      )
+            : null;
+        }
+        return target.kind;
+      })
+      .filter(Boolean)
       .join("|");
     useEffect(() => {
       setManualAssetId(null);
@@ -505,14 +518,17 @@ export function apply(ctx: PluginClientContext) {
     let autoAssetId: string | undefined;
     let autoSource: "pool" | "item" | "playhead" | null = null;
     for (const target of selectionSnap) {
-      if (target.kind === "asset" && assetOf(snap, target.assetId)) {
+      if (
+        target.kind === "asset" &&
+        isReviewableAsset(assetOf(snap, target.assetId))
+      ) {
         autoAssetId = target.assetId;
         autoSource = "pool";
         break;
       }
       if (target.kind === "item" && target.timelineId === timelineId) {
         const item = timeline?.items?.[target.itemId];
-        if (item?.assetId && assetOf(snap, item.assetId)) {
+        if (item?.assetId && isReviewableAsset(assetOf(snap, item.assetId))) {
           autoAssetId = item.assetId;
           autoSource = "item";
           break;
@@ -522,13 +538,13 @@ export function apply(ctx: PluginClientContext) {
     if (!autoAssetId && timeline) {
       const playItem = pickItemAtFrame(timeline, playFrame);
       const playAssetId = playItem?.item.assetId;
-      if (playAssetId && assetOf(snap, playAssetId)) {
+      if (playAssetId && isReviewableAsset(assetOf(snap, playAssetId))) {
         autoAssetId = playAssetId;
         autoSource = "playhead";
       }
     }
     const activeAssetId =
-      manualAssetId && assetOf(snap, manualAssetId)
+      manualAssetId && isReviewableAsset(assetOf(snap, manualAssetId))
         ? manualAssetId
         : autoAssetId;
     const activeAsset = assetOf(snap, activeAssetId);
@@ -1091,8 +1107,10 @@ export function apply(ctx: PluginClientContext) {
               ref={playerRef}
             />
           ) : (
-            <div className="text-text-tertiary flex h-full items-center justify-center text-xs">
-              {t("无法预览")}
+            <div className="text-text-tertiary flex h-full items-center justify-center px-4 text-center text-xs">
+              {activeAsset
+                ? t("无法预览")
+                : "请选择上方视频或音频素材开始审阅"}
             </div>
           )}
           {activeAsset?.type === "audio" && (

@@ -1,4 +1,4 @@
-# asset-review（素材审阅 v0.4.0）
+# asset-review（素材审阅 v0.4.1）
 
 - **定位**：审素材 / 原片时的逐帧意见，记录**绑定到素材本身**，不随某次剪辑变化；与成片审阅（`cut-review`）分开。
 - **核心思路**：写成原生 asset-target marker（`target: { kind: "asset", assetId }`），不存插件私有存储，AI 可通过原生工具读到。
@@ -40,6 +40,11 @@
 
 - 首选 `preview_timeline`：返回条目里 `kind: "marker"`、`scope: "asset"`、带 `assetId`、`startFrame`（源帧）与 `note` 的就是绑定到该素材的审阅意见。
 - `manage_markers list` 也能看到这些 marker（note 带 `【素材审阅·…】`，id 里带 `assetId` 与源帧）；改状态用 `manage_markers update` 改 note（保留前缀），删除用 `manage_markers delete`。
+
+## 0.4.1 选中非视频/音频素材时的回退
+
+- 素材池或时间线选中的是图片/其他非视频音频素材时，素材审阅不再把它当作当前审阅对象（之前会切到图片并显示黑底「该素材暂时无法预览」）；自动跟随会跳过它，回退到所选片段或播放头片段，并保留手动选中的素材。
+- 没有任何可审阅素材被选中时，预览区显示「请选择上方视频或音频素材开始审阅」而不是黑屏报错。
 
 ## 初版边界
 
