@@ -290,6 +290,19 @@ type SearchOutput = {
 const USER_AGENT = "chatcut-plugin-probe-research/0.1";
 const timeoutMs = 20000;
 
+function looksLikeBotChallenge(text: string): boolean {
+  const sample = text.slice(0, 6000).toLowerCase();
+  return (
+    sample.includes("just a moment") ||
+    sample.includes("cf-mitigated") ||
+    sample.includes("attention required") ||
+    sample.includes("challenge-platform") ||
+    sample.includes("cf-chl") ||
+    sample.includes("enable javascript and cookies") ||
+    (sample.includes("access denied") && sample.includes("cloudflare"))
+  );
+}
+
 async function fetchJson(
   url: string,
   headers: Record<string, string> = {},
@@ -306,12 +319,34 @@ async function fetchJson(
       },
       signal: controller.signal,
     });
+    let rawText = "";
+    try {
+      rawText = await response.text();
+    } catch {
+      // ignore body read failure
+    }
+    const compact = rawText.replace(/\s+/g, " ").trim();
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    const challenge =
+      looksLikeBotChallenge(compact) ||
+      (!response.ok &&
+        contentType.includes("text/html") &&
+        !compact.startsWith("{"));
     if (!response.ok) {
-      let detail = "";
-      try {
-        detail = (await response.text()).replace(/\s+/g, " ").slice(0, 220);
-      } catch {
-        // ignore body read failure
+      if (challenge) {
+        const host = (() => {
+          try {
+            return new URL(url).hostname;
+          } catch {
+            return "来源站点";
+          }
+        })();
+        throw new Error(
+          `${host} 触发了 Cloudflare 人机验证/访问限制（HTTP ${response.status}），不是 API Key 问题；请稍后重试或切换网络`,
+        );
+      }
+      if (/invalid (?:or missing )?api key/i.test(compact)) {
+        throw new Error("API Key 无效或未填写，请检查后重试");
       }
       if (response.status === 401 || response.status === 403) {
         throw new Error(`API Key 无效或无权限（HTTP ${response.status}）`);
@@ -319,9 +354,19 @@ async function fetchJson(
       if (response.status === 429) {
         throw new Error("请求过于频繁（HTTP 429），请稍后再试或检查额度");
       }
+      const detail = compact.slice(0, 220);
       throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
     }
-    return await response.json();
+    if (challenge) {
+      throw new Error(
+        "来源站点返回了人机验证页面而不是 API 数据（可能被 Cloudflare 临时拦截），请稍后重试或切换网络",
+      );
+    }
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      throw new Error(`来源返回了无法解析的内容（HTTP ${response.status}）`);
+    }
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("请求超时，请检查网络后重试");

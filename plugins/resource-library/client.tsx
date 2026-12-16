@@ -113,6 +113,10 @@ const EXTERNAL_RESOURCE_LINKS = [
 
 const ALL_PROVIDERS_ID = "__all__";
 const PAUSED_KEY_PROVIDERS = new Set(["pexels"]);
+const PROVIDER_KEY_HINTS: Record<string, string> = {
+  pixabay:
+    "登录 Pixabay 后打开接口文档，在 Parameters 的 key 一行查看你的 Key。Pixabay 站点受 Cloudflare 防护，登录/注册或接口请求在部分网络下会提示「访问受限 / Just a moment」，这不是 Key 失效；可切换网络后重试。",
+};
 const FAVORITES_STORAGE_KEY = "chatcut.resource-library.favorites.v1";
 const RECENT_STORAGE_KEY = "chatcut.resource-library.recent-searches.v1";
 
@@ -1287,7 +1291,7 @@ export function apply(ctx: PluginClientContext) {
             设置
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.5.0
+            v0.5.1
           </span>
         </div>
 
@@ -1448,6 +1452,11 @@ export function apply(ctx: PluginClientContext) {
                             }}
                           >
                             Pexels 官方已暂停发放新的 API Key（2026-09 起，无恢复时间表）；已有 Key 仍可继续使用并测试连接。
+                          </div>
+                        ) : null}
+                        {PROVIDER_KEY_HINTS[provider.id] ? (
+                          <div className="text-text-tertiary bg-background/60 border-divider rounded-control border px-2 py-1 text-[10px] leading-relaxed">
+                            {PROVIDER_KEY_HINTS[provider.id]}
                           </div>
                         ) : null}
                         <div className="flex items-center justify-between text-[10px]">

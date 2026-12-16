@@ -76,3 +76,9 @@
 | Jamendo | 开发者门户需注册后申请 client_id（仍有 OAuth 授权流程） | 暂未接入（外部链接/后续可加音乐） |
 
 同时提供无 API/条款受限站点外链：Mixkit、Coverr、Videvo、BBC Sound Effects、Free Music Archive。
+
+## 0.5.1 Pixabay 访问受限（Cloudflare）排查
+
+- 现场核查（2026-12-16）：`https://pixabay.com/api/docs/` 返回 200 且页面仍显示登录后可见 key；`https://pixabay.com/accounts/login/?next=/api/docs/`、`https://pixabay.com/zh/api/docs/`、`https://pixabay.com/` 对非浏览器请求返回 403 `Just a moment...`（Cloudflare 挑战）。`https://pixabay.com/api/?key=invalid...` 返回 400 `[ERROR 400] Invalid or missing API key`。公开 issue（MoneyPrinterTurbo #1136）也报告 Pixabay API 返回 429 + Cloudflare `Just a moment...` HTML。
+- 结论：用户看到的「访问受限」不是插件封禁也不是 Key 失效，而是 Pixabay 的 Cloudflare 人机验证/区域网络限制，浏览器登录/注册页与 API 请求都可能被临时拦截；图片 CDN `cdn.pixabay.com` 正常。
+- 修复：`fetchJson` 改为先读文本再解析 JSON，识别 Cloudflare 挑战页（403/429/200 HTML）并给出明确中文提示（含域名与 HTTP 状态，说明不是 Key 问题）；`invalid api key` 类 400 统一提示「API Key 无效或未填写」。设置页 Pixabay 卡片增加取 Key 路径与受限说明。`plugin.json` 描述补上 Unsplash。
