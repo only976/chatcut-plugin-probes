@@ -12,6 +12,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  buildLicenseAuditPrompt,
+  type LicenseImportSummary,
+} from "./license-helpers";
+import {
   COLOR_FILTERS,
   DEFAULT_BOARD_ID,
   type FavoriteBoard,
@@ -20,7 +24,25 @@ import {
   suggestEnglishQuery,
 } from "./search-helpers";
 
-export const inject = ["slots", "locale", "remote", "drag", "project", "playback"];
+export const inject = [
+  "slots",
+  "locale",
+  "remote",
+  "drag",
+  "project",
+  "playback",
+  "sessions",
+];
+
+const EMPTY_SUBSCRIBE = () => () => {};
+const EMPTY_PROJECT_SNAPSHOT = () => undefined;
+const EMPTY_SESSIONS_SNAPSHOT = (): ReturnType<
+  NonNullable<PluginClientContext["sessions"]>["list"]["getSnapshot"]
+> => ({
+  phase: "ready",
+  chats: [],
+  error: null,
+});
 
 type ProviderInfo = {
   id: string;
@@ -602,7 +624,7 @@ function HoverableMedia({
 }
 
 export function apply(ctx: PluginClientContext) {
-  const { drag, locale, remote, slots, project, playback } = ctx;
+  const { drag, locale, remote, slots, project, playback, sessions } = ctx;
   if (!locale || !slots) return;
 
   const zh: Record<string, string> = {
@@ -686,6 +708,14 @@ export function apply(ctx: PluginClientContext) {
 
   function ResourceLibraryPanel() {
     useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
+    const projectSnap = useSyncExternalStore(
+      project ? project.subscribe : EMPTY_SUBSCRIBE,
+      project ? project.getSnapshot : EMPTY_PROJECT_SNAPSHOT,
+    );
+    const sessionsSnap = useSyncExternalStore(
+      sessions ? sessions.list.subscribe : EMPTY_SUBSCRIBE,
+      sessions ? sessions.list.getSnapshot : EMPTY_SESSIONS_SNAPSHOT,
+    );
     const [providers, setProviders] = useState<ProviderInfo[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -766,6 +796,8 @@ export function apply(ctx: PluginClientContext) {
     const [importedId, setImportedId] = useState<string | null>(null);
     const [importedReused, setImportedReused] = useState(false);
     const [importsList, setImportsList] = useState<ImportRecord[]>([]);
+    const [syncingLicenses, setSyncingLicenses] = useState(false);
+    const [aiLicenseBusy, setAiLicenseBusy] = useState<"audit" | "credits" | null>(null);
     const [cacheInfo, setCacheInfo] = useState<CacheInfo | null>(null);
     const [cacheBusy, setCacheBusy] = useState(false);
     const [importStates, setImportStates] = useState<
@@ -1130,6 +1162,117 @@ export function apply(ctx: PluginClientContext) {
       }
       saveFavBoardMap(nextMap);
       if (activeBoardId === boardId) setActiveBoardId("__all__");
+    }
+
+    const usedAssetIds = useMemo(() => {
+      const used = new Set<string>();
+      const timeline =
+        projectSnap?.timelines?.[projectSnap.state.timelineId] ??
+        (projectSnap ? Object.values(projectSnap.timelines ?? {})[0] : undefined);
+      for (const item of Object.values(timeline?.items ?? {})) {
+        const aid = (item as { assetId?: unknown }).assetId;
+        if (typeof aid === "string" && aid) {
+          used.add(aid);
+        }
+      }
+      return used;
+    }, [projectSnap]);
+
+    const {
+      uniqueImportSummaries,
+      timelineUsedCount,
+      attributionNeedCount,
+      nonCommercialCount,
+    } = useMemo(() => {
+      const seen = new Set<string>();
+      const summaries: LicenseImportSummary[] = [];
+      for (const record of importsList) {
+        if (!record.assetId || seen.has(record.assetId)) continue;
+        seen.add(record.assetId);
+        summaries.push({
+          assetId: record.assetId,
+          title: record.title,
+          provider: record.provider,
+          kind: record.kind,
+          creator: record.creator,
+          licenseId: record.licenseId,
+          licenseName: record.licenseName,
+          licenseUrl: record.licenseUrl,
+          sourcePageUrl: record.sourcePageUrl,
+          attributionRequired: record.attributionRequired,
+          commercialUse: record.commercialUse,
+          derivatives: record.derivatives,
+          shareAlike: record.shareAlike,
+          attributionText: record.attributionText,
+          onTimeline: usedAssetIds.has(record.assetId),
+        });
+      }
+      return {
+        uniqueImportSummaries: summaries,
+        timelineUsedCount: summaries.filter((s) => s.onTimeline).length,
+        attributionNeedCount: summaries.filter((s) => s.attributionRequired).length,
+        nonCommercialCount: summaries.filter((s) => !s.commercialUse).length,
+      };
+    }, [importsList, usedAssetIds]);
+
+    async function handleSyncLicenseMarkers() {
+      if (syncingLicenses) return;
+      setSyncingLicenses(true);
+      try {
+        const res = await remote.resourceLibrary.syncLicenseMarkers();
+        if (!res.ok) throw res.error;
+        setToast(`已同步 ${res.value.synced} 个素材的版权与署名标记到工程`);
+      } catch (err) {
+        setToast(`同步版权标记失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setSyncingLicenses(false);
+      }
+    }
+
+    async function sendLicenseAuditToAi(mode: "audit" | "credits") {
+      if (aiLicenseBusy) return;
+      if (!sessions) {
+        setToast("当前宿主未注入 AI 会话服务");
+        return;
+      }
+      if (uniqueImportSummaries.length === 0) {
+        setToast("当前工程还没有已导入的第三方素材");
+        return;
+      }
+      setAiLicenseBusy(mode);
+      try {
+        try {
+          await remote.resourceLibrary.syncLicenseMarkers();
+        } catch {
+          // Best-effort sync before handing off to Agent.
+        }
+        let targetId = sessionsSnap.chats[0]?.chatId || "";
+        if (!targetId) {
+          targetId = await sessions.create();
+        }
+        const promptText = buildLicenseAuditPrompt(mode, uniqueImportSummaries);
+        const result = await sessions.using(
+          targetId,
+          { source: "chatcut.resource-library", signal: ctx.signal },
+          async (reference) => {
+            const binding = await reference.ready;
+            return binding.session.prompt(
+              [{ type: "text", text: promptText }],
+              "queue",
+            );
+          },
+        );
+        if (!result.ok) throw result.error;
+        setToast(
+          mode === "audit"
+            ? "已派单给 ChatCut AI 核查时间线版权风险"
+            : "已派单给 ChatCut AI 生成片尾署名文案",
+        );
+      } catch (err) {
+        setToast(`发送 AI 失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setAiLicenseBusy(null);
+      }
     }
 
     async function insertItemToPlayhead(item: AssetView, indexOverride?: number) {
@@ -2171,13 +2314,83 @@ export function apply(ctx: PluginClientContext) {
                 </Button>
               </div>
             ) : (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(148px, 1fr))",
-                  gap: "12px 10px",
-                }}
-              >
+              <div className="flex flex-col gap-3">
+                <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium">版权合规与 AI 协作</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="bg-surface-elevated text-text-secondary rounded px-1.5 py-0.5">
+                        时间线已用 {timelineUsedCount}/{uniqueImportSummaries.length}
+                      </span>
+                      <span
+                        className="rounded px-1.5 py-0.5"
+                        style={{
+                          backgroundColor:
+                            attributionNeedCount > 0
+                              ? "rgba(245, 158, 11, 0.14)"
+                              : "rgba(16, 185, 129, 0.12)",
+                          color: attributionNeedCount > 0 ? "#d97706" : "#059669",
+                        }}
+                      >
+                        需署名 {attributionNeedCount}
+                      </span>
+                      {nonCommercialCount > 0 ? (
+                        <span
+                          className="rounded px-1.5 py-0.5 font-medium"
+                          style={{
+                            backgroundColor: "rgba(239, 68, 68, 0.14)",
+                            color: "#dc2626",
+                          }}
+                        >
+                          非商用风险 {nonCommercialCount}
+                        </span>
+                      ) : (
+                        <span
+                          className="rounded px-1.5 py-0.5"
+                          style={{
+                            backgroundColor: "rgba(16, 185, 129, 0.12)",
+                            color: "#059669",
+                          }}
+                        >
+                          全部可商用
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      disabled={syncingLicenses}
+                      onClick={() => void handleSyncLicenseMarkers()}
+                      size="compact"
+                      variant="secondary"
+                    >
+                      {syncingLicenses ? "同步中…" : "同步版权到工程"}
+                    </Button>
+                    <Button
+                      disabled={aiLicenseBusy !== null}
+                      onClick={() => void sendLicenseAuditToAi("audit")}
+                      size="compact"
+                      variant="secondary"
+                    >
+                      {aiLicenseBusy === "audit" ? "派单中…" : "✦ AI 核查版权"}
+                    </Button>
+                    <Button
+                      disabled={aiLicenseBusy !== null}
+                      onClick={() => void sendLicenseAuditToAi("credits")}
+                      size="compact"
+                      variant="default"
+                    >
+                      {aiLicenseBusy === "credits" ? "派单中…" : "✦ AI 生成片尾署名"}
+                    </Button>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(148px, 1fr))",
+                    gap: "12px 10px",
+                  }}
+                >
                 {importsList.map((record) => {
                   const license: LicenseView = {
                     id: record.licenseId,
@@ -2261,6 +2474,14 @@ export function apply(ctx: PluginClientContext) {
                         >
                           已在素材池
                         </span>
+                        {record.assetId && usedAssetIds.has(record.assetId) ? (
+                          <span
+                            className="absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white"
+                            style={{ backgroundColor: "rgba(5,150,105,0.88)" }}
+                          >
+                            时间线已用
+                          </span>
+                        ) : null}
                       </HoverableMedia>
                       <div className="flex min-w-0 flex-col gap-1 px-0.5 pt-0.5">
                         <div className="truncate text-xs font-medium">
@@ -2323,6 +2544,7 @@ export function apply(ctx: PluginClientContext) {
                     </div>
                   );
                 })}
+              </div>
               </div>
             )
             ) : Object.keys(favorites).length === 0 ? (

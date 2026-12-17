@@ -19,6 +19,12 @@ import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 import type { MemoryProjectModel, PluginHostContext } from "@chatcut/plugin";
 import { z } from "zod";
+import {
+  formatAssetLicenseNote,
+  licenseBadgeTag,
+  licenseMarkerColor,
+  type LicenseMetaInput,
+} from "./license-helpers";
 import { mapColorForProvider } from "./search-helpers";
 
 export const inject = ["project", "assets", "storageDomain", "typert"];
@@ -1315,18 +1321,25 @@ function safeImportName(input: {
   kind: string;
   format: string;
   mime: string;
+  licenseTag?: string;
 }): string {
-  const base =
-    (input.title || `${input.provider}-${input.sourceId}`)
-      .replace(/[\\/:*?"<>|]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 60) || `${input.provider}-${input.sourceId}`;
   const ext =
     input.kind === "icon"
       ? "svg"
       : input.format || extFromUrl(input.title) || (input.kind === "audio" ? "mp3" : input.kind === "video" ? "mp4" : "jpg");
-  return base.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? base : `${base}.${ext}`;
+  const rawBase =
+    (input.title || `${input.provider}-${input.sourceId}`)
+      .replace(/[\\/:*?"<>|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || `${input.provider}-${input.sourceId}`;
+  const extSuffix = `.${ext}`;
+  const baseWithoutExt = rawBase.toLowerCase().endsWith(extSuffix.toLowerCase())
+    ? rawBase.slice(0, -extSuffix.length).trim()
+    : rawBase;
+  const stem = baseWithoutExt.slice(0, 56).trim() || `${input.provider}-${input.sourceId}`;
+  const tag = (input.licenseTag || "").trim();
+  const labeled = tag && !stem.includes(tag) ? `${stem} ${tag}` : stem;
+  return `${labeled}${extSuffix}`;
 }
 
 type CachedFile = {
@@ -2050,6 +2063,93 @@ export class ResourceLibraryService extends TypertRemoteService {
     };
   }
 
+  private async upsertMarkersInProject(
+    entries: { assetId: string; license: LicenseMetaInput }[],
+  ): Promise<number> {
+    if (entries.length === 0) return 0;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.project.read();
+      let synced = 0;
+      try {
+        await this.project.update(
+          { expectedRevision: snapshot.revision },
+          (draft: MemoryProjectModel) => {
+            const timeline =
+              draft.timelines[draft.state.timelineId] ?? Object.values(draft.timelines)[0];
+            if (!timeline) return;
+            if (!Array.isArray(timeline.markers)) {
+              timeline.markers = [];
+            }
+            type TimelineMarkerModel = MemoryProjectModel["timelines"][string]["markers"][number];
+            type FrameUnit = TimelineMarkerModel["startFrame"];
+            const zeroFrame = 0 as FrameUnit;
+
+            for (const entry of entries) {
+              if (!draft.assets[entry.assetId]) continue;
+              const markerId = `resource-license:${entry.assetId}`;
+              const nextMarker: TimelineMarkerModel = {
+                id: markerId,
+                startFrame: zeroFrame,
+                durationFrames: zeroFrame,
+                color: licenseMarkerColor(entry.license),
+                name: "版权与署名",
+                note: formatAssetLicenseNote(entry.license),
+                target: { kind: "asset", assetId: entry.assetId },
+              };
+              const idx = timeline.markers.findIndex((m) => m.id === markerId);
+              if (idx >= 0) {
+                timeline.markers[idx] = nextMarker;
+              } else {
+                timeline.markers.push(nextMarker);
+              }
+              synced += 1;
+            }
+          },
+        );
+        return synced;
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        const name = (error as { name?: string } | null)?.name;
+        if (
+          (code === "project-conflict" || name === "PluginProjectConflictError") &&
+          attempt < 3
+        ) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error("写入素材版权标记时工程发生并发冲突，请重试");
+  }
+
+  private async upsertLicenseMarker(assetId: string, license: LicenseMetaInput): Promise<void> {
+    await this.upsertMarkersInProject([{ assetId, license }]);
+  }
+
+  @Remote async syncLicenseMarkers(): Promise<{ synced: number }> {
+    const projectId = await this.currentProjectId();
+    const rows = await this.withDb((db) =>
+      [...(db.table("imports").entries() as Iterable<[string, z.infer<typeof importRecordSchema>]>)]
+        .map(([, row]) => row)
+        .filter((row) => row.projectId === projectId && Boolean(row.assetId)),
+    );
+    const deduped = new Map<string, z.infer<typeof importRecordSchema>>();
+    for (const row of rows) {
+      if (!row.assetId) continue;
+      const prev = deduped.get(row.assetId);
+      if (!prev || row.importedAt >= prev.importedAt) {
+        deduped.set(row.assetId, row);
+      }
+    }
+    const synced = await this.upsertMarkersInProject(
+      [...deduped.values()].map((row) => ({
+        assetId: row.assetId!,
+        license: row,
+      })),
+    );
+    return { synced };
+  }
+
   @Remote async importAsset(input: {
     provider: string;
     sourceId: string;
@@ -2097,6 +2197,7 @@ export class ResourceLibraryService extends TypertRemoteService {
       db.table("imports").get(dedupeKey),
     );
     if (previous?.assetId && (await this.assetExists(previous.assetId))) {
+      await this.upsertLicenseMarker(previous.assetId, input);
       return { assetId: previous.assetId, reused: true, cacheHit: true };
     }
     if (input.provider === "unsplash") {
@@ -2140,6 +2241,7 @@ export class ResourceLibraryService extends TypertRemoteService {
       kind: input.kind,
       format: cached.ext,
       mime: cached.mime,
+      licenseTag: licenseBadgeTag(input),
     });
     const imported =
       input.provider === "iconify"
@@ -2181,6 +2283,7 @@ export class ResourceLibraryService extends TypertRemoteService {
         cacheKey,
       }),
     );
+    await this.upsertLicenseMarker(assetId, input);
     return { assetId, reused: false, cacheHit: cached.cacheHit };
   }
 
