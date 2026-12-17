@@ -1,0 +1,806 @@
+import type {
+  AttributePreset,
+  AtomicCommandDef,
+  CommandGroupFilter,
+  CommandParams,
+  ExecutionResult,
+  PresetApplyScope,
+  QuickActionsState,
+  ShortcutSpec,
+  UserMacro,
+} from "./shared";
+import {
+  ATOMIC_COMMANDS,
+  CLIP_COLOR_META,
+  CLIP_COLORS,
+  GROUP_FILTER_TABS,
+  MARKER_COLOR_META,
+  MARKER_COLORS,
+  formatShortcutSpec,
+  formatTimecode,
+  parseCommandQuery,
+  resolveInlineParams,
+  scoreFuzzyMatch,
+} from "./shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+export type SelectionContextSummary = {
+  timelineId: string;
+  playheadFrame: number;
+  fps: number;
+  totalSelected: number;
+  visualCount: number;
+  audioCount: number;
+  speedCount: number;
+  selectedNames: string[];
+};
+
+export type PaletteEntry =
+  | {
+      uid: string;
+      kind: "command";
+      def: AtomicCommandDef;
+      resolvedParams: CommandParams;
+      hasInlineArg: boolean;
+      applicable: boolean;
+      disabledReason: string | null;
+      shortcut?: ShortcutSpec;
+      score: number;
+      favorite: boolean;
+    }
+  | {
+      uid: string;
+      kind: "macro";
+      macro: UserMacro;
+      applicable: boolean;
+      disabledReason: string | null;
+      shortcut?: ShortcutSpec;
+      score: number;
+      favorite: boolean;
+    }
+  | {
+      uid: string;
+      kind: "preset";
+      preset: AttributePreset;
+      applicable: boolean;
+      disabledReason: string | null;
+      shortcut?: ShortcutSpec;
+      score: number;
+      favorite: boolean;
+    };
+
+export function checkRequirement(
+  req: AtomicCommandDef["requirement"],
+  ctx: SelectionContextSummary,
+): { ok: boolean; reason: string | null } {
+  if (req === "none") return { ok: true, reason: null };
+  if (ctx.totalSelected === 0) return { ok: false, reason: "需选中片段" };
+  if (req === "visual-item" && ctx.visualCount === 0) {
+    return { ok: false, reason: "需视觉片段" };
+  }
+  if (req === "audio-item" && ctx.audioCount === 0) {
+    return { ok: false, reason: "需音频片段" };
+  }
+  if (req === "speed-item" && ctx.speedCount === 0) {
+    return { ok: false, reason: "需音视频/MG" };
+  }
+  if (req === "multi-item" && ctx.totalSelected < 2) {
+    return { ok: false, reason: "需≥2个片段" };
+  }
+  return { ok: true, reason: null };
+}
+
+export function buildPaletteEntries(options: {
+  state: QuickActionsState;
+  query: string;
+  group: CommandGroupFilter;
+  selectionCtx: SelectionContextSummary;
+  paramOverrides: Record<string, CommandParams>;
+}): PaletteEntry[] {
+  const { state, query, group, selectionCtx, paramOverrides } = options;
+  const parsed = parseCommandQuery(query);
+  const favSet = new Set(state.config.favorites);
+  const now = Date.now();
+  const list: PaletteEntry[] = [];
+
+  const usageBonus = (usageKey: string) => {
+    const u = state.usage[usageKey];
+    if (!u) return 0;
+    const ageHours = Math.max(0, (now - u.lastUsedAt) / 3600_000);
+    const recency = ageHours < 1 ? 24 : ageHours < 24 ? 12 : 4;
+    return Math.min(28, u.count * 2) + recency;
+  };
+
+  // 1. User Macros
+  if (group === "all" || group === "favorites" || group === "macros") {
+    for (const macro of state.macros) {
+      const uid = `macro:${macro.id}`;
+      const fav = favSet.has(uid);
+      if (group === "favorites" && !fav) continue;
+      const match = scoreFuzzyMatch(parsed.searchTerms, {
+        alias: macro.alias,
+        title: macro.name,
+        subtitle: macro.description,
+        keywords: [
+          "macro",
+          "宏",
+          ...macro.steps.map((s) => s.commandId),
+        ],
+      });
+      if (parsed.searchTerms.length > 0 && match === 0) continue;
+      const applicable = selectionCtx.totalSelected > 0 || macro.steps.some((s) => s.commandId === "add-marker" || s.commandId === "clear-markers");
+      const score =
+        match +
+        (fav ? 35 : 0) +
+        usageBonus(uid) +
+        12 +
+        (applicable ? 0 : -45);
+      list.push({
+        uid,
+        kind: "macro",
+        macro,
+        applicable,
+        disabledReason: applicable ? null : "需选中片段",
+        shortcut: state.config.shortcuts[uid],
+        score,
+        favorite: fav,
+      });
+    }
+  }
+
+  // 2. Attribute Presets
+  if (group === "all" || group === "favorites" || group === "presets") {
+    for (const preset of state.presets) {
+      const uid = `preset:${preset.id}`;
+      const fav = favSet.has(uid);
+      if (group === "favorites" && !fav) continue;
+      const match = scoreFuzzyMatch(parsed.searchTerms, {
+        title: preset.name,
+        subtitle: `${preset.sourceItemName} 属性预设`,
+        keywords: ["preset", "属性预设", "paste attributes", "样式"],
+      });
+      if (parsed.searchTerms.length > 0 && match === 0) continue;
+      const applicable = selectionCtx.totalSelected > 0;
+      const score =
+        match + (fav ? 35 : 0) + usageBonus(uid) + 8 + (applicable ? 0 : -45);
+      list.push({
+        uid,
+        kind: "preset",
+        preset,
+        applicable,
+        disabledReason: applicable ? null : "需选中片段",
+        shortcut: state.config.shortcuts[uid],
+        score,
+        favorite: fav,
+      });
+    }
+  }
+
+  // 3. Atomic Commands
+  for (const def of ATOMIC_COMMANDS) {
+    if (
+      group !== "all" &&
+      group !== "favorites" &&
+      group !== def.category
+    ) {
+      continue;
+    }
+    const uid = `cmd:${def.id}`;
+    const fav = favSet.has(def.id) || favSet.has(uid);
+    if (group === "favorites" && !fav) continue;
+    const match = scoreFuzzyMatch(parsed.searchTerms, {
+      title: def.title,
+      subtitle: def.subtitle,
+      pinyin: def.pinyin,
+      keywords: def.keywords,
+    });
+    if (parsed.searchTerms.length > 0 && match === 0) continue;
+
+    const req = checkRequirement(def.requirement, selectionCtx);
+    const resolvedParams = resolveInlineParams(
+      def,
+      parsed,
+      paramOverrides[def.id],
+    );
+    const hasInlineArg =
+      (parsed.numericArg !== null &&
+        Boolean(def.paramFields?.some((f) => f.kind === "number"))) ||
+      (parsed.colorArg !== null && def.id === "set-clip-color") ||
+      (Boolean(parsed.textArg) &&
+        (def.id === "add-marker" || def.id === "ai-prompt"));
+
+    const score =
+      match +
+      (hasInlineArg ? 20 : 0) +
+      (fav ? 32 : 0) +
+      usageBonus(uid) +
+      (req.ok ? 0 : -45);
+
+    list.push({
+      uid,
+      kind: "command",
+      def,
+      resolvedParams,
+      hasInlineArg,
+      applicable: req.ok,
+      disabledReason: req.reason,
+      shortcut: state.config.shortcuts[uid],
+      score,
+      favorite: fav,
+    });
+  }
+
+  list.sort((a, b) => b.score - a.score);
+  return list;
+}
+
+function summarizeArg(entry: PaletteEntry): string | null {
+  if (entry.kind !== "command") return null;
+  const p = entry.resolvedParams;
+  const id = entry.def.id;
+  if (id === "duck-bg" && p.duckDb !== undefined) return `${p.duckDb} dB`;
+  if (id === "volume-delta" && p.deltaDb !== undefined) {
+    return `${p.deltaDb >= 0 ? "+" : ""}${p.deltaDb} dB`;
+  }
+  if (id === "scale-percent" && p.scalePct !== undefined) return `${p.scalePct}%`;
+  if (id === "pip-corner") {
+    const cornerLabel =
+      p.corner === "top-left"
+        ? "左上"
+        : p.corner === "bottom-left"
+          ? "左下"
+          : p.corner === "bottom-right"
+            ? "右下"
+            : "右上";
+    return `${cornerLabel} ${p.scalePct ?? 36}%`;
+  }
+  if ((id === "audio-fades" || id === "video-fades") && p.fadeFrames !== undefined) {
+    return `${p.fadeFrames} 帧`;
+  }
+  if (id === "opacity-set" && p.opacityPct !== undefined) return `${p.opacityPct}%`;
+  if (id === "border-radius-set" && p.borderRadiusPx !== undefined) {
+    return `${p.borderRadiusPx} px`;
+  }
+  if (id === "rotate-set" && p.degrees !== undefined) return `${p.degrees}°`;
+  if (id === "pan-set" && p.pan !== undefined) return `Pan ${p.pan}`;
+  if (id === "set-duration-sec" && p.durationSec !== undefined) {
+    return `${p.durationSec}s`;
+  }
+  if (id === "set-speed" && p.speedRate !== undefined) return `${p.speedRate}x`;
+  if (id === "nudge-clips" && p.nudgeFrames !== undefined) {
+    return `${p.nudgeFrames >= 0 ? "+" : ""}${p.nudgeFrames}f`;
+  }
+  if (id === "set-clip-color") {
+    return p.clipColor === "clear"
+      ? "清除色标"
+      : p.clipColor
+        ? CLIP_COLOR_META[p.clipColor].label
+        : "紫色";
+  }
+  if (id === "add-marker") {
+    const color = p.markerColor ? MARKER_COLOR_META[p.markerColor].label : "黄";
+    return `${color} · ${(p.markerText ?? "").slice(0, 14) || "快捷标记"}`;
+  }
+  return null;
+}
+
+export type CommandPaletteModalProps = {
+  open: boolean;
+  state: QuickActionsState;
+  selectionCtx: SelectionContextSummary;
+  onClose: () => void;
+  onExecuteCommand: (
+    commandId: AtomicCommandDef["id"],
+    params: CommandParams,
+  ) => Promise<ExecutionResult>;
+  onExecuteMacro: (macroId: string) => Promise<ExecutionResult>;
+  onExecutePreset: (
+    presetId: string,
+    scope: PresetApplyScope,
+  ) => Promise<ExecutionResult>;
+  onToggleFavorite: (uid: string) => Promise<void>;
+  onCapturePreset: () => Promise<AttributePreset | null>;
+};
+
+export function CommandPaletteModal({
+  open,
+  state,
+  selectionCtx,
+  onClose,
+  onExecuteCommand,
+  onExecuteMacro,
+  onExecutePreset,
+  onToggleFavorite,
+  onCapturePreset,
+}: CommandPaletteModalProps) {
+  const [query, setQuery] = useState("");
+  const [group, setGroup] = useState<CommandGroupFilter>("all");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [paramOverrides, setParamOverrides] = useState<
+    Record<string, CommandParams>
+  >({});
+  const [presetScope, setPresetScope] = useState<PresetApplyScope>("all");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  const entries = useMemo(
+    () =>
+      buildPaletteEntries({
+        state,
+        query,
+        group,
+        selectionCtx,
+        paramOverrides,
+      }),
+    [state, query, group, selectionCtx, paramOverrides],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setSelectedIndex(0);
+    setFeedback(null);
+    const id = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [open]);
+
+  useEffect(() => {
+    setSelectedIndex((prev) =>
+      entries.length === 0 ? 0 : Math.min(prev, entries.length - 1),
+    );
+  }, [entries.length]);
+
+  useEffect(() => {
+    const el = rowRefs.current[selectedIndex];
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [selectedIndex]);
+
+  if (!open) return null;
+
+  const activeEntry = entries[selectedIndex] ?? null;
+
+  async function runEntry(entry: PaletteEntry, keepOpen: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      let res: ExecutionResult;
+      if (entry.kind === "command") {
+        res = await onExecuteCommand(entry.def.id, entry.resolvedParams);
+      } else if (entry.kind === "macro") {
+        res = await onExecuteMacro(entry.macro.id);
+      } else {
+        res = await onExecutePreset(entry.preset.id, presetScope);
+      }
+      if (!keepOpen && res.ok) {
+        onClose();
+        return;
+      }
+      setFeedback({ ok: res.ok, message: res.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function cycleGroup(delta: number) {
+    const idx = GROUP_FILTER_TABS.findIndex((t) => t.id === group);
+    const next =
+      (idx + delta + GROUP_FILTER_TABS.length) % GROUP_FILTER_TABS.length;
+    setGroup(GROUP_FILTER_TABS[next]!.id);
+    setSelectedIndex(0);
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent) {
+    const inParamBar =
+      e.target instanceof Element && Boolean(e.target.closest(".qa-pal-param-bar"));
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEntry) void runEntry(activeEntry, e.shiftKey);
+      return;
+    }
+    if (inParamBar) return;
+    if (e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleGroup(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (entries.length > 0) {
+        setSelectedIndex((i) => (i + 1) % entries.length);
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (entries.length > 0) {
+        setSelectedIndex((i) => (i - 1 + entries.length) % entries.length);
+      }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && /^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const idx = Number(e.key) - 1;
+      const target = entries[idx];
+      if (target) void runEntry(target, e.shiftKey);
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEntry) void onToggleFavorite(activeEntry.uid);
+    }
+  }
+
+  function updateOverride(commandId: string, patch: Partial<CommandParams>) {
+    setParamOverrides((prev) => ({
+      ...prev,
+      [commandId]: { ...(prev[commandId] ?? {}), ...patch },
+    }));
+  }
+
+  return (
+    <div
+      aria-modal="true"
+      className="qa-palette-backdrop"
+      data-shortcut-modal="quick-actions-palette"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onKeyDown={handleKeyDown}
+      role="dialog"
+    >
+      <div className="qa-palette">
+        <div className="qa-pal-search-wrap">
+          <span className="qa-pal-bolt">⚡</span>
+          <input
+            aria-label="搜索快捷命令、宏或参数"
+            className="qa-pal-input"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
+            placeholder="输入命令名 / 拼音首字母 / 别名 + 参数（如：duck -18 · pip · scale 115 · marker 高光）"
+            ref={inputRef}
+            value={query}
+          />
+          {selectionCtx.totalSelected > 0 && (
+            <button
+              className="qa-pal-esc"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setFeedback(null);
+                try {
+                  const preset = await onCapturePreset();
+                  setFeedback(
+                    preset
+                      ? { ok: true, message: `已吸取属性预设「${preset.name}」` }
+                      : { ok: false, message: "吸取属性预设失败" },
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              title="从当前选中首个片段吸取变换/裁剪/音量/倍速为可复用预设"
+              type="button"
+            >
+              ✦ 吸取预设
+            </button>
+          )}
+          <button className="qa-pal-esc" onClick={onClose} type="button">
+            Esc
+          </button>
+        </div>
+
+        <div className="qa-pal-tabs">
+          {GROUP_FILTER_TABS.map((tab) => (
+            <button
+              className={`qa-pal-tab ${group === tab.id ? "is-active" : ""}`}
+              key={tab.id}
+              onClick={() => {
+                setGroup(tab.id);
+                setSelectedIndex(0);
+                inputRef.current?.focus();
+              }}
+              type="button"
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="qa-pal-list">
+          {entries.length === 0 ? (
+            <div className="qa-pal-empty">
+              没有匹配「{query}」的命令。尝试清空搜索或按 Tab 切换分类。
+            </div>
+          ) : (
+            entries.map((entry, idx) => {
+              const isSelected = idx === selectedIndex;
+              const shortcutText = formatShortcutSpec(entry.shortcut);
+              const quickNum = idx < 9 ? `⌘${idx + 1}` : null;
+              const color =
+                entry.kind === "command"
+                  ? entry.def.accent
+                  : entry.kind === "macro"
+                    ? entry.macro.color
+                    : entry.preset.color;
+              const title =
+                entry.kind === "command"
+                  ? entry.def.title
+                  : entry.kind === "macro"
+                    ? entry.macro.name
+                    : entry.preset.name;
+              const subtitle =
+                entry.kind === "command"
+                  ? entry.def.inlineHint
+                    ? `${entry.def.subtitle}（${entry.def.inlineHint}）`
+                    : entry.def.subtitle
+                  : entry.kind === "macro"
+                    ? `${entry.macro.steps.length} 步宏：${entry.macro.description}`
+                    : `属性预设（来自 ${entry.preset.sourceItemName}）`;
+              const argBadge = summarizeArg(entry);
+
+              return (
+                <div
+                  className={`qa-pal-row ${isSelected ? "is-selected" : ""} ${
+                    entry.applicable ? "" : "is-disabled"
+                  }`}
+                  key={entry.uid}
+                  onClick={() => void runEntry(entry, false)}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  ref={(el) => {
+                    rowRefs.current[idx] = el;
+                  }}
+                >
+                  <span
+                    className="qa-pal-dot"
+                    style={{ backgroundColor: color }}
+                  />
+                  <div className="qa-pal-main">
+                    <div className="qa-pal-title-line">
+                      <span className="qa-pal-title">{title}</span>
+                      {entry.kind === "macro" && (
+                        <span className="qa-pal-badge is-macro">
+                          宏 · {entry.macro.alias || `${entry.macro.steps.length}步`}
+                        </span>
+                      )}
+                      {entry.kind === "preset" && (
+                        <span className="qa-pal-badge is-preset">预设</span>
+                      )}
+                      {argBadge && (
+                        <span className="qa-pal-badge is-arg">{argBadge}</span>
+                      )}
+                      {!entry.applicable && entry.disabledReason && (
+                        <span className="qa-pal-badge is-warn">
+                          {entry.disabledReason}
+                        </span>
+                      )}
+                    </div>
+                    <div className="qa-pal-sub">{subtitle}</div>
+                  </div>
+                  <div className="qa-pal-right">
+                    <button
+                      aria-label={entry.favorite ? "取消收藏" : "收藏"}
+                      className={`qa-pal-star ${entry.favorite ? "is-fav" : ""}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onToggleFavorite(entry.uid);
+                      }}
+                      title="收藏到 Deck 顶栏（⌘D）"
+                      type="button"
+                    >
+                      {entry.favorite ? "★" : "☆"}
+                    </button>
+                    {shortcutText && (
+                      <span className="qa-kbd">{shortcutText}</span>
+                    )}
+                    {quickNum && <span className="qa-kbd is-idx">{quickNum}</span>}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Inline parameter editor for highlighted parameterized command or preset */}
+        {activeEntry?.kind === "command" && activeEntry.def.paramFields && (
+          <div
+            className="qa-pal-param-bar"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="qa-pal-param-label">参数：</span>
+            {activeEntry.def.paramFields.map((field) => {
+              const val = (activeEntry.resolvedParams as Record<string, unknown>)[
+                field.key
+              ];
+              if (field.kind === "number") {
+                return (
+                  <label className="qa-pal-param-field" key={field.key}>
+                    <span>{field.label}</span>
+                    <input
+                      className="qa-pal-param-input"
+                      max={field.max}
+                      min={field.min}
+                      onChange={(e) =>
+                        updateOverride(activeEntry.def.id, {
+                          [field.key]: Number(e.target.value),
+                        })
+                      }
+                      step={field.step}
+                      type="number"
+                      value={Number(val ?? field.defaultValue)}
+                    />
+                    {field.unit && <span>{field.unit}</span>}
+                  </label>
+                );
+              }
+              if (field.kind === "corner") {
+                return (
+                  <label className="qa-pal-param-field" key={field.key}>
+                    <span>{field.label}</span>
+                    <select
+                      className="qa-select"
+                      onChange={(e) =>
+                        updateOverride(activeEntry.def.id, {
+                          corner: e.target.value as CommandParams["corner"],
+                        })
+                      }
+                      value={String(val ?? field.defaultValue)}
+                    >
+                      <option value="top-left">左上角</option>
+                      <option value="top-right">右上角</option>
+                      <option value="bottom-left">左下角</option>
+                      <option value="bottom-right">右下角</option>
+                    </select>
+                  </label>
+                );
+              }
+              if (field.kind === "clipColor") {
+                return (
+                  <div className="qa-pal-param-field" key={field.key}>
+                    <span>{field.label}</span>
+                    <div className="qa-color-dots">
+                      {CLIP_COLORS.map((c) => (
+                        <button
+                          className={`qa-color-dot ${val === c ? "is-active" : ""}`}
+                          key={c}
+                          onClick={() =>
+                            updateOverride(activeEntry.def.id, { clipColor: c })
+                          }
+                          style={{ backgroundColor: CLIP_COLOR_META[c].hex }}
+                          title={CLIP_COLOR_META[c].label}
+                          type="button"
+                        />
+                      ))}
+                      <button
+                        className="qa-btn is-sm"
+                        onClick={() =>
+                          updateOverride(activeEntry.def.id, {
+                            clipColor: "clear",
+                          })
+                        }
+                        type="button"
+                      >
+                        清除
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+              if (field.kind === "markerColor") {
+                return (
+                  <div className="qa-pal-param-field" key={field.key}>
+                    <span>{field.label}</span>
+                    <div className="qa-color-dots">
+                      {MARKER_COLORS.map((c) => (
+                        <button
+                          className={`qa-color-dot ${val === c ? "is-active" : ""}`}
+                          key={c}
+                          onClick={() =>
+                            updateOverride(activeEntry.def.id, { markerColor: c })
+                          }
+                          style={{ backgroundColor: MARKER_COLOR_META[c].hex }}
+                          title={MARKER_COLOR_META[c].label}
+                          type="button"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <label className="qa-pal-param-field" key={field.key}>
+                  <span>{field.label}</span>
+                  <input
+                    className="qa-pal-param-input qa-pal-param-text"
+                    onChange={(e) =>
+                      updateOverride(activeEntry.def.id, {
+                        [field.key]: e.target.value,
+                      })
+                    }
+                    placeholder={field.placeholder}
+                    type="text"
+                    value={String(val ?? field.defaultValue)}
+                  />
+                </label>
+              );
+            })}
+            <button
+              className="qa-btn is-sm is-primary"
+              disabled={busy}
+              onClick={() => void runEntry(activeEntry, false)}
+              type="button"
+            >
+              立即执行
+            </button>
+          </div>
+        )}
+
+        {activeEntry?.kind === "preset" && (
+          <div className="qa-pal-param-bar">
+            <span className="qa-pal-param-label">套用范围：</span>
+            {(
+              [
+                ["all", "全部属性"],
+                ["visual", "仅画面变换/裁剪"],
+                ["audio", "仅音频/变速"],
+              ] as const
+            ).map(([val, lbl]) => (
+              <button
+                className={`qa-btn is-sm ${presetScope === val ? "is-primary" : ""}`}
+                key={val}
+                onClick={() => setPresetScope(val)}
+                type="button"
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {feedback && (
+          <div className={`qa-pal-status ${feedback.ok ? "" : "is-err"}`}>
+            {feedback.message}
+          </div>
+        )}
+
+        <div className="qa-pal-footer">
+          <span>
+            {selectionCtx.totalSelected > 0
+              ? `已选 ${selectionCtx.totalSelected} 个片段（${selectionCtx.visualCount} 视觉 · ${selectionCtx.audioCount} 音频）`
+              : "未选中片段（可使用全局跳转/打标/AI 指令）"}
+            {" · 播放头 "}
+            {formatTimecode(selectionCtx.playheadFrame, selectionCtx.fps)}
+          </span>
+          <span>
+            ↑↓ 选择 · ↵ 执行 · ⇧↵ 连续执行 · Tab 切分类 · ⌘D 收藏
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

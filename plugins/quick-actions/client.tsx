@@ -1,12 +1,42 @@
 import "@chatcut/plugin/remote";
 import type {
   ContextMenuIcon,
+  FileActions,
+  MenuAction,
   PluginClientContext,
   SelectionTarget,
+  Sessions,
+  ShortcutCommand,
   ShortcutCommandId,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import { useSyncExternalStore } from "react";
+import {
+  CommandPaletteModal,
+  checkRequirement,
+  type SelectionContextSummary,
+} from "./palette";
+import { QuickActionsWorkspacePanel } from "./panel";
+import {
+  ATOMIC_COMMAND_MAP,
+  DEFAULT_CONFIG,
+  attributePresetSchema,
+  formatShortcutSpec,
+  formatTimecode,
+  quickActionsConfigSchema,
+  quickActionsStateSchema,
+  type AtomicCommandId,
+  type CommandParams,
+  type ExecutionResult,
+  type PinnedToolbarTarget,
+  type PresetApplyScope,
+  type QuickActionsConfig,
+  type QuickActionsState,
+  type ShortcutSpec,
+  type UserMacro,
+} from "./shared";
+import { QUICK_ACTIONS_CSS } from "./styles";
 
 export const inject = [
   "project",
@@ -19,12 +49,33 @@ export const inject = [
   "remote",
 ];
 
-type QuickActionKind =
-  | "mute-toggle"
-  | "duck-bg"
-  | "reset-volume"
-  | "short-fades"
-  | "align-playhead";
+function buildDefaultsMap(
+  spec: ShortcutSpec,
+): ShortcutCommand["defaults"] {
+  const cloned = { code: spec.code, modifiers: [...spec.modifiers] };
+  return {
+    "desktop:macos": cloned,
+    "desktop:windows": cloned,
+    "desktop:linux": cloned,
+  };
+}
+
+function isVisualTimelineItem(item: { type?: string; transform?: unknown }): boolean {
+  return (
+    item.type !== "audio" &&
+    typeof item.transform === "object" &&
+    item.transform !== null
+  );
+}
+
+function isSpeedTimelineItem(item: { type?: string }): boolean {
+  return (
+    item.type === "video" ||
+    item.type === "audio" ||
+    item.type === "gif" ||
+    item.type === "motion-graphic"
+  );
+}
 
 export function apply(ctx: PluginClientContext) {
   const {
@@ -49,83 +100,533 @@ export function apply(ctx: PluginClientContext) {
     return;
   }
 
+  let sessionsService: Sessions | undefined = ctx.sessions;
+  let fileActionsService: FileActions | undefined = ctx.fileActions;
+  ctx.inject(["sessions"], (c) => {
+    sessionsService = c.sessions;
+    c.effect(() => () => {
+      sessionsService = undefined;
+    });
+  });
+  ctx.inject(["fileActions"], (c) => {
+    fileActionsService = c.fileActions;
+    c.effect(() => () => {
+      fileActionsService = undefined;
+    });
+  });
+
   const zh = {
-    标题: "快捷工具箱",
-    副标题: "通过顶栏、时间线工具栏、右键菜单或快捷键对选中片段批量执行高频操作。",
-    选中片段: "当前选中片段",
-    无选中: "请先在时间线上选中一个或多个片段。",
-    压低背景音: "压低背景音",
-    切换静音: "切换静音",
-    恢复音量: "恢复原音量 (0 dB)",
-    短淡入淡出: "加短淡入淡出",
-    对齐播放头: "对齐播放头",
+    标题: "快捷命令台",
+    打开命令台: "命令台",
     失败提示: "快捷动作执行失败",
   };
   locale.register("chatcut.quick-actions", { en: zh, zh });
   const t = locale.bind("chatcut.quick-actions");
 
-  const listeners = new Set<() => void>();
-  let statusMessage = "";
-  let duckDb = -12;
-  let fadeFrames = 2;
+  let state: QuickActionsState = {
+    config: DEFAULT_CONFIG,
+    macros: [],
+    presets: [],
+    usage: {},
+  };
+  let paletteOpen = false;
+  let launcherKeys = formatShortcutSpec({ code: "Space", modifiers: ["alt"] });
+  let shortcutStatuses: Record<string, { ok: boolean; error?: string }> = {};
+  let clientVersion = 0;
 
-  const subscribeStatus = (fn: () => void) => {
-    listeners.add(fn);
+  const clientListeners = new Set<() => void>();
+  const notifyClient = () => {
+    clientVersion++;
+    for (const fn of clientListeners) fn();
+  };
+  const subscribeClient = (fn: () => void) => {
+    clientListeners.add(fn);
     return () => {
-      listeners.delete(fn);
+      clientListeners.delete(fn);
     };
   };
-  const emit = () => {
-    for (const fn of listeners) fn();
-  };
+  const getClientVersion = () => clientVersion;
 
-  void remote.quickActions.getPrefs().then((res) => {
-    if (res.ok) {
-      duckDb = res.value.duckDb;
-      fadeFrames = res.value.fadeFrames;
-      emit();
-    }
-  });
-
-  function selectedItemIds(): { timelineId: string; itemIds: string[] } {
+  function buildSelectionContext(): {
+    ctxSummary: SelectionContextSummary;
+    itemIds: string[];
+    itemNames: string[];
+  } {
     const snap = project!.getSnapshot();
     const timelineId = snap.state.timelineId;
+    const timeline = snap.timelines[timelineId];
+    const pb = playback!.editor.getSnapshot();
+    const fps = Number.isFinite(pb.frameRate) && pb.frameRate > 0 ? pb.frameRate : snap.frameRate || 30;
+    const playheadFrame = Math.max(0, Math.round(Number(pb.frame) || 0));
     const targets = selection!.getSnapshot();
-    const ids = targets
-      .filter(
-        (target): target is Extract<SelectionTarget, { kind: "item" }> =>
-          target.kind === "item" && target.timelineId === timelineId,
-      )
-      .map((target) => target.itemId);
-    return { timelineId, itemIds: [...new Set(ids)] };
+    const itemIds = [
+      ...new Set(
+        targets
+          .filter(
+            (target): target is Extract<SelectionTarget, { kind: "item" }> =>
+              target.kind === "item" && target.timelineId === timelineId,
+          )
+          .map((target) => target.itemId),
+      ),
+    ];
+
+    let visualCount = 0;
+    let audioCount = 0;
+    let speedCount = 0;
+    const itemNames: string[] = [];
+
+    for (const id of itemIds) {
+      const item = timeline?.items[id];
+      if (!item) continue;
+      if (item.type === "audio") audioCount++;
+      if (isVisualTimelineItem(item)) visualCount++;
+      if (isSpeedTimelineItem(item)) speedCount++;
+      const assetName =
+        "assetId" in item && item.assetId
+          ? snap.assets[item.assetId]?.name
+          : undefined;
+      const textName = "text" in item && item.text ? item.text.slice(0, 18) : undefined;
+      itemNames.push(assetName || textName || item.type);
+    }
+
+    return {
+      itemIds,
+      itemNames,
+      ctxSummary: {
+        timelineId,
+        playheadFrame,
+        fps,
+        totalSelected: itemIds.length,
+        visualCount,
+        audioCount,
+        speedCount,
+        selectedNames: itemNames,
+      },
+    };
   }
 
-  async function execute(
-    action: QuickActionKind,
+  async function refreshState() {
+    const res = await remote.quickActions.loadState();
+    if (res.ok) {
+      state = quickActionsStateSchema.parse(JSON.parse(res.value.json));
+      syncDynamicShortcuts();
+      notifyClient();
+    }
+  }
+
+  async function executeAtomicCommand(
+    commandId: AtomicCommandId,
+    params?: CommandParams,
     override?: { timelineId: string; itemIds: string[] },
-  ) {
-    const target = override ?? selectedItemIds();
-    const playheadFrame = playback!.editor.getSnapshot().frame;
-    const res = await remote.quickActions.runAction({
-      timelineId: target.timelineId,
-      itemIds: target.itemIds,
-      action,
-      playheadFrame,
+  ): Promise<ExecutionResult> {
+    const def = ATOMIC_COMMAND_MAP[commandId];
+    const current = buildSelectionContext();
+    const timelineId = override?.timelineId ?? current.ctxSummary.timelineId;
+    const itemIds = override?.itemIds ?? current.itemIds;
+    const playhead = current.ctxSummary.playheadFrame;
+
+    if (def?.execution === "client") {
+      const res = await executeClientCommand(
+        commandId,
+        params,
+        timelineId,
+        itemIds,
+        current.ctxSummary,
+      );
+      if (res.ok) {
+        void remote.quickActions
+          .recordUsage({ key: `cmd:${commandId}` })
+          .then(() => refreshState());
+      }
+      contextMenus!.notify(res.message, res.ok);
+      return res;
+    }
+
+    const res = await remote.quickActions.runCommand({
+      timelineId,
+      itemIds,
+      commandId,
+      paramsJson: params ? JSON.stringify(params) : undefined,
+      playheadFrame: playhead,
     });
     if (!res.ok) {
-      statusMessage = res.error.message;
-      emit();
-      contextMenus!.notify(res.error.message, false);
-      return;
+      const err: ExecutionResult = {
+        ok: false,
+        updatedCount: 0,
+        message: res.error.message,
+      };
+      contextMenus!.notify(err.message, false);
+      return err;
     }
-    statusMessage = res.value.message;
-    emit();
-    contextMenus!.notify(res.value.message, res.value.updatedCount > 0);
+    contextMenus!.notify(res.value.message, res.value.ok);
+    void refreshState();
+    return res.value;
   }
 
-  const duckCommandId = "chatcut.quick-actions.duck-bg" as ShortcutCommandId;
-  const alignCommandId =
-    "chatcut.quick-actions.align-playhead" as ShortcutCommandId;
+  async function executeClientCommand(
+    commandId: AtomicCommandId,
+    params: CommandParams | undefined,
+    timelineId: string,
+    itemIds: string[],
+    summary: SelectionContextSummary,
+  ): Promise<ExecutionResult> {
+    const snap = project!.getSnapshot();
+    const timeline = snap.timelines[timelineId];
+    if (!timeline) {
+      return { ok: false, updatedCount: 0, message: "当前时间线不存在" };
+    }
+
+    if (commandId === "jump-timeline-start") {
+      await playback!.editor.seek(0 as never);
+      return { ok: true, updatedCount: 1, message: "已跳回时间线片头 00:00:00" };
+    }
+
+    if (commandId === "jump-timeline-end") {
+      const maxEnd = Math.max(
+        0,
+        ...Object.values(timeline.items).map(
+          (i) => Number(i.startFrame || 0) + Number(i.durationFrames || 0),
+        ),
+      );
+      await playback!.editor.seek(maxEnd as never);
+      return {
+        ok: true,
+        updatedCount: 1,
+        message: `已跳到时间线片尾 ${formatTimecode(maxEnd, summary.fps)}`,
+      };
+    }
+
+    if (commandId === "jump-sel-start" || commandId === "jump-sel-end") {
+      const items = itemIds
+        .map((id) => timeline.items[id])
+        .filter((i): i is NonNullable<typeof i> => Boolean(i));
+      if (!items.length) {
+        return { ok: false, updatedCount: 0, message: "请先在时间线选中片段" };
+      }
+      const frame =
+        commandId === "jump-sel-start"
+          ? Math.min(...items.map((i) => Number(i.startFrame || 0)))
+          : Math.max(
+              ...items.map(
+                (i) => Number(i.startFrame || 0) + Number(i.durationFrames || 0),
+              ),
+            );
+      await playback!.editor.seek(frame as never);
+      return {
+        ok: true,
+        updatedCount: 1,
+        message: `播放头已跳到 ${formatTimecode(frame, summary.fps)}`,
+      };
+    }
+
+    if (commandId === "ai-prompt") {
+      if (!sessionsService) {
+        return { ok: false, updatedCount: 0, message: "当前宿主未提供 AI 对话服务" };
+      }
+      const userPrompt =
+        (params?.promptText ?? "").trim() ||
+        "请根据当前选中片段和播放头位置优化剪辑衔接与音画平衡。";
+      const selectedLines = itemIds
+        .map((id) => timeline.items[id])
+        .filter((i): i is NonNullable<typeof i> => Boolean(i))
+        .map((item) => {
+          const assetName =
+            "assetId" in item && item.assetId
+              ? snap.assets[item.assetId]?.name
+              : undefined;
+          const label = assetName || item.type;
+          const startTc = formatTimecode(Number(item.startFrame), summary.fps);
+          const endTc = formatTimecode(
+            Number(item.startFrame) + Number(item.durationFrames),
+            summary.fps,
+          );
+          return `- ${label} (${item.type}, id=${item.id}, 区间 ${startTc}~${endTc})`;
+        });
+      const contextBlock = [
+        `【来自「快捷命令台」的上下文指令】`,
+        `时间线：${timeline.name} (id=${timelineId}, ${summary.fps}fps)`,
+        `当前播放头：${formatTimecode(summary.playheadFrame, summary.fps)}（第 ${summary.playheadFrame} 帧）`,
+        selectedLines.length > 0
+          ? `当前选中片段（${selectedLines.length} 个）：\n${selectedLines.join("\n")}`
+          : "当前未选中具体片段。",
+        "",
+        `用户需求：${userPrompt}`,
+      ].join("\n");
+
+      const chats = sessionsService.list.getSnapshot().chats;
+      const targetId = chats[0]?.chatId ?? (await sessionsService.create());
+      const res = await sessionsService.using(
+        targetId,
+        { source: "chatcut.quick-actions", signal: ctx.signal },
+        async (ref) => {
+          const binding = await ref.ready;
+          return binding.session.prompt([{ type: "text", text: contextBlock }], "queue");
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, updatedCount: 0, message: res.error.message };
+      }
+      return {
+        ok: true,
+        updatedCount: 1,
+        message: "已附带选中上下文发送给 ChatCut AI，请在左侧对话查看进度",
+      };
+    }
+
+    return { ok: false, updatedCount: 0, message: "不支持的客户端命令" };
+  }
+
+  async function executeMacro(
+    macroId: string,
+    override?: { timelineId: string; itemIds: string[] },
+  ): Promise<ExecutionResult> {
+    const current = buildSelectionContext();
+    const res = await remote.quickActions.runMacro({
+      macroId,
+      timelineId: override?.timelineId ?? current.ctxSummary.timelineId,
+      itemIds: override?.itemIds ?? current.itemIds,
+      playheadFrame: current.ctxSummary.playheadFrame,
+    });
+    if (!res.ok) {
+      const err: ExecutionResult = {
+        ok: false,
+        updatedCount: 0,
+        message: res.error.message,
+      };
+      contextMenus!.notify(err.message, false);
+      return err;
+    }
+    contextMenus!.notify(res.value.message, res.value.ok);
+    void refreshState();
+    return res.value;
+  }
+
+  async function executePreset(
+    presetId: string,
+    scope: PresetApplyScope = "all",
+    override?: { timelineId: string; itemIds: string[] },
+  ): Promise<ExecutionResult> {
+    const current = buildSelectionContext();
+    const res = await remote.quickActions.applyPreset({
+      presetId,
+      timelineId: override?.timelineId ?? current.ctxSummary.timelineId,
+      itemIds: override?.itemIds ?? current.itemIds,
+      scope,
+    });
+    if (!res.ok) {
+      const err: ExecutionResult = {
+        ok: false,
+        updatedCount: 0,
+        message: res.error.message,
+      };
+      contextMenus!.notify(err.message, false);
+      return err;
+    }
+    contextMenus!.notify(res.value.message, res.value.ok);
+    void refreshState();
+    return res.value;
+  }
+
+  async function saveConfig(next: QuickActionsConfig) {
+    const res = await remote.quickActions.saveConfig({
+      json: JSON.stringify(next),
+    });
+    if (res.ok) {
+      state = {
+        ...state,
+        config: quickActionsConfigSchema.parse(JSON.parse(res.value.json)),
+      };
+      syncDynamicShortcuts();
+      notifyClient();
+    }
+  }
+
+  // Dynamic shortcut management
+  const dynamicDisposers: (() => void)[] = [];
+  function clearDynamicShortcuts() {
+    while (dynamicDisposers.length > 0) {
+      try {
+        dynamicDisposers.pop()?.();
+      } catch {
+        // Ignore teardown race
+      }
+    }
+  }
+
+  function syncDynamicShortcuts() {
+    clearDynamicShortcuts();
+    const nextStatuses: Record<string, { ok: boolean; error?: string }> = {};
+    for (const [uid, spec] of Object.entries(state.config.shortcuts)) {
+      if (!spec?.code) continue;
+      let labelText = uid;
+      let runner: () => void;
+
+      if (uid.startsWith("cmd:")) {
+        const cmdId = uid.slice(4) as AtomicCommandId;
+        const def = ATOMIC_COMMAND_MAP[cmdId];
+        if (!def) continue;
+        labelText = `${t("标题")} · ${def.title}`;
+        runner = () => void executeAtomicCommand(cmdId, def.defaultParams);
+      } else if (uid.startsWith("macro:")) {
+        const macroId = uid.slice(6);
+        const macro = state.macros.find((m) => m.id === macroId);
+        if (!macro) continue;
+        labelText = `${t("标题")} · 宏：${macro.name}`;
+        runner = () => void executeMacro(macroId);
+      } else if (uid.startsWith("preset:")) {
+        const presetId = uid.slice(7);
+        const preset = state.presets.find((p) => p.id === presetId);
+        if (!preset) continue;
+        labelText = `${t("标题")} · 预设：${preset.name}`;
+        runner = () => void executePreset(presetId, "all");
+      } else {
+        continue;
+      }
+
+      const commandId = `chatcut.quick-actions.dyn.${uid}` as ShortcutCommandId;
+      try {
+        const dispose = shortcuts!.register({
+          id: commandId,
+          aliases: [uid],
+          defaults: buildDefaultsMap(spec),
+          label: () => labelText,
+          modals: [],
+          regions: ["page"],
+          resolve(context) {
+            if (context.region !== "page" || context.modal !== null) {
+              return { status: "pass" };
+            }
+            return { status: "handled", run: runner };
+          },
+        });
+        dynamicDisposers.push(dispose);
+        nextStatuses[uid] = { ok: true };
+      } catch (err) {
+        nextStatuses[uid] = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+    shortcutStatuses = nextStatuses;
+  }
+
+  ctx.effect(() => () => clearDynamicShortcuts());
+
+  // Register global Floating Palette Launcher (Alt+Space -> Mod+Shift+P -> unbound fallback)
+  const launcherId = "chatcut.quick-actions.open-palette" as ShortcutCommandId;
+  ctx.effect(() => {
+    const candidates: ShortcutSpec[] = [
+      { code: "Space", modifiers: ["alt"] },
+      { code: "KeyP", modifiers: ["primary", "shift"] },
+    ];
+    for (const candidate of [...candidates, null]) {
+      try {
+        const dispose = shortcuts.register({
+          id: launcherId,
+          aliases: ["open-palette", "command-palette", "quick-actions-palette"],
+          defaults: candidate ? buildDefaultsMap(candidate) : {},
+          label: () => `${t("标题")} · 打开浮动命令台`,
+          modals: ["quick-actions-palette"],
+          regions: ["page", "editable"],
+          resolve(context) {
+            if (paletteOpen) {
+              return {
+                status: "handled",
+                run() {
+                  paletteOpen = false;
+                  notifyClient();
+                },
+              };
+            }
+            if (context.modal !== null || context.region !== "page") {
+              return { status: "pass" };
+            }
+            return {
+              status: "handled",
+              run() {
+                paletteOpen = true;
+                notifyClient();
+              },
+            };
+          },
+        });
+        launcherKeys = candidate ? formatShortcutSpec(candidate) : "";
+        return dispose;
+      } catch {
+        // Try next candidate if host shortcut preset claims this key
+      }
+    }
+    return () => {};
+  });
+
+  // Launcher key label is set directly from the winning registration candidate above.
+
+  // Mount global CSS + Floating Spotlight Palette into document.body
+  ctx.effect(() => {
+    if (typeof document === "undefined") return () => {};
+
+    const styleEl = document.createElement("style");
+    styleEl.setAttribute("data-chatcut-qa-style", "1");
+    styleEl.textContent = QUICK_ACTIONS_CSS;
+    document.head.appendChild(styleEl);
+
+    const container = document.createElement("div");
+    container.setAttribute("data-chatcut-qa-palette-root", "1");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    function PaletteOverlayHost() {
+      useSyncExternalStore(subscribeClient, getClientVersion);
+      useSyncExternalStore(project!.subscribe, project!.getSnapshot);
+      useSyncExternalStore(selection!.subscribe, selection!.getSnapshot);
+      useSyncExternalStore(playback!.editor.subscribe, playback!.editor.getSnapshot);
+
+      const { ctxSummary, itemIds } = buildSelectionContext();
+
+      return (
+        <CommandPaletteModal
+          onCapturePreset={async () => {
+            const firstId = itemIds[0];
+            if (!firstId) return null;
+            const res = await remote.quickActions.capturePreset({
+              timelineId: ctxSummary.timelineId,
+              itemId: firstId,
+            });
+            if (!res.ok) return null;
+            await refreshState();
+            return attributePresetSchema.parse(JSON.parse(res.value.json));
+          }}
+          onClose={() => {
+            paletteOpen = false;
+            notifyClient();
+          }}
+          onExecuteCommand={(id, params) => executeAtomicCommand(id, params)}
+          onExecuteMacro={(macroId) => executeMacro(macroId)}
+          onExecutePreset={(presetId, scope) => executePreset(presetId, scope)}
+          onToggleFavorite={async (uid) => {
+            const favs = new Set(state.config.favorites);
+            const raw = uid.replace(/^cmd:/, "");
+            const next =
+              favs.has(uid) || favs.has(raw)
+                ? state.config.favorites.filter((x) => x !== uid && x !== raw)
+                : [...state.config.favorites, uid];
+            await saveConfig({ ...state.config, favorites: next });
+          }}
+          open={paletteOpen}
+          selectionCtx={ctxSummary}
+          state={state}
+        />
+      );
+    }
+
+    root.render(<PaletteOverlayHost />);
+    return () => {
+      root.unmount();
+      container.remove();
+      styleEl.remove();
+    };
+  });
 
   // 1. Keyed icon for contextMenu.icon slot
   slots.inject("contextMenu.icon", () =>
@@ -150,7 +651,7 @@ export function apply(ctx: PluginClientContext) {
     ),
   );
 
-  // 2. Context menu contribution on selected timeline/canvas items
+  // 2. Dynamic Context Menu on timeline/canvas items
   ctx.effect(() =>
     contextMenus.register({
       id: "quick-actions-item-menu",
@@ -161,289 +662,245 @@ export function apply(ctx: PluginClientContext) {
           ? [...target.selectedItemIds]
           : [target.itemId];
         const ctxTarget = { timelineId: target.timelineId, itemIds: ids };
+
+        const children: MenuAction[] = [
+          {
+            id: "qa-menu-palette",
+            label: `打开命令台… ${launcherKeys ? `(${launcherKeys})` : ""}`.trim(),
+            commandId: launcherId,
+            run: () => {
+              paletteOpen = true;
+              notifyClient();
+            },
+          },
+          {
+            id: "qa-menu-fill",
+            label: "撑满画布 (Fill)",
+            separatorBefore: true,
+            failureLabel: t("失败提示"),
+            run: () => void executeAtomicCommand("fill-frame", undefined, ctxTarget),
+          },
+          {
+            id: "qa-menu-duck",
+            label: "压低背景音 (-12 dB)",
+            failureLabel: t("失败提示"),
+            run: () =>
+              void executeAtomicCommand("duck-bg", { duckDb: -12 }, ctxTarget),
+          },
+          {
+            id: "qa-menu-mute",
+            label: "智能静音 / 启用切换",
+            failureLabel: t("失败提示"),
+            run: () => void executeAtomicCommand("mute-toggle", undefined, ctxTarget),
+          },
+          {
+            id: "qa-menu-align",
+            label: "起点对齐到播放头",
+            failureLabel: t("失败提示"),
+            run: () =>
+              void executeAtomicCommand(
+                "align-playhead-start",
+                undefined,
+                ctxTarget,
+              ),
+          },
+        ];
+
+        const pinnedMacros = state.macros.filter((m) => m.pinnedToContextMenu);
+        pinnedMacros.forEach((macro, idx) => {
+          children.push({
+            id: `qa-menu-macro-${macro.id}`,
+            label: `宏：${macro.name}`,
+            separatorBefore: idx === 0,
+            failureLabel: t("失败提示"),
+            run: () => void executeMacro(macro.id, ctxTarget),
+          });
+        });
+
+        const pinnedPresets = state.presets.filter((p) => p.pinnedToContextMenu);
+        pinnedPresets.forEach((preset, idx) => {
+          children.push({
+            id: `qa-menu-preset-${preset.id}`,
+            label: `预设：${preset.name}`,
+            separatorBefore: idx === 0,
+            failureLabel: t("失败提示"),
+            run: () => void executePreset(preset.id, "all", ctxTarget),
+          });
+        });
+
         return [
           {
             id: "quick-actions-group",
             label: t("标题"),
             icon: { key: "quick-actions-bolt" },
             separatorBefore: true,
-            children: [
-              {
-                id: "quick-actions-duck",
-                label: `${t("压低背景音")} (${duckDb}dB)`,
-                commandId: duckCommandId,
-                failureLabel: t("失败提示"),
-                run: () => execute("duck-bg", ctxTarget),
-              },
-              {
-                id: "quick-actions-mute",
-                label: t("切换静音"),
-                failureLabel: t("失败提示"),
-                run: () => execute("mute-toggle", ctxTarget),
-              },
-              {
-                id: "quick-actions-fades",
-                label: `${t("短淡入淡出")} (${fadeFrames}f)`,
-                failureLabel: t("失败提示"),
-                run: () => execute("short-fades", ctxTarget),
-              },
-              {
-                id: "quick-actions-align",
-                label: t("对齐播放头"),
-                commandId: alignCommandId,
-                failureLabel: t("失败提示"),
-                run: () => execute("align-playhead", ctxTarget),
-              },
-            ],
+            children,
           },
         ];
       },
     }),
   );
 
-  // 3. Shortcut commands integrated into host keyboard settings
-  ctx.effect(() =>
-    shortcuts.register({
-      id: duckCommandId,
-      aliases: ["quick-actions-duck"],
-      defaults: {},
-      label: () => `${t("标题")} · ${t("压低背景音")}`,
-      modals: [],
-      regions: ["page"],
-      resolve(context) {
-        if (context.region !== "page" || context.modal !== null)
-          return { status: "pass" };
-        if (selectedItemIds().itemIds.length === 0) return { status: "pass" };
-        return { status: "handled", run: () => void execute("duck-bg") };
-      },
-    }),
-  );
-
-  ctx.effect(() =>
-    shortcuts.register({
-      id: alignCommandId,
-      aliases: ["quick-actions-align"],
-      defaults: {},
-      label: () => `${t("标题")} · ${t("对齐播放头")}`,
-      modals: [],
-      regions: ["page"],
-      resolve(context) {
-        if (context.region !== "page" || context.modal !== null)
-          return { status: "pass" };
-        if (selectedItemIds().itemIds.length === 0) return { status: "pass" };
-        return {
-          status: "handled",
-          run: () => void execute("align-playhead"),
-        };
-      },
-    }),
-  );
-
-  // 4. Timeline toolbar action
-  slots.inject("timeline.toolbar.actions", () =>
-    slots.register(
-      { id: "quick-actions-timeline-btn", name: "timeline.toolbar.actions" },
-      () => {
-        const targets = useSyncExternalStore(
-          selection.subscribe,
-          selection.getSnapshot,
-        );
-        const snap = useSyncExternalStore(
-          project.subscribe,
-          project.getSnapshot,
-        );
-        const count = targets.filter(
-          (item) =>
-            item.kind === "item" && item.timelineId === snap.state.timelineId,
-        ).length;
-        return (
-          <Button
-            disabled={count === 0}
-            onClick={() => void execute("duck-bg")}
-            size="compact"
-            title={`${t("压低背景音")} (${duckDb}dB)`}
-            variant="ghost"
-          >
-            {count > 0 ? `${duckDb}dB (${count})` : `${duckDb}dB`}
-          </Button>
-        );
-      },
-    ),
-  );
-
-  // 5. Editor header action
+  // 3. Editor Header Action: Floating Command Palette Trigger Pill
   slots.inject("editor.header.actions", () =>
     slots.register(
       { id: "quick-actions-header-btn", name: "editor.header.actions" },
       () => {
-        const targets = useSyncExternalStore(
-          selection.subscribe,
-          selection.getSnapshot,
-        );
-        const snap = useSyncExternalStore(
-          project.subscribe,
-          project.getSnapshot,
-        );
-        const count = targets.filter(
-          (item) =>
-            item.kind === "item" && item.timelineId === snap.state.timelineId,
-        ).length;
+        useSyncExternalStore(subscribeClient, getClientVersion);
         return (
           <Button
-            disabled={count === 0}
-            onClick={() => void execute("align-playhead")}
+            onClick={() => {
+              paletteOpen = true;
+              notifyClient();
+            }}
             size="compact"
+            title="打开 Excalibur 风格快捷命令台，搜索所有剪辑命令、宏与预设"
             variant="outline"
           >
-            {count > 0 ? `${t("对齐播放头")} (${count})` : t("对齐播放头")}
+            {launcherKeys ? `⚡ 命令台 ${launcherKeys}` : "⚡ 命令台"}
           </Button>
         );
       },
     ),
   );
 
-  // 6. Workspace panel
-  function QuickActionsPanel() {
-    useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
-    const snap = useSyncExternalStore(
-      project!.subscribe,
-      project!.getSnapshot,
-    );
-    const targets = useSyncExternalStore(
-      selection!.subscribe,
-      selection!.getSnapshot,
-    );
-    const note = useSyncExternalStore(subscribeStatus, () => statusMessage);
-    const [dbDraft, setDbDraft] = useState(duckDb);
-    const [fadeDraft, setFadeDraft] = useState(fadeFrames);
-
-    useEffect(() => {
-      setDbDraft(duckDb);
-      setFadeDraft(fadeFrames);
-    }, [note]);
-
-    const timeline = snap.timelines[snap.state.timelineId];
-    const items = targets
-      .filter(
-        (target): target is Extract<SelectionTarget, { kind: "item" }> =>
-          target.kind === "item" && target.timelineId === snap.state.timelineId,
-      )
-      .map((target) => timeline?.items[target.itemId])
-      .filter((item): item is NonNullable<typeof item> => Boolean(item));
-
-    async function saveSettings(nextDb: number, nextFade: number) {
-      const res = await remote.quickActions.savePrefs({
-        duckDb: nextDb,
-        fadeFrames: nextFade,
-      });
-      if (res.ok) {
-        duckDb = res.value.duckDb;
-        fadeFrames = res.value.fadeFrames;
-        statusMessage = "已保存预设参数";
-        emit();
-      }
+  // 4. Timeline Toolbar Actions: Up to 2 user-pinned quick buttons
+  function renderToolbarTarget(
+    pin: PinnedToolbarTarget,
+    summary: SelectionContextSummary,
+  ): { label: string; disabled: boolean; onClick: () => void } | null {
+    if (pin.kind === "command") {
+      const def = ATOMIC_COMMAND_MAP[pin.id];
+      if (!def) return null;
+      const req = checkRequirement(def.requirement, summary);
+      return {
+        label: def.title.replace(/\s*\([^)]*\)$/, ""),
+        disabled: !req.ok,
+        onClick: () => void executeAtomicCommand(def.id, def.defaultParams),
+      };
     }
+    if (pin.kind === "macro") {
+      const macro = state.macros.find((m) => m.id === pin.id);
+      if (!macro) return null;
+      return {
+        label: macro.name,
+        disabled: summary.totalSelected === 0,
+        onClick: () => void executeMacro(macro.id),
+      };
+    }
+    const preset = state.presets.find((p) => p.id === pin.id);
+    if (!preset) return null;
+    return {
+      label: preset.name,
+      disabled: summary.totalSelected === 0,
+      onClick: () => void executePreset(preset.id, "all"),
+    };
+  }
+
+  slots.inject("timeline.toolbar.actions", () =>
+    slots.register(
+      { id: "quick-actions-timeline-btn", name: "timeline.toolbar.actions" },
+      () => {
+        useSyncExternalStore(subscribeClient, getClientVersion);
+        useSyncExternalStore(selection.subscribe, selection.getSnapshot);
+        useSyncExternalStore(project.subscribe, project.getSnapshot);
+
+        const { ctxSummary } = buildSelectionContext();
+        const pins = state.config.toolbarPins.slice(0, 2);
+        if (!pins.length) return null;
+
+        return (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            {pins.map((pin, idx) => {
+              const info = renderToolbarTarget(pin, ctxSummary);
+              if (!info) return null;
+              return (
+                <Button
+                  disabled={info.disabled}
+                  key={`${pin.kind}:${pin.id}:${idx}`}
+                  onClick={info.onClick}
+                  size="compact"
+                  title={info.label}
+                  variant="ghost"
+                >
+                  {ctxSummary.totalSelected > 0
+                    ? `${info.label} (${ctxSummary.totalSelected})`
+                    : info.label}
+                </Button>
+              );
+            })}
+          </div>
+        );
+      },
+    ),
+  );
+
+  // 5. Workspace Panel: 3-Tab Studio Workbench
+  function QuickActionsPanelWrapper() {
+    useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
+    useSyncExternalStore(subscribeClient, getClientVersion);
+    useSyncExternalStore(project!.subscribe, project!.getSnapshot);
+    useSyncExternalStore(selection!.subscribe, selection!.getSnapshot);
+    useSyncExternalStore(playback!.editor.subscribe, playback!.editor.getSnapshot);
+
+    const { ctxSummary, itemIds } = buildSelectionContext();
 
     return (
-      <div className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
-        <div className="space-y-1">
-          <h2 className="text-ui-body font-medium">{t("标题")}</h2>
-          <p className="text-text-secondary text-ui-caption">{t("副标题")}</p>
-        </div>
-
-        <div className="border-divider bg-surface-overlay space-y-2 rounded-lg border p-2.5">
-          <div className="text-text-secondary text-ui-caption">
-            {t("选中片段")}：{items.length}
-          </div>
-          {items.length === 0 ? (
-            <div className="text-text-tertiary text-ui-caption">
-              {t("无选中")}
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                onClick={() => void execute("duck-bg")}
-                size="compact"
-                variant="secondary"
-              >
-                {t("压低背景音")} ({duckDb}dB)
-              </Button>
-              <Button
-                onClick={() => void execute("mute-toggle")}
-                size="compact"
-                variant="outline"
-              >
-                {t("切换静音")}
-              </Button>
-              <Button
-                onClick={() => void execute("reset-volume")}
-                size="compact"
-                variant="outline"
-              >
-                {t("恢复音量")}
-              </Button>
-              <Button
-                onClick={() => void execute("short-fades")}
-                size="compact"
-                variant="outline"
-              >
-                {t("短淡入淡出")} ({fadeFrames}f)
-              </Button>
-              <Button
-                onClick={() => void execute("align-playhead")}
-                size="compact"
-              >
-                {t("对齐播放头")}
-              </Button>
-            </div>
-          )}
-        </div>
-
-        <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-3 rounded-lg border p-2.5 text-xs">
-          <label className="text-text-secondary flex items-center gap-1.5">
-            背景音压低
-            <select
-              className="border-divider-strong bg-background text-text-primary rounded-control h-7 border px-2"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setDbDraft(v);
-                void saveSettings(v, fadeDraft);
-              }}
-              value={dbDraft}
-            >
-              {[-6, -12, -18, -24].map((v) => (
-                <option key={v} value={v}>
-                  {v} dB
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-text-secondary flex items-center gap-1.5">
-            淡变帧数
-            <select
-              className="border-divider-strong bg-background text-text-primary rounded-control h-7 border px-2"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setFadeDraft(v);
-                void saveSettings(dbDraft, v);
-              }}
-              value={fadeDraft}
-            >
-              {[1, 2, 3, 5].map((v) => (
-                <option key={v} value={v}>
-                  {v} 帧
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {note && (
-          <div className="border-divider bg-surface-overlay text-text-secondary text-ui-caption rounded-md border p-2">
-            {note}
-          </div>
-        )}
-      </div>
+      <QuickActionsWorkspacePanel
+        fileActions={fileActionsService}
+        firstSelectedItemId={itemIds[0] ?? null}
+        onApplyPreset={(presetId, scope) => executePreset(presetId, scope)}
+        onCapturePreset={async (name) => {
+          const itemId = itemIds[0];
+          if (!itemId) return null;
+          const res = await remote.quickActions.capturePreset({
+            timelineId: ctxSummary.timelineId,
+            itemId,
+            name,
+          });
+          if (!res.ok) return null;
+          await refreshState();
+          return attributePresetSchema.parse(JSON.parse(res.value.json));
+        }}
+        onDeleteMacro={async (id) => {
+          await remote.quickActions.deleteMacro({ id });
+          await refreshState();
+        }}
+        onDeletePreset={async (id) => {
+          await remote.quickActions.deletePreset({ id });
+          await refreshState();
+        }}
+        onExecuteCommand={(id, params) => executeAtomicCommand(id, params)}
+        onExecuteMacro={(id) => executeMacro(id)}
+        onExportBundle={async () => {
+          const res = await remote.quickActions.exportBundle();
+          if (!res.ok) throw res.error;
+          return res.value.json;
+        }}
+        onImportBundle={async (json) => {
+          const res = await remote.quickActions.importBundle({ json });
+          if (!res.ok) throw res.error;
+          await refreshState();
+          return res.value;
+        }}
+        onOpenPalette={() => {
+          paletteOpen = true;
+          notifyClient();
+        }}
+        onResetDefaultMacros={async () => {
+          await remote.quickActions.resetDefaultMacros();
+          await refreshState();
+        }}
+        onSaveConfig={saveConfig}
+        onSaveMacro={async (macro: UserMacro) => {
+          await remote.quickActions.saveMacro({ json: JSON.stringify(macro) });
+          await refreshState();
+        }}
+        paletteLauncherKeys={launcherKeys}
+        selectionCtx={ctxSummary}
+        shortcutStatuses={shortcutStatuses}
+        state={state}
+      />
     );
   }
 
@@ -454,7 +911,10 @@ export function apply(ctx: PluginClientContext) {
         label: () => t("标题"),
         name: "workspace.panels",
       },
-      QuickActionsPanel,
+      QuickActionsPanelWrapper,
     ),
   );
+
+  // Initial state hydration
+  void refreshState();
 }

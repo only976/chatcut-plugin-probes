@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1. 音频波形与时间线批处理 | AutoPod / AutoCut / TimeBolt | [cut-fade-review](plugins/cut-fade-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `assets.readAudio`, `project.update`, `playback.editor` |
 | 2. 审片批注与画布叠层 | Frame.io 面板 | [frame-review](plugins/frame-review) | 中 | 已构建 | `viewer.overlay`, `timeline.ruler.overlay`, `workspace.panels`, `storageDomain`, `playback.editor` |
-| 3. 快捷效率与右键宏 | Excalibur / Quick Menu | [quick-actions](plugins/quick-actions) | 低～中 | 已构建 | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts` |
+| 3. 全局命令台、多步宏与热键效率 | Excalibur / FX Console / Stream Deck | [quick-actions](plugins/quick-actions) | 中～高 | 已构建 (v0.5.0) | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts`, `ctx.sessions`, `ctx.fileActions`, `storageDomain`, `project.update` |
 | 4. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | [mg-composer](plugins/mg-composer) | 中～高 | 已构建 | `ctx.playback.Player`, `ctx.drag`, `ctx.history`, `assets.import`, 原生 MG |
 | 5. 本地素材管理与项目组织 | Watchtower | [watchtower](plugins/watchtower) | 中 | 已构建 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.*` |
 | 6. 分轨多版本一键导出 | Stems Exporter | [stems-export](plugins/stems-export) | 低～中 | 已构建 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
@@ -35,9 +35,9 @@
 * **用户故事**：审片时停在某一帧，直接在播放器画面上点选打标写批注（如“字太小/人物穿帮”），并在时间线标尺上看到所有批注气泡；点气泡秒跳对应帧，改完点“已解决”。
 * **能力范围**：`viewer.overlay`、`timeline.ruler.overlay`、`workspace.panels`、`storageDomain`、`playback.editor`
 
-### 3. `quick-actions` — 选中片段快捷工具箱 & 右键宏
-* **用户故事**：经常需要对选中片段批量执行静音、重置淡变、压低音量 -12dB 当背景音或对齐到播放头等高频动作，希望直接从右键菜单、工具栏或快捷键一键触发。
-* **能力范围**：`editor.header.actions`、`timeline.toolbar.actions`、`ctx.contextMenus`、`contextMenu.icon`、`ctx.selection`、`ctx.shortcuts`、`project.update`、`storageDomain`
+### 3. `quick-actions` — 快捷命令台（Excalibur + FX Console + Stream Deck）
+* **用户故事**：我不想每次调画中画、撑满画布、压低 BGM 或贴合片段都要在面板里翻半天，也不想逐条点按钮；希望按 `⌥Space` 弹出全局浮动命令台，直接输入 `duck -18`、`scale 115` 或宏别名 `pip` 毫秒级执行，支持吸取跨工程属性预设、编排多步原子宏（一次 `Cmd+Z` 撤销）、录自定义快捷键并在 Stream Deck 按钮墙一键触发。
+* **能力范围**：`editor.header.actions`、`timeline.toolbar.actions`、`ctx.contextMenus`、`contextMenu.icon`、`workspace.panels`、`ctx.selection`、`ctx.shortcuts`、`ctx.sessions`、`ctx.fileActions`、`project.update`、`storageDomain`
 
 ### 4. `mg-composer` — MG 字卡模板预览与拖拽库
 * **用户故事**：在面板里浏览标题字卡/角标模板，改文案和配色并用独立原生播放器实时预览动画，满意后直接拖进时间线落成原生可编辑 MG。

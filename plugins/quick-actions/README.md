@@ -1,9 +1,37 @@
-# quick-actions（选中片段快捷工具箱 & 右键宏）
+# quick-actions（快捷命令台 v0.5.0）
 
-- **Pr 参照**：Excalibur / Quick Menu
-- **难度**：低～中
-- **用户故事**：我是高频剪辑师，经常需要对选中的一批片段重复执行静音、重置淡变、压低音量 -12dB 当背景音或对齐到播放头等动作，希望在**右键菜单**、**时间线工具栏**、**顶栏**或按一个**快捷键**就能直接触发。
+- **Pr / AE 参照**：Excalibur（Knights of the Editing Table）+ FX Console（Video Copilot）+ Stream Deck
+- **定位**：不是“几个零散按钮”，而是完整的键盘流剪辑效率中枢——用全局 Spotlight 命令台、跨项目属性预设与多步原子宏，把繁琐的调参数和反复点选压缩到毫秒级。
 - **涉及能力范围**：
-  - **UI Slots**：`editor.header.actions`、`timeline.toolbar.actions`、`contextMenu.icon`、`workspace.panels`
-  - **Client 服务**：`ctx.contextMenus`、`ctx.selection`、`ctx.shortcuts`、`project`、`playback.editor`、`remote`
-  - **Host 服务**：`project.read` / `project.update`、`storageDomain`、`typert`
+  - **UI Slots**：`editor.header.actions`、`timeline.toolbar.actions`、`contextMenu.icon`、`workspace.panels` + `document.body` 全局浮动命令台
+  - **Client 服务**：`ctx.shortcuts`（全局唤起 + 动态自定义热键录制）、`ctx.contextMenus`（动态注入宏与预设）、`ctx.selection`、`ctx.playback.editor`、`ctx.sessions`（AI 上下文派单）、`ctx.fileActions`（配置导出）、`project`、`remote`
+  - **Host 服务**：`project.read` / `project.update`（单事务多步原子写入，支持一次 `⌘Z` 撤销）、`storageDomain`（宏/属性预设/快捷键/常用频率跨工程持久化）、`typert`
+
+## 核心功能
+
+### 1. 全局浮动命令台（默认 `⌥ Space` / 冲突自动回退 `⌘⇧P`，顶栏亦可点开）
+- **毫秒级模糊搜索**：同时匹配中文命令名、英文关键词（`fill` / `duck` / `pip` / `speed`）、拼音首字母（`cmhb`、`ydbj`）、用户宏别名（`pip` / `bgm` / `jump`）与已保存的属性预设名。
+- **Excalibur 风格内联带参执行**：直接在搜索框输入参数即可生效，例如：
+  - `duck -18` → 压低背景音量到 `-18 dB`
+  - `gain +3` / `gain -6` → 在当前音量基础上增减 dB
+  - `scale 115` → 按 115% 跳切推进放大
+  - `pip 32` → 右上角 32% 画中画角标
+  - `speed 1.5` → 1.5 倍速并按比例重算时长
+  - `dur 2.5` → 统一设为 2.5 秒时长
+  - `marker 此处加转场音效` → 在播放头插一条带文字的原生 Marker
+  - `ai 把选中片段加胶片感` → 带选中片段与时间码派单给 ChatCut AI
+- **完整键盘闭环**：`↑/↓` 移动、`↵` 执行并关闭、`⇧↵` 连续执行保持打开、`⌘1..9` 一键直跑前 9 条、`Tab` 切换分类、`⌘D` 收藏、`Esc` 关闭；打开期间自动声明 `data-shortcut-modal` 不误触时间线播放键。
+
+### 2. 30+ 真实原子剪辑命令
+- **画面构图**：`撑满画布 (Fill)`、`完整适应 (Fit)`、`居中`、`重置变换与裁剪`、`百分比跳切放大`、`画中画角标 (PiP)`、`水平/垂直镜像`、`±90°/自定义旋转`、`不透明度`、`圆角`、`清除裁剪`、`画面淡入淡出`。
+- **音频混音**：`压低背景音 (-dB)`、`相对增减 (±dB)`、`恢复 0 dB`（同时清除分贝关键帧包络）、`智能静音/启用切换`、`音频淡入淡出`、`声道平衡 (Pan)`、`所在轨道静音 / 独奏 / 锁定切换`。
+- **时间线与速度**：`起点/尾端对齐播放头`、`消除选中片段间空隙`、`统一设时长 (秒)`、`恒定变速 (0.25x–4x)`、`切换倒放`、`按帧微移`、`跳至选区起止 / 时间线首尾`。
+- **色标、标记与 AI**：支持规范 9 色 Clip Color 与清除、播放头添加原生 Marker、清理普通标记、带选中上下文派单给 ChatCut AI。
+
+### 3. 多步原子宏编排器（内置 5 个高频工作流宏）
+- 单个宏可串联多个原子步骤与参数，在主机侧**同一笔 `project.update` 事务**内一次完成，按一次 `⌘Z` 即可完整撤销整条宏。
+- 内置 5 套开箱即用工作流：`口播画中画入场 (pip)`、`BGM 铺底标准套 (bgm)`、`跳切防呆放大 110% (jump)`、`一键撑满去黑边 (fill)`、`图片 2.5s 紧贴连播 (slide)`。
+
+### 4. FX Console 风格属性预设吸取 & Stream Deck 按钮墙 & 快捷键录制
+- **吸取属性预设**：从当前选中片段提取按画幅比例归一化的变换、圆角/透明度、裁剪、音量、声像、淡变与倍速，跨工程保存并在任何工程的命令台 / Deck / 右键菜单直接一键套用（支持全套 / 仅画面 / 仅音频）。
+- **快捷键录制器**：在面板里直接按下组合键即可给任何宏、预设或原子命令绑键，动态接入宿主 `ctx.shortcuts` 并带冲突检测提示；还支持把最多 2 个高频动作固定到时间线工具栏与导出/导入 JSON 备份。
