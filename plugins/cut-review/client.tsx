@@ -14,6 +14,7 @@ import {
 import {
   canFollowItemAtFrame,
   formatTimelineTimecode,
+  hasStaticCutPositionNote,
   isItemMarkerVisibleInItem,
   itemCoversFrame,
   itemMarkerFrameToTimelineFrame,
@@ -416,6 +417,23 @@ export function apply(ctx: PluginClientContext) {
       });
     }, [timelineId]);
 
+    // Migrate older v0.4 notes that embedded a numeric timeline frame: after
+    // ripple/split edits that number is stale, so switch them to the dynamic
+    // position description once per timeline.
+    const refreshRequestedRef = useRef(false);
+    useEffect(() => {
+      refreshRequestedRef.current = false;
+    }, [timelineId]);
+    useEffect(() => {
+      if (refreshRequestedRef.current) return;
+      const raw = timeline?.markers ?? [];
+      if (!raw.some((marker) => hasStaticCutPositionNote(marker.note))) return;
+      refreshRequestedRef.current = true;
+      void remote.cutReview
+        .refreshNotes({ timelineId })
+        .catch(() => undefined);
+    }, [timelineId, timeline?.markers]);
+
     // A pin belongs to the frame where it was placed; moving the playhead
     // invalidates it so the comment cannot mix two frames.
     useEffect(() => {
@@ -736,10 +754,10 @@ export function apply(ctx: PluginClientContext) {
       lines.push(
         "",
         "执行要求：",
-        "1. 用原生工具查看当前时间线与 markers，定位每条批注对应画面（跟随片段的 marker 会随片段移动/裁剪；如批注在当前片段上不可见，请说明）。",
-        "2. 按每条批注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除 marker。",
-        "3. 每条批注的 marker note 是自描述结构：「【成片审阅·待处理】审阅v3｜对象=成片时间线(timelineId,名称)｜位置=时间线帧f(时间码@fps)｜锚点=跟随片段(itemId,名称) 或 时间点(...)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「#pin=x,y」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【成片审阅·已处理】），其余字段（对象/位置/锚点/标注/标注说明/分类/内容，或旧格式的 #pin 与正文）保持原样，marker 颜色同步改为 green。",
-        "4. 完成后用中文逐条汇报处理结果。",
+        "1. 先用 manage_markers list / preview_timeline 读取当前时间线的最新 markers 与每条批注当前的 startFrame、itemId 后再定位画面；不要沿用任何旧帧号。跟随片段(item)批注挂在片段上，片段移动/裁剪/分割时会自动跟随（分割可能复制出新的 marker id，片段被删除则批注消失）；时间点(timeline)批注会随 ripple 编辑平移或移除。",
+        "2. 按每条批注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除 marker。每次对时间线做了会改变时长的编辑后，重新读一次 markers 确认批注位置/归属是否变化。",
+        "3. 每条批注的 marker note 是自描述结构：「【成片审阅·待处理】审阅v3｜对象=成片时间线(timelineId,名称)｜位置=时间线帧(动态：实际位置以工具当前返回的 startFrame 为准)｜锚点=跟随片段(itemId,名称,...) 或 时间点(时间线绝对帧,...)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「#pin=x,y」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【成片审阅·已处理】），其余字段（对象/位置/锚点/标注/标注说明/分类/内容，或旧格式的 #pin 与正文）保持原样，marker 颜色同步改为 green。",
+        "4. 如果编辑过程中某条待处理批注被宿主随片段/区间删除或移动，请在汇报中说明；完成后用中文逐条汇报处理结果。",
       );
       return lines.join("\n");
     }

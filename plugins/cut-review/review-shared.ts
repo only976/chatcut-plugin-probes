@@ -54,21 +54,21 @@ export function formatCutReviewNote(input: {
   text: string;
 }): string {
   const status = input.resolved ? "已处理" : "待处理";
-  const fps = normalizeFps(input.fps);
-  const frame = Math.max(0, Math.round(input.timelineFrame));
   const parts: string[] = [];
   parts.push(
     `对象=成片时间线(timelineId=${cleanInline(input.timelineId, "未知")},名称=${cleanInline(input.timelineName, "未命名时间线")})`,
   );
   parts.push(
-    `位置=时间线帧${frame}(${formatTimelineTimecode(frame, fps)}@${fps}fps)`,
+    "位置=时间线帧(动态：不写死帧号，实际位置以 manage_markers/preview_timeline 当前返回的 startFrame 为准；时间线被二次剪辑后可能已位移)",
   );
   if (input.anchor === "item") {
     parts.push(
-      `锚点=跟随片段(itemId=${cleanInline(input.itemId, "未知")},名称=${cleanInline(input.itemLabel, "片段")})`,
+      `锚点=跟随片段(itemId=${cleanInline(input.itemId, "未知")},名称=${cleanInline(input.itemLabel, "片段")}；片段移动/裁剪/分割时自动跟随，分割时可能复制到各片段，片段被删除时本批注会一并移除)`,
     );
   } else {
-    parts.push("锚点=时间点(时间线绝对帧，ripple剪辑由宿主自动平移)");
+    parts.push(
+      "锚点=时间点(时间线绝对帧；ripple/空隙编辑时由宿主自动平移，删除区间时可能被修剪或移除)",
+    );
   }
   if (input.box) {
     const b = input.box;
@@ -150,9 +150,9 @@ export function parseCutReviewNote(note: unknown): ParsedCutReviewNote | null {
       if (segment.startsWith("锚点=")) {
         if (segment.includes("跟随片段")) {
           anchor = "item";
-          const im = segment.match(/itemId=([^,)]+)/);
+          const im = segment.match(/itemId=([^,；)]+)/);
           itemId = im?.[1]?.trim() || null;
-          const nm = segment.match(/名称=([^,)]*)/);
+          const nm = segment.match(/名称=([^,；)]*)/);
           itemLabel = nm?.[1]?.trim() || null;
         } else if (segment.includes("时间点")) {
           anchor = "timeline";
@@ -390,4 +390,17 @@ export function isItemMarkerVisibleInItem(
     (sourceIn + Number(item.durationFrames) * usPerFrame * rate) / usPerFrame,
   );
   return markerFrame >= startFrame && markerFrame < endFrame;
+}
+
+export const CUT_DYNAMIC_POSITION_FIELD =
+  "位置=时间线帧(动态：不写死帧号，实际位置以 manage_markers/preview_timeline 当前返回的 startFrame 为准；时间线被二次剪辑后可能已位移)";
+
+/** Old v0.4 notes embedded a numeric timeline frame that goes stale after edits. */
+export function hasStaticCutPositionNote(note: unknown): boolean {
+  return (
+    typeof note === "string" &&
+    note.startsWith("【成片审阅·") &&
+    note.includes("审阅v3｜") &&
+    /位置=时间线帧\d+\s*\(/.test(note)
+  );
 }

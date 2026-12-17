@@ -3,8 +3,10 @@ import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import type { PluginHostContext } from "@chatcut/plugin";
 import {
+  CUT_DYNAMIC_POSITION_FIELD,
   canFollowItemAtFrame,
   formatCutReviewNote,
+  hasStaticCutPositionNote,
   itemMarkerFrameToTimelineFrame,
   normalizeFps,
   readCutReviewMarker,
@@ -280,6 +282,31 @@ export class CutReviewService extends TypertRemoteService {
       markers[index] = { ...current, startFrame } as DraftMarker;
       timeline.markers = markers;
       return { markerId: current.id, startFrame, timelineFrame };
+    });
+  }
+
+  /** One-time migration: strip stale numeric timeline frames from older v0.4 notes. */
+  @Remote async refreshNotes(input: {
+    timelineId: string;
+  }): Promise<{ updated: number }> {
+    return this.mutate((draft) => {
+      const timeline = timelineOf(draft, input.timelineId);
+      const markers = cloneJson(timeline.markers ?? []);
+      let updated = 0;
+      for (let index = 0; index < markers.length; index += 1) {
+        const marker = markers[index]!;
+        if (!hasStaticCutPositionNote(marker.note)) continue;
+        const note = (marker.note ?? "").replace(
+          /位置=时间线帧\d+\s*\([^｜]*\)/,
+          CUT_DYNAMIC_POSITION_FIELD,
+        );
+        if (note !== marker.note) {
+          markers[index] = { ...marker, note };
+          updated += 1;
+        }
+      }
+      if (updated > 0) timeline.markers = markers;
+      return { updated };
     });
   }
 
