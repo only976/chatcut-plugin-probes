@@ -26,6 +26,7 @@ import {
   formatTimecode,
   quickActionsConfigSchema,
   quickActionsStateSchema,
+  resolveTargetItemIds,
   type AtomicCommandId,
   type CommandParams,
   type ExecutionResult,
@@ -189,6 +190,13 @@ export function apply(ctx: PluginClientContext) {
       itemNames.push(assetName || textName || item.type);
     }
 
+    const sameColorCount = itemIds.length
+      ? resolveTargetItemIds(timeline, itemIds, "same-color").length
+      : 0;
+    const sameTypeCount = itemIds.length
+      ? resolveTargetItemIds(timeline, itemIds, "all-same-type").length
+      : 0;
+
     return {
       itemIds,
       itemNames,
@@ -201,6 +209,8 @@ export function apply(ctx: PluginClientContext) {
         audioCount,
         speedCount,
         selectedNames: itemNames,
+        sameColorCount,
+        sameTypeCount,
       },
     };
   }
@@ -601,9 +611,44 @@ export function apply(ctx: PluginClientContext) {
             paletteOpen = false;
             notifyClient();
           }}
-          onExecuteCommand={(id, params) => executeAtomicCommand(id, params)}
-          onExecuteMacro={(macroId) => executeMacro(macroId)}
-          onExecutePreset={(presetId, scope) => executePreset(presetId, scope)}
+          onExecuteCommand={(id, params, targetScope) => {
+            const snap = project!.getSnapshot();
+            const timelineId = snap.state.timelineId;
+            const resolvedIds =
+              targetScope && targetScope !== "selected"
+                ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
+                : undefined;
+            return executeAtomicCommand(
+              id,
+              params,
+              resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
+            );
+          }}
+          onExecuteMacro={(macroId, targetScope) => {
+            const snap = project!.getSnapshot();
+            const timelineId = snap.state.timelineId;
+            const resolvedIds =
+              targetScope && targetScope !== "selected"
+                ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
+                : undefined;
+            return executeMacro(
+              macroId,
+              resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
+            );
+          }}
+          onExecutePreset={(presetId, scope, targetScope) => {
+            const snap = project!.getSnapshot();
+            const timelineId = snap.state.timelineId;
+            const resolvedIds =
+              targetScope && targetScope !== "selected"
+                ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
+                : undefined;
+            return executePreset(
+              presetId,
+              scope,
+              resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
+            );
+          }}
           onToggleFavorite={async (uid) => {
             const favs = new Set(state.config.favorites);
             const raw = uid.replace(/^cmd:/, "");
@@ -872,6 +917,11 @@ export function apply(ctx: PluginClientContext) {
         }}
         onExecuteCommand={(id, params) => executeAtomicCommand(id, params)}
         onExecuteMacro={(id) => executeMacro(id)}
+        onCaptureFrame={async (frame) => {
+          const res = await remote.quickActions.captureFrame({ frame });
+          if (!res.ok) throw res.error;
+          return res.value;
+        }}
         onExportBundle={async () => {
           const res = await remote.quickActions.exportBundle();
           if (!res.ok) throw res.error;

@@ -13,15 +13,20 @@ import {
 } from "react";
 import {
   canFollowItemAtFrame,
+  formatReviewCsv,
+  formatReviewMarkdown,
   formatTimelineTimecode,
   hasStaticCutPositionNote,
   isItemMarkerVisibleInItem,
   itemCoversFrame,
   itemMarkerFrameToTimelineFrame,
   normalizeFps,
+  parseTimecodeBatchImport,
   readCutReviewMarker,
   REVIEW_TAGS,
+  type ReviewArrow,
   type ReviewBox,
+  type ReviewExportItem,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
   type ReviewPin,
@@ -35,6 +40,7 @@ export const inject = [
   "sessions",
   "locale",
   "remote",
+  "fileActions",
 ];
 
 type TimelineItem = ReviewMarkerItem & {
@@ -58,15 +64,18 @@ type CutReviewItem = {
   text: string;
   anchor: "item" | "timeline";
   frame: number;
+  durationFrames: number;
   hidden: boolean;
   itemLabel: string;
   pin: ReviewPin | null;
   box: ReviewBox | null;
+  arrow: ReviewArrow | null;
   category: string | null;
 };
 
 type CutPendingPin = ReviewPin & { frame: number };
 type CutPendingBox = ReviewBox & { frame: number };
+type CutPendingArrow = ReviewArrow & { frame: number };
 
 type CutStoreState = {
   selectedId: string | null;
@@ -74,6 +83,8 @@ type CutStoreState = {
   pendingPin: CutPendingPin | null;
   boxMode: boolean;
   pendingBox: CutPendingBox | null;
+  arrowMode: boolean;
+  pendingArrow: CutPendingArrow | null;
 };
 
 function timelineOf(
@@ -135,10 +146,12 @@ function readCutItems(
           0,
           Math.round(itemMarkerFrameToTimelineFrame(item, rawFrame, fps)),
         ),
+        durationFrames: view.durationFrames,
         hidden: !isItemMarkerVisibleInItem(item, rawFrame, fps),
         itemLabel: asset?.name || item.type || "片段",
         pin: view.pin,
         box: view.box,
+        arrow: view.arrow,
         category: view.category,
       });
     } else if (target.kind === "timeline") {
@@ -149,10 +162,12 @@ function readCutItems(
         text: view.text,
         anchor: "timeline",
         frame: Math.max(0, Math.round(rawFrame)),
+        durationFrames: view.durationFrames,
         hidden: false,
         itemLabel: "",
         pin: view.pin,
         box: view.box,
+        arrow: view.arrow,
         category: view.category,
       });
     }
@@ -249,7 +264,7 @@ const CUT_REVIEW_CSS = `
 `;
 
 export function apply(ctx: PluginClientContext) {
-  const { locale, playback, project, remote, selection, sessions, slots } = ctx;
+  const { locale, playback, project, remote, selection, sessions, slots, fileActions } = ctx;
   if (!project || !slots || !playback || !selection || !sessions || !locale)
     return;
 
@@ -290,6 +305,15 @@ export function apply(ctx: PluginClientContext) {
     重画框: "重画框",
     画框提示: "在画面上按住拖拽画框",
     已框选区域: "已框选区域 · 写意见后提交",
+    在画面上画箭头: "画箭头",
+    已画箭头: "已画箭头",
+    重画箭头: "重画箭头",
+    箭头提示: "在画面上按住拖拽画箭头指向问题区域",
+    已画箭头区域: "已画箭头 · 写意见后提交",
+    编辑: "编辑",
+    保存: "保存",
+    导入意见: "导入意见",
+    导出审片单: "导出",
     分类: "分类",
     整条素材: "整条素材",
     含位置: "含位置",
@@ -329,6 +353,8 @@ export function apply(ctx: PluginClientContext) {
     pendingPin: null,
     boxMode: false,
     pendingBox: null,
+    arrowMode: false,
+    pendingArrow: null,
   };
   const storeListeners = new Set<() => void>();
   const subscribeStore = (listener: () => void) => {
@@ -383,6 +409,16 @@ export function apply(ctx: PluginClientContext) {
     const [aiOpen, setAiOpen] = useState(false);
     const [aiChatId, setAiChatId] = useState("");
     const [aiBusy, setAiBusy] = useState(false);
+    const [rangeInFrame, setRangeInFrame] = useState<number | null>(null);
+    const [rangeOutFrame, setRangeOutFrame] = useState<number | null>(null);
+    const [autoResumePlay, setAutoResumePlay] = useState(true);
+    const wasPlayingOnFocusRef = useRef(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editText, setEditText] = useState("");
+    const [editCategory, setEditCategory] = useState("");
+    const [importOpen, setImportOpen] = useState(false);
+    const [importText, setImportText] = useState("");
+    const [exportOpen, setExportOpen] = useState(false);
 
     useEffect(() => {
       if (aiChatId) return;
@@ -414,7 +450,12 @@ export function apply(ctx: PluginClientContext) {
         pendingPin: null,
         boxMode: false,
         pendingBox: null,
+        arrowMode: false,
+        pendingArrow: null,
       });
+      setRangeInFrame(null);
+      setRangeOutFrame(null);
+      setEditingId(null);
     }, [timelineId]);
 
     // Migrate older v0.4 notes that embedded a numeric timeline frame: after
@@ -443,10 +484,13 @@ export function apply(ctx: PluginClientContext) {
       if (cut.pendingBox && cut.pendingBox.frame !== playFrame) {
         setStore({ pendingBox: null });
       }
-    }, [playFrame, cut.pendingPin?.frame, cut.pendingBox?.frame]);
+      if (cut.pendingArrow && cut.pendingArrow.frame !== playFrame) {
+        setStore({ pendingArrow: null });
+      }
+    }, [playFrame, cut.pendingPin?.frame, cut.pendingBox?.frame, cut.pendingArrow?.frame]);
 
     useEffect(() => {
-      if (cut.pendingPin || cut.pendingBox) {
+      if (cut.pendingPin || cut.pendingBox || cut.pendingArrow) {
         setTimeout(() => composerRef.current?.focus(), 0);
       }
     }, [
@@ -458,6 +502,11 @@ export function apply(ctx: PluginClientContext) {
       cut.pendingBox?.y,
       cut.pendingBox?.w,
       cut.pendingBox?.h,
+      cut.pendingArrow?.frame,
+      cut.pendingArrow?.x1,
+      cut.pendingArrow?.y1,
+      cut.pendingArrow?.x2,
+      cut.pendingArrow?.y2,
     ]);
 
     const items = readCutItems(snap, timelineId, fps);
@@ -584,7 +633,14 @@ export function apply(ctx: PluginClientContext) {
         return;
       }
       if (editorSnap.playing) void playback!.editor.pause();
-      setStore({ pinMode: true, pendingPin: null, boxMode: false, pendingBox: null });
+      setStore({
+        pinMode: true,
+        pendingPin: null,
+        boxMode: false,
+        pendingBox: null,
+        arrowMode: false,
+        pendingArrow: null,
+      });
       setStatus(null);
       setError(null);
     }
@@ -595,10 +651,44 @@ export function apply(ctx: PluginClientContext) {
         return;
       }
       if (editorSnap.playing) void playback!.editor.pause();
-      setStore({ boxMode: true, pendingBox: null, pinMode: false, pendingPin: null });
+      setStore({
+        boxMode: true,
+        pendingBox: null,
+        pinMode: false,
+        pendingPin: null,
+        arrowMode: false,
+        pendingArrow: null,
+      });
       setStatus(null);
       setError(null);
     }
+
+    function toggleArrowMode() {
+      if (cut.arrowMode || cut.pendingArrow) {
+        setStore({ arrowMode: false, pendingArrow: null });
+        return;
+      }
+      if (editorSnap.playing) void playback!.editor.pause();
+      setStore({
+        arrowMode: true,
+        pendingArrow: null,
+        pinMode: false,
+        pendingPin: null,
+        boxMode: false,
+        pendingBox: null,
+      });
+      setStatus(null);
+      setError(null);
+    }
+
+    const effectiveRange = (() => {
+      if (rangeInFrame === null && rangeOutFrame === null) return null;
+      const start = rangeInFrame ?? playFrame;
+      const end = rangeOutFrame ?? playFrame;
+      const lo = Math.min(start, end);
+      const hi = Math.max(start, end);
+      return { startFrame: lo, durationFrames: Math.max(0, hi - lo) };
+    })();
 
     async function handleAdd() {
       const trimmed = text.trim();
@@ -606,23 +696,35 @@ export function apply(ctx: PluginClientContext) {
       setBusy("add");
       setError(null);
       setStatus(null);
+      const startFrame = effectiveRange ? effectiveRange.startFrame : playFrame;
+      const durFrames = effectiveRange ? effectiveRange.durationFrames : 0;
       try {
         const res = await remote.cutReview.create({
           timelineId,
-          frame: playFrame,
+          frame: startFrame,
+          durationFrames: durFrames,
           text: trimmed,
           anchor,
           itemId: anchor === "item" ? (follow?.itemId ?? null) : null,
           pin:
-            cut.pendingBox || !cut.pendingPin
+            cut.pendingBox || cut.pendingArrow || !cut.pendingPin
               ? null
               : { x: cut.pendingPin.x, y: cut.pendingPin.y },
-          box: cut.pendingBox
+          box:
+            cut.pendingArrow || !cut.pendingBox
+              ? null
+              : {
+                  x: cut.pendingBox.x,
+                  y: cut.pendingBox.y,
+                  w: cut.pendingBox.w,
+                  h: cut.pendingBox.h,
+                },
+          arrow: cut.pendingArrow
             ? {
-                x: cut.pendingBox.x,
-                y: cut.pendingBox.y,
-                w: cut.pendingBox.w,
-                h: cut.pendingBox.h,
+                x1: cut.pendingArrow.x1,
+                y1: cut.pendingArrow.y1,
+                x2: cut.pendingArrow.x2,
+                y2: cut.pendingArrow.y2,
               }
             : null,
           category: category || null,
@@ -633,11 +735,15 @@ export function apply(ctx: PluginClientContext) {
         }
         setText("");
         setCategory("");
+        setRangeInFrame(null);
+        setRangeOutFrame(null);
         setStore({
           pendingPin: null,
           pinMode: false,
           pendingBox: null,
           boxMode: false,
+          pendingArrow: null,
+          arrowMode: false,
           selectedId: res.value.markerId,
         });
         setStatus(
@@ -647,10 +753,148 @@ export function apply(ctx: PluginClientContext) {
               ? t("回退时间点")
               : t("已添加时间点"),
         );
+        if (autoResumePlay && wasPlayingOnFocusRef.current) {
+          wasPlayingOnFocusRef.current = false;
+          void playback!.editor.play();
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(null);
+      }
+    }
+
+    async function handleSaveEdit(item: CutReviewItem) {
+      const trimmed = editText.trim();
+      if (!trimmed || busy) return;
+      setBusy(item.markerId);
+      setError(null);
+      setStatus(null);
+      try {
+        const res = await remote.cutReview.updateNote({
+          timelineId: item.timelineId,
+          markerId: item.markerId,
+          text: trimmed,
+          category: editCategory || null,
+        });
+        if (!res.ok) setError(res.error.message);
+        else {
+          setEditingId(null);
+          setStatus("批注已保存");
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(null);
+      }
+    }
+
+    async function handleBatchImport() {
+      const parsed = parseTimecodeBatchImport(importText, fps);
+      if (parsed.length === 0 || busy) return;
+      setBusy("import");
+      setError(null);
+      setStatus(null);
+      try {
+        const res = await remote.cutReview.batchImport({
+          timelineId,
+          items: parsed.map((p) => ({
+            startFrame: p.startFrame,
+            durationFrames: p.durationFrames,
+            text: p.text,
+            category: p.category,
+          })),
+        });
+        if (!res.ok) {
+          setError(res.error.message);
+          return;
+        }
+        setImportOpen(false);
+        setImportText("");
+        setStatus(`已批量导入 ${res.value.added} 条审片意见`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(null);
+      }
+    }
+
+    function buildExportRows(): ReviewExportItem[] {
+      return items.map((item, idx) => ({
+        index: idx + 1,
+        resolved: item.resolved,
+        timecode: formatTimelineTimecode(item.frame, fps),
+        rangeEndTimecode:
+          item.durationFrames > 0
+            ? formatTimelineTimecode(item.frame + item.durationFrames, fps)
+            : undefined,
+        frame: item.frame,
+        durationFrames: item.durationFrames,
+        anchorLabel:
+          item.anchor === "item"
+            ? `跟随片段(${item.itemLabel || "片段"})`
+            : "时间点",
+        category: item.category,
+        shapeLabel: item.arrow
+          ? `箭头(${Math.round(item.arrow.x1 * 100)}%,${Math.round(item.arrow.y1 * 100)}%→${Math.round(item.arrow.x2 * 100)}%,${Math.round(item.arrow.y2 * 100)}%)`
+          : item.box
+            ? `矩形框(${Math.round(item.box.x * 100)}%,${Math.round(item.box.y * 100)}%)`
+            : item.pin
+              ? `点(${Math.round(item.pin.x * 100)}%,${Math.round(item.pin.y * 100)}%)`
+              : "",
+        text: item.text,
+      }));
+    }
+
+    async function copyExport(format: "md" | "csv") {
+      const meta = {
+        title: `成片审阅清单 · ${timeline?.name || "未命名时间线"}`,
+        subtitle: `${fps}fps`,
+      };
+      const content =
+        format === "md"
+          ? formatReviewMarkdown(buildExportRows(), meta)
+          : formatReviewCsv(buildExportRows(), meta);
+      try {
+        await navigator.clipboard.writeText(content);
+        setStatus(format === "md" ? "已复制 Markdown 审片单" : "已复制 CSV 表格内容");
+        setExportOpen(false);
+      } catch {
+        setError("剪贴板复制失败");
+      }
+    }
+
+    async function saveExportFile(format: "md" | "csv") {
+      if (!fileActions) {
+        await copyExport(format);
+        return;
+      }
+      const meta = {
+        title: `成片审阅清单 · ${timeline?.name || "未命名时间线"}`,
+        subtitle: `${fps}fps`,
+      };
+      const content =
+        format === "md"
+          ? formatReviewMarkdown(buildExportRows(), meta)
+          : formatReviewCsv(buildExportRows(), meta);
+      const ext = format === "md" ? "md" : "csv";
+      const res = await fileActions.save(
+        {
+          name: `cut-review-${timeline?.name || "timeline"}.${ext}`,
+          mediaType: format === "md" ? "text/markdown" : "text/csv",
+          read: async () =>
+            new Blob([content], {
+              type:
+                format === "md"
+                  ? "text/markdown;charset=utf-8"
+                  : "text/csv;charset=utf-8",
+            }),
+        },
+        "saveAs",
+      );
+      if (res.status === "saved") {
+        setStatus(`已导出 ${ext.toUpperCase()} 文件`);
+        setExportOpen(false);
       }
     }
 
@@ -733,8 +977,15 @@ export function apply(ctx: PluginClientContext) {
           parts.push("[时间点]");
         }
         parts.push(
-          `时间线 ${formatTimelineTimecode(item.frame, fps)}（第 ${item.frame} 帧）`,
+          item.durationFrames > 0
+            ? `时间线 ${formatTimelineTimecode(item.frame, fps)} - ${formatTimelineTimecode(item.frame + item.durationFrames, fps)}（第 ${item.frame} 帧起，共 ${item.durationFrames} 帧）`
+            : `时间线 ${formatTimelineTimecode(item.frame, fps)}（第 ${item.frame} 帧）`,
         );
+        if (item.arrow) {
+          parts.push(
+            `画面箭头 arrow=(x1=${item.arrow.x1.toFixed(2)}, y1=${item.arrow.y1.toFixed(2)} -> x2=${item.arrow.x2.toFixed(2)}, y2=${item.arrow.y2.toFixed(2)})（定义：整帧归一化坐标 0~1，从起点(x1,y1)指向问题目标(x2,y2)）`,
+          );
+        }
         if (item.pin) {
           parts.push(
             `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})（定义：x/y 为画面整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1）`,
@@ -821,6 +1072,29 @@ export function apply(ctx: PluginClientContext) {
           <span className="cr-count is-done">
             {t("已处理")} {counts.resolved}/{counts.all}
           </span>
+          <button
+            className={`cr-btn ${importOpen ? "is-active" : ""}`}
+            onClick={() => {
+              setImportOpen((p) => !p);
+              setExportOpen(false);
+            }}
+            title="粘贴时间码批注一键导入"
+            type="button"
+          >
+            {t("导入意见")}
+          </button>
+          <button
+            className={`cr-btn ${exportOpen ? "is-active" : ""}`}
+            disabled={items.length === 0}
+            onClick={() => {
+              setExportOpen((p) => !p);
+              setImportOpen(false);
+            }}
+            title="导出 Markdown / CSV 审片清单"
+            type="button"
+          >
+            {t("导出审片单")}
+          </button>
           <button
             className={`cr-btn ${aiOpen ? "is-active" : ""}`}
             disabled={counts.open === 0 || aiBusy}
@@ -924,6 +1198,27 @@ export function apply(ctx: PluginClientContext) {
             style={{ left: `${mapPercent}%` }}
           />
           {items.map((item) => {
+            if (item.durationFrames <= 0) return null;
+            const leftPct = Math.max(0, Math.min(100, (item.frame / Math.max(1, durationFrames - 1)) * 100));
+            const widthPct = Math.max(0.8, Math.min(100 - leftPct, (item.durationFrames / Math.max(1, durationFrames - 1)) * 100));
+            return (
+              <div
+                key={`${item.markerId}:range`}
+                style={{
+                  position: "absolute",
+                  left: `${leftPct}%`,
+                  width: `${widthPct}%`,
+                  top: 8,
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor: item.resolved ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)",
+                  pointerEvents: "none",
+                  zIndex: 3,
+                }}
+              />
+            );
+          })}
+          {items.map((item) => {
             const active = cut.selectedId === item.markerId;
             return (
               <button
@@ -983,6 +1278,12 @@ export function apply(ctx: PluginClientContext) {
         </div>
         <textarea
           className="cr-input"
+          onFocus={() => {
+            if (editorSnap.playing) {
+              wasPlayingOnFocusRef.current = true;
+              void playback!.editor.pause();
+            }
+          }}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (
@@ -1018,6 +1319,43 @@ export function apply(ctx: PluginClientContext) {
               ? `▭ ${t("已画框")} · ${t("重画框")}`
               : `▭ ${t("在画面上画框")}`}
           </button>
+          <button
+            className={`cr-btn ${cut.arrowMode || cut.pendingArrow ? "is-active" : ""}`}
+            onClick={toggleArrowMode}
+            type="button"
+          >
+            {cut.pendingArrow
+              ? `↗ ${t("已画箭头")} · ${t("重画箭头")}`
+              : `↗ ${t("在画面上画箭头")}`}
+          </button>
+          <button
+            className={`cr-btn ${rangeInFrame !== null ? "is-active" : ""}`}
+            onClick={() => setRangeInFrame(playFrame)}
+            title="把当前播放头设为区间入点"
+            type="button"
+          >
+            {rangeInFrame !== null ? `入 ${formatTimelineTimecode(rangeInFrame, fps)}` : "设入点"}
+          </button>
+          <button
+            className={`cr-btn ${rangeOutFrame !== null ? "is-active" : ""}`}
+            onClick={() => setRangeOutFrame(playFrame)}
+            title="把当前播放头设为区间出点"
+            type="button"
+          >
+            {rangeOutFrame !== null ? `出 ${formatTimelineTimecode(rangeOutFrame, fps)}` : "设出点"}
+          </button>
+          {(rangeInFrame !== null || rangeOutFrame !== null) ? (
+            <button
+              className="cr-btn is-ghost"
+              onClick={() => {
+                setRangeInFrame(null);
+                setRangeOutFrame(null);
+              }}
+              type="button"
+            >
+              清除区间
+            </button>
+          ) : null}
           <select
             aria-label={t("分类")}
             className="cr-select"
@@ -1038,12 +1376,26 @@ export function apply(ctx: PluginClientContext) {
               ? t("点击画面选择位置")
               : cut.boxMode
                 ? t("画框提示")
-                : cut.pendingPin
-                  ? `${t("已标画面位置")} · ${formatTimelineTimecode(cut.pendingPin.frame, fps)}`
-                  : cut.pendingBox
-                    ? t("已框选区域")
-                    : t("当前时间线")}
+                : cut.arrowMode
+                  ? t("箭头提示")
+                  : effectiveRange && effectiveRange.durationFrames > 0
+                    ? `区间 ${formatTimelineTimecode(effectiveRange.startFrame, fps)} - ${formatTimelineTimecode(effectiveRange.startFrame + effectiveRange.durationFrames, fps)} (${effectiveRange.durationFrames}帧)`
+                    : cut.pendingArrow
+                      ? t("已画箭头区域")
+                      : cut.pendingPin
+                        ? `${t("已标画面位置")} · ${formatTimelineTimecode(cut.pendingPin.frame, fps)}`
+                        : cut.pendingBox
+                          ? t("已框选区域")
+                          : t("当前时间线")}
           </span>
+          <label className="flex cursor-pointer items-center gap-1 text-[10px]" style={{ color: "var(--text-tertiary)" }}>
+            <input
+              checked={autoResumePlay}
+              onChange={(e) => setAutoResumePlay(e.target.checked)}
+              type="checkbox"
+            />
+            提交后继续播放
+          </label>
           <button
             className="cr-btn is-primary"
             disabled={Boolean(busy) || !text.trim()}
@@ -1130,10 +1482,17 @@ export function apply(ctx: PluginClientContext) {
                   {item.category ? (
                     <span className="cr-chip">{item.category}</span>
                   ) : null}
-                  {item.box ? (
+                  {item.arrow ? (
+                    <span className="cr-chip">↗ {t("已画箭头")}</span>
+                  ) : item.box ? (
                     <span className="cr-chip">▭ {t("已画框")}</span>
                   ) : item.pin ? (
                     <span className="cr-chip">◎ {t("已标位置")}</span>
+                  ) : null}
+                  {item.durationFrames > 0 ? (
+                    <span className="cr-chip">
+                      ⏱ {formatTimelineTimecode(item.frame, fps)}–{formatTimelineTimecode(item.frame + item.durationFrames, fps)}
+                    </span>
                   ) : null}
                   <span className="cr-chip is-anchor">
                     {item.anchor === "item"
@@ -1146,12 +1505,52 @@ export function apply(ctx: PluginClientContext) {
                     ● {item.resolved ? t("已处理") : t("待处理")}
                   </span>
                 </div>
-                <div className="cr-note-text">
-                  {item.text || t("空内容")}
-                </div>
+                {editingId === item.markerId ? (
+                  <div className="flex flex-col gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <textarea
+                      className="cr-input"
+                      onChange={(e) => setEditText(e.target.value)}
+                      rows={2}
+                      value={editText}
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        className="cr-select"
+                        onChange={(e) => setEditCategory(e.target.value)}
+                        value={editCategory}
+                      >
+                        <option value="">{t("分类")}…</option>
+                        {REVIEW_TAGS.map((tag) => (
+                          <option key={tag} value={tag}>{tag}</option>
+                        ))}
+                      </select>
+                      <button
+                        className="cr-btn is-primary"
+                        disabled={Boolean(busy) || !editText.trim()}
+                        onClick={() => void handleSaveEdit(item)}
+                        type="button"
+                      >
+                        {t("保存")}
+                      </button>
+                      <button
+                        className="cr-btn is-ghost"
+                        onClick={() => setEditingId(null)}
+                        type="button"
+                      >
+                        {t("取消")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="cr-note-text">
+                    {item.text || t("空内容")}
+                  </div>
+                )}
                 <div className="cr-note-meta">
-                  {formatTimelineTimecode(item.frame, fps)} · {t("第几帧")}{" "}
-                  {item.frame} {t("帧")}
+                  {formatTimelineTimecode(item.frame, fps)}
+                  {item.durationFrames > 0
+                    ? ` – ${formatTimelineTimecode(item.frame + item.durationFrames, fps)} (${item.durationFrames}帧)`
+                    : ` · ${t("第几帧")} ${item.frame} ${t("帧")}`}
                   {item.hidden ? ` · ${t("当前裁剪后不可见")}` : ""}
                 </div>
                 <div className="cr-note-actions">
@@ -1165,6 +1564,19 @@ export function apply(ctx: PluginClientContext) {
                     type="button"
                   >
                     {t("跳转")}
+                  </button>
+                  <button
+                    className="cr-btn"
+                    disabled={Boolean(busy)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setEditingId(item.markerId);
+                      setEditText(item.text);
+                      setEditCategory(item.category ?? "");
+                    }}
+                    type="button"
+                  >
+                    {t("编辑")}
                   </button>
                   <button
                     className="cr-btn"
@@ -1214,6 +1626,48 @@ export function apply(ctx: PluginClientContext) {
         <style>{CUT_REVIEW_CSS}</style>
         {alert}
         {topbar}
+        {importOpen ? (
+          <div className="cr-aibar" style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+              <strong style={{ fontSize: 11 }}>粘贴时间码批注（支持 MM:SS / HH:MM:SS / 区间如 00:12-00:18 [分类] 内容）</strong>
+              <button className="cr-btn is-ghost" onClick={() => setImportOpen(false)} type="button">关闭</button>
+            </div>
+            <textarea
+              className="cr-input"
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={"示例：\n00:12 [画面] 右上角 Logo 稍微偏暗\n00:25-00:31 [字幕] 这一段字幕节奏偏快"}
+              rows={3}
+              value={importText}
+            />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
+                已识别 {parseTimecodeBatchImport(importText, fps).length} 条有效意见
+              </span>
+              <button
+                className="cr-btn is-primary"
+                disabled={Boolean(busy) || parseTimecodeBatchImport(importText, fps).length === 0}
+                onClick={() => void handleBatchImport()}
+                type="button"
+              >
+                批量导入到时间线
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {exportOpen ? (
+          <div className="cr-aibar">
+            <span className="cr-aibar-text">导出当前时间线 {items.length} 条审片单：</span>
+            <button className="cr-btn" onClick={() => void copyExport("md")} type="button">复制 Markdown</button>
+            <button className="cr-btn" onClick={() => void copyExport("csv")} type="button">复制 CSV</button>
+            {fileActions ? (
+              <>
+                <button className="cr-btn is-primary" onClick={() => void saveExportFile("md")} type="button">保存 .md</button>
+                <button className="cr-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">保存 .csv</button>
+              </>
+            ) : null}
+            <button className="cr-btn is-ghost" onClick={() => setExportOpen(false)} type="button">取消</button>
+          </div>
+        ) : null}
         {aiBar}
         {reviewMap}
         {wide ? (
@@ -1251,6 +1705,8 @@ export function apply(ctx: PluginClientContext) {
     const cut = useSyncExternalStore(subscribeStore, getStore);
     const [boxDraft, setBoxDraft] = useState<ReviewBox | null>(null);
     const boxDragRef = useRef<{ sx: number; sy: number } | null>(null);
+    const [arrowDraft, setArrowDraft] = useState<ReviewArrow | null>(null);
+    const arrowDragRef = useRef<{ sx: number; sy: number } | null>(null);
     const timelineId = snap.state.timelineId;
     const fps = normalizeFps(snap.frameRate);
     const items = readCutItems(snap, timelineId, fps);
@@ -1259,13 +1715,21 @@ export function apply(ctx: PluginClientContext) {
 
     const frame = Math.round(Number(props.frame) || 0);
     const overlays = items.filter(
-      (item) => (item.pin || item.box) && !item.hidden && item.frame === frame,
+      (item) =>
+        (item.pin || item.box || item.arrow) &&
+        !item.hidden &&
+        frame >= item.frame &&
+        frame <= item.frame + item.durationFrames,
     );
     const pendingPin =
       cut.pendingPin && cut.pendingPin.frame === frame ? cut.pendingPin : null;
     const pendingBox =
       cut.pendingBox && cut.pendingBox.frame === frame ? cut.pendingBox : null;
-    const u = Math.max(0.4, (Number(props.width) || 1920) / 1920);
+    const pendingArrow =
+      cut.pendingArrow && cut.pendingArrow.frame === frame ? cut.pendingArrow : null;
+    const vw = Math.max(100, Number(props.width) || 1920);
+    const vh = Math.max(100, Number(props.height) || 1080);
+    const u = Math.max(0.4, vw / 1920);
     const pinSize = 34 * u;
     const pinFont = 16 * u;
     const shapeColor = (resolved: boolean) =>
@@ -1276,11 +1740,83 @@ export function apply(ctx: PluginClientContext) {
       overlays.length === 0 &&
       !pendingPin &&
       !pendingBox &&
+      !pendingArrow &&
       !cut.pinMode &&
       !cut.boxMode &&
-      !boxDraft
+      !cut.arrowMode &&
+      !boxDraft &&
+      !arrowDraft
     ) {
       return null;
+    }
+
+    function renderArrowSvg(
+      a: ReviewArrow,
+      color: string,
+      dashed: boolean,
+      key: string,
+      badgeNum?: number,
+      active?: boolean,
+      onClick?: () => void,
+    ) {
+      const x1 = a.x1 * vw;
+      const y1 = a.y1 * vh;
+      const x2 = a.x2 * vw;
+      const y2 = a.y2 * vh;
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const headLen = 22 * u;
+      const p1x = x2 - headLen * Math.cos(angle - Math.PI / 6);
+      const p1y = y2 - headLen * Math.sin(angle - Math.PI / 6);
+      const p2x = x2 - headLen * Math.cos(angle + Math.PI / 6);
+      const p2y = y2 - headLen * Math.sin(angle + Math.PI / 6);
+      const shaftEndX = x2 - headLen * 0.72 * Math.cos(angle);
+      const shaftEndY = y2 - headLen * 0.72 * Math.sin(angle);
+      return (
+        <g
+          key={key}
+          onClick={onClick ? (e) => { e.stopPropagation(); onClick(); } : undefined}
+          style={{ pointerEvents: onClick ? "auto" : "none", cursor: onClick ? "pointer" : "default" }}
+        >
+          {active ? (
+            <line
+              stroke="rgba(59,130,246,0.5)"
+              strokeLinecap="round"
+              strokeWidth={11 * u}
+              x1={x1}
+              x2={shaftEndX}
+              y1={y1}
+              y2={shaftEndY}
+            />
+          ) : null}
+          <line
+            stroke={color}
+            strokeDasharray={dashed ? `${8 * u} ${6 * u}` : undefined}
+            strokeLinecap="round"
+            strokeWidth={4.5 * u}
+            x1={x1}
+            x2={shaftEndX}
+            y1={y1}
+            y2={shaftEndY}
+          />
+          <polygon fill={color} points={`${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`} />
+          {badgeNum !== undefined ? (
+            <g>
+              <circle cx={x1} cy={y1} fill={color} r={13 * u} stroke="#ffffff" strokeWidth={2 * u} />
+              <text
+                dominantBaseline="central"
+                fill="#111111"
+                fontSize={13 * u}
+                fontWeight="800"
+                textAnchor="middle"
+                x={x1}
+                y={y1}
+              >
+                {badgeNum}
+              </text>
+            </g>
+          ) : null}
+        </g>
+      );
     }
 
     return (
@@ -1293,6 +1829,7 @@ export function apply(ctx: PluginClientContext) {
         }}
       >
         {overlays.map((item) => {
+          if (item.arrow) return null;
           const active = cut.selectedId === item.markerId;
           const num = noteNumber.get(item.markerId);
           const color = shapeColor(item.resolved);
@@ -1462,6 +1999,8 @@ export function apply(ctx: PluginClientContext) {
                 pinMode: false,
                 pendingBox: null,
                 boxMode: false,
+                pendingArrow: null,
+                arrowMode: false,
               });
             }}
             style={{
@@ -1531,6 +2070,8 @@ export function apply(ctx: PluginClientContext) {
                 boxMode: false,
                 pendingPin: null,
                 pinMode: false,
+                pendingArrow: null,
+                arrowMode: false,
               });
             }}
             style={{
@@ -1544,7 +2085,105 @@ export function apply(ctx: PluginClientContext) {
             title={t("画框提示")}
           />
         )}
-        {(cut.pinMode || cut.boxMode) && (
+        {(overlays.some((item) => Boolean(item.arrow)) || pendingArrow || arrowDraft) ? (
+          <svg
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              pointerEvents: "none",
+              zIndex: 6,
+            }}
+            viewBox={`0 0 ${vw} ${vh}`}
+          >
+            {overlays.map((item) =>
+              item.arrow
+                ? renderArrowSvg(
+                    item.arrow,
+                    shapeColor(item.resolved),
+                    false,
+                    item.markerId,
+                    noteNumber.get(item.markerId),
+                    cut.selectedId === item.markerId,
+                    () => setStore({ selectedId: item.markerId }),
+                  )
+                : null,
+            )}
+            {(pendingArrow || arrowDraft)
+              ? renderArrowSvg(
+                  pendingArrow ?? arrowDraft!,
+                  "#3b82f6",
+                  Boolean(arrowDraft),
+                  "pending-arrow",
+                )
+              : null}
+          </svg>
+        ) : null}
+        {cut.arrowMode && (
+          <div
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const sx = clamp01((event.clientX - rect.left) / rect.width);
+              const sy = clamp01((event.clientY - rect.top) / rect.height);
+              arrowDragRef.current = { sx, sy };
+              setArrowDraft({ x1: sx, y1: sy, x2: sx, y2: sy });
+            }}
+            onPointerMove={(event) => {
+              const drag = arrowDragRef.current;
+              if (!drag) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const ex = clamp01((event.clientX - rect.left) / rect.width);
+              const ey = clamp01((event.clientY - rect.top) / rect.height);
+              setArrowDraft({ x1: drag.sx, y1: drag.sy, x2: ex, y2: ey });
+            }}
+            onPointerUp={(event) => {
+              const drag = arrowDragRef.current;
+              if (!drag) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+              arrowDragRef.current = null;
+              setArrowDraft(null);
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const ex = clamp01((event.clientX - rect.left) / rect.width);
+              const ey = clamp01((event.clientY - rect.top) / rect.height);
+              if (Math.hypot(ex - drag.sx, ey - drag.sy) < 0.02) {
+                setStore({ arrowMode: false, pendingArrow: null });
+                return;
+              }
+              setStore({
+                pendingArrow: {
+                  x1: Math.round(drag.sx * 1000) / 1000,
+                  y1: Math.round(drag.sy * 1000) / 1000,
+                  x2: Math.round(ex * 1000) / 1000,
+                  y2: Math.round(ey * 1000) / 1000,
+                  frame,
+                },
+                arrowMode: false,
+                pendingPin: null,
+                pinMode: false,
+                pendingBox: null,
+                boxMode: false,
+              });
+            }}
+            style={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "auto",
+              cursor: "crosshair",
+              zIndex: 10,
+              touchAction: "none",
+            }}
+            title={t("箭头提示")}
+          />
+        )}
+        {(cut.pinMode || cut.boxMode || cut.arrowMode) && (
           <div
             style={{
               position: "absolute",
@@ -1561,7 +2200,11 @@ export function apply(ctx: PluginClientContext) {
               whiteSpace: "nowrap",
             }}
           >
-            {cut.pinMode ? t("点击画面选择位置") : t("画框提示")}
+            {cut.pinMode
+              ? t("点击画面选择位置")
+              : cut.arrowMode
+                ? t("箭头提示")
+                : t("画框提示")}
           </div>
         )}
       </div>

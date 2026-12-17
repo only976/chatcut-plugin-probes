@@ -10,6 +10,7 @@ import {
   itemMarkerFrameToTimelineFrame,
   normalizeFps,
   readCutReviewMarker,
+  rewriteCutReviewNoteContent,
   rewriteReviewNoteStatus,
   sanitizeTag,
   timelineFrameToItemMarkerFrame,
@@ -116,22 +117,29 @@ export class CutReviewService extends TypertRemoteService {
   @Remote async create(input: {
     timelineId: string;
     frame: number;
+    durationFrames?: number;
     text: string;
     anchor: "item" | "timeline";
     itemId?: string | null;
     pin?: { x: number; y: number } | null;
     box?: { x: number; y: number; w: number; h: number } | null;
+    arrow?: { x1: number; y1: number; x2: number; y2: number } | null;
     category?: string | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
     anchorKind: "item" | "timeline";
     startFrame: number;
+    durationFrames: number;
     hasPin: boolean;
     hasBox: boolean;
+    hasArrow: boolean;
   }> {
     const text = assertText(input.text);
     const frame = assertFrame(input.frame, "播放头帧位置");
+    const durationFrames = Number.isFinite(Number(input.durationFrames))
+      ? Math.max(0, Math.round(Number(input.durationFrames)))
+      : 0;
     const clamp = (v: number) => Math.max(0, Math.min(1, v));
     const pin =
       input.pin &&
@@ -152,6 +160,18 @@ export class CutReviewService extends TypertRemoteService {
             y: clamp(Number(input.box.y)),
             w: clamp(Number(input.box.w)),
             h: clamp(Number(input.box.h)),
+          }
+        : null;
+    const arrow =
+      input.arrow &&
+      [input.arrow.x1, input.arrow.y1, input.arrow.x2, input.arrow.y2].every(
+        (value) => Number.isFinite(Number(value)),
+      )
+        ? {
+            x1: clamp(Number(input.arrow.x1)),
+            y1: clamp(Number(input.arrow.y1)),
+            x2: clamp(Number(input.arrow.x2)),
+            y2: clamp(Number(input.arrow.y2)),
           }
         : null;
     const category = sanitizeTag(input.category);
@@ -191,17 +211,19 @@ export class CutReviewService extends TypertRemoteService {
           timelineName: timeline.name || "未命名时间线",
           fps,
           timelineFrame: frame,
+          durationFrames,
           anchor: anchorKind,
           itemId: resolvedItemId,
           itemLabel,
-          pin: box ? null : pin,
-          box,
+          pin: box || arrow ? null : pin,
+          box: arrow ? null : box,
+          arrow,
           category,
           text,
         }),
         color: "red",
         startFrame,
-        durationFrames: 0,
+        durationFrames,
         target,
       };
       timeline.markers = [...cloneJson(timeline.markers ?? []), marker];
@@ -210,8 +232,128 @@ export class CutReviewService extends TypertRemoteService {
         markerId: marker.id,
         anchorKind,
         startFrame,
-        hasPin: Boolean(pin && !box),
-        hasBox: Boolean(box),
+        durationFrames,
+        hasPin: Boolean(pin && !box && !arrow),
+        hasBox: Boolean(box && !arrow),
+        hasArrow: Boolean(arrow),
+      };
+    });
+  }
+
+  @Remote async updateNote(input: {
+    timelineId: string;
+    markerId: string;
+    text: string;
+    category?: string | null;
+    durationFrames?: number;
+  }): Promise<{
+    markerId: string;
+    text: string;
+    category: string | null;
+    durationFrames: number;
+    note: string;
+  }> {
+    const text = assertText(input.text);
+    const category = sanitizeTag(input.category);
+    return this.mutate((draft) => {
+      const timeline = timelineOf(draft, input.timelineId);
+      const fps = normalizeFps(draft.frameRate);
+      const markers = cloneJson(timeline.markers ?? []);
+      const index = markers.findIndex((marker) => marker.id === input.markerId);
+      if (index < 0) throw new Error("批注不存在（可能已被删除）");
+      const current = markers[index]!;
+      if (!readCutReviewMarker(current)) {
+        throw new Error("该标记不是成片审阅批注");
+      }
+      const nextDuration =
+        input.durationFrames !== undefined && Number.isFinite(Number(input.durationFrames))
+          ? Math.max(0, Math.round(Number(input.durationFrames)))
+          : Math.max(0, Math.round(Number(current.durationFrames) || 0));
+      let timelineFrame = Number(current.startFrame) || 0;
+      if (current.target.kind === "item") {
+        const item = timeline.items?.[current.target.itemId];
+        if (item) {
+          timelineFrame = itemMarkerFrameToTimelineFrame(item, timelineFrame, fps);
+        }
+      }
+      const note = rewriteCutReviewNoteContent(current.note, {
+        text,
+        category,
+        durationFrames: nextDuration,
+        fps,
+        timelineFrame,
+      });
+      markers[index] = {
+        ...current,
+        durationFrames: nextDuration,
+        note,
+      };
+      timeline.markers = markers;
+      return {
+        markerId: current.id,
+        text,
+        category,
+        durationFrames: nextDuration,
+        note,
+      };
+    });
+  }
+
+  @Remote async batchImport(input: {
+    timelineId: string;
+    items: {
+      startFrame: number;
+      durationFrames: number;
+      text: string;
+      category?: string | null;
+    }[];
+  }): Promise<{
+    timelineId: string;
+    added: number;
+    markerIds: string[];
+  }> {
+    const rawItems = Array.isArray(input.items) ? input.items.slice(0, 200) : [];
+    if (rawItems.length === 0) throw new Error("没有可导入的审阅意见");
+    return this.mutate((draft) => {
+      const timeline = timelineOf(draft, input.timelineId);
+      const fps = normalizeFps(draft.frameRate);
+      const nextMarkers = cloneJson(timeline.markers ?? []);
+      const markerIds: string[] = [];
+      for (const entry of rawItems) {
+        const trimmed = typeof entry.text === "string" ? entry.text.trim() : "";
+        if (!trimmed) continue;
+        const text = trimmed.slice(0, 1000);
+        const startFrame = Math.max(0, Math.round(Number(entry.startFrame) || 0));
+        const durationFrames = Math.max(0, Math.round(Number(entry.durationFrames) || 0));
+        const category = sanitizeTag(entry.category);
+        const id = `cut-review:${randomUUID()}`;
+        nextMarkers.push({
+          id,
+          name: "成片审阅",
+          note: formatCutReviewNote({
+            resolved: false,
+            timelineId: timeline.id,
+            timelineName: timeline.name || "未命名时间线",
+            fps,
+            timelineFrame: startFrame,
+            durationFrames,
+            anchor: "timeline",
+            category,
+            text,
+          }),
+          color: "red",
+          startFrame,
+          durationFrames,
+          target: { kind: "timeline" },
+        });
+        markerIds.push(id);
+      }
+      if (markerIds.length === 0) throw new Error("没有有效的审阅意见可导入");
+      timeline.markers = nextMarkers;
+      return {
+        timelineId: timeline.id,
+        added: markerIds.length,
+        markerIds,
       };
     });
   }

@@ -501,10 +501,172 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
       { id: "reels-nav-user", kind: "icon", icon: "user", x: 0.86, y: 0.965, size: 0.055, zoneId: "bottom-info" },
     ],
   },
+  {
+    id: "universal-vertical",
+    name: "通用竖屏交集",
+    shortName: "通用交集",
+    ratioLabel: "9:16",
+    ratio: 9 / 16,
+    referenceFrame: "1080×1920",
+    dataConfidence: "derived",
+    dataSource:
+      "取抖音、小红书、微信视频号、Instagram Reels 四个竖屏平台的严格安全区交集（x: 10%..80%, y: 15%..65%），保证一次排版兼容全平台。",
+    dataSourceUrl: "",
+    color: "#2563eb",
+    summary: "四平台（抖音/小红书/视频号/Reels）安全区最大交集，一稿多发防遮挡。",
+    safeZone: { x: 0.1, y: 0.15, w: 0.7, h: 0.5 },
+    zones: [
+      {
+        id: "univ-top",
+        label: "全平台顶部状态/搜索/频道栏（15%）",
+        description: "覆盖抖音顶部 15% 与 Reels 顶部 14% 区域。",
+        severity: "blocking",
+        rect: { x: 0, y: 0, w: 1, h: 0.15 },
+      },
+      {
+        id: "univ-right",
+        label: "全平台右侧互动列（右侧 20%）",
+        description: "覆盖各平台头像/赞/藏/评论/分享悬浮按钮列。",
+        severity: "blocking",
+        rect: { x: 0.8, y: 0.42, w: 0.2, h: 0.4 },
+      },
+      {
+        id: "univ-bottom",
+        label: "全平台底部作者/文案/导航并集（底部 35%）",
+        description: "取 Reels 65% 起、抖音 80% 起的最保守并集；字幕与核心标题建议置于 65% 以上。",
+        severity: "blocking",
+        rect: { x: 0, y: 0.65, w: 1, h: 0.35 },
+      },
+    ],
+    uiElements: [
+      { id: "univ-tabs", kind: "pill", x: 0.32, y: 0.055, w: 0.38, h: 0.032, label: "顶部多平台频道栏", zoneId: "univ-top" },
+      { id: "univ-like", kind: "icon", icon: "heart", x: 0.9, y: 0.52, size: 0.08, label: "互动", zoneId: "univ-right" },
+      { id: "univ-comment", kind: "icon", icon: "comment", x: 0.9, y: 0.61, size: 0.08, label: "评论", zoneId: "univ-right" },
+      { id: "univ-caption", kind: "pill", x: 0.38, y: 0.8, w: 0.64, h: 0.044, label: "多平台底部文案/按钮并集", zoneId: "univ-bottom" },
+    ],
+  },
 ];
 
 export const DEFAULT_PLATFORM_ID = "douyin";
 export const NO_OCCLUSION_ID = "none";
+export const UNIVERSAL_VERTICAL_ID = "universal-vertical";
+
+export function getAdjustedPlatformProfile(
+  profile: PlatformProfile,
+  options: { expandedCaption?: boolean; commerceCart?: boolean },
+): PlatformProfile {
+  if (profile.id === NO_OCCLUSION_ID || profile.ratio > 1) {
+    return profile;
+  }
+  const expandedCaption = Boolean(options.expandedCaption);
+  const commerceCart = Boolean(options.commerceCart);
+  if (!expandedCaption && !commerceCart) return profile;
+
+  const extraZones: PlatformProfile["zones"][number][] = [...profile.zones];
+  const extraUi: PlatformProfile["uiElements"][number][] = [...profile.uiElements];
+  let safeBottom = profile.safeZone.y + profile.safeZone.h;
+
+  if (commerceCart) {
+    safeBottom = Math.min(safeBottom, 0.66);
+    extraZones.push({
+      id: "commerce-cart",
+      label: "电商挂车 / 商品橱窗卡片",
+      description: "左下角常驻商品挂链卡片与转化 CTA，会遮挡中下部左侧约 14% 高度。",
+      severity: "blocking",
+      rect: { x: 0.03, y: 0.66, w: 0.58, h: 0.14 },
+    });
+    extraUi.push({
+      id: "ui-cart-card",
+      kind: "pill",
+      x: 0.32,
+      y: 0.73,
+      w: 0.54,
+      h: 0.065,
+      label: "🛒 立即购买 · 优惠商品卡片",
+      zoneId: "commerce-cart",
+    });
+  }
+
+  if (expandedCaption) {
+    safeBottom = Math.min(safeBottom, 0.58);
+    extraZones.push({
+      id: "expanded-caption",
+      label: "文案展开 / 多行话题区",
+      description: "用户点开「展开」或长文案/多话题视频时，底部文字区向上延伸至约 58% 高度。",
+      severity: "caution",
+      rect: { x: 0.03, y: 0.58, w: 0.76, h: 0.22 },
+    });
+    extraUi.push({
+      id: "ui-expanded-cap",
+      kind: "pill",
+      x: 0.38,
+      y: 0.64,
+      w: 0.66,
+      h: 0.09,
+      label: "展开后的多行文案与 #话题标签 遮挡预览…",
+      zoneId: "expanded-caption",
+    });
+  }
+
+  return {
+    ...profile,
+    safeZone: {
+      ...profile.safeZone,
+      h: Math.max(0.15, Number((safeBottom - profile.safeZone.y).toFixed(4))),
+    },
+    zones: extraZones,
+    uiElements: extraUi,
+  };
+}
+
+export type FeedMockupSpec = {
+  id: string;
+  name: string;
+  aspectRatio: number;
+  aspectLabel: string;
+  titleLines: 1 | 2;
+  overlayStyle: "xhs" | "bili" | "douyin-grid" | "youtube";
+  badgeText: string;
+};
+
+export const FEED_MOCKUPS: readonly FeedMockupSpec[] = [
+  {
+    id: "xhs-dual",
+    name: "小红书双列",
+    aspectRatio: 3 / 4,
+    aspectLabel: "3:4 竖图",
+    titleLines: 2,
+    overlayStyle: "xhs",
+    badgeText: "▶ 01:24",
+  },
+  {
+    id: "bili-home",
+    name: "B站首页推荐",
+    aspectRatio: 16 / 9,
+    aspectLabel: "16:9 横版",
+    titleLines: 2,
+    overlayStyle: "bili",
+    badgeText: "04:18",
+  },
+  {
+    id: "douyin-grid",
+    name: "抖音主页 3 列",
+    aspectRatio: 3 / 4,
+    aspectLabel: "3:4 主页裁切",
+    titleLines: 1,
+    overlayStyle: "douyin-grid",
+    badgeText: "▶ 12.4万",
+  },
+  {
+    id: "yt-feed",
+    name: "YouTube 推荐流",
+    aspectRatio: 16 / 9,
+    aspectLabel: "16:9 横版",
+    titleLines: 2,
+    overlayStyle: "youtube",
+    badgeText: "8:42",
+  },
+];
 
 export function getPlatform(id: string): PlatformProfile {
   return (

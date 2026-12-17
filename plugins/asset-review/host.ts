@@ -6,6 +6,7 @@ import {
   formatAssetReviewNote,
   normalizeFps,
   readAssetReviewMarker,
+  rewriteAssetReviewNoteContent,
   rewriteReviewNoteStatus,
   sanitizeTag,
   type ReviewMarkerLike,
@@ -124,16 +125,19 @@ export class AssetReviewService extends TypertRemoteService {
     timelineId: string;
     assetId: string;
     frame: number;
+    durationFrames?: number;
     text: string;
     general?: boolean;
     pin?: { x: number; y: number } | null;
     box?: { x: number; y: number; w: number; h: number } | null;
+    arrow?: { x1: number; y1: number; x2: number; y2: number } | null;
     category?: string | null;
   }): Promise<{
     timelineId: string;
     markerId: string;
     assetId: string;
     sourceFrame: number;
+    durationFrames: number;
     general: boolean;
   }> {
     const text = assertText(input.text);
@@ -142,6 +146,10 @@ export class AssetReviewService extends TypertRemoteService {
     const general = Boolean(input.general);
     const category = sanitizeTag(input.category);
     const requestedFrame = general ? 0 : assertFrame(input.frame);
+    const durationFrames =
+      !general && Number.isFinite(Number(input.durationFrames))
+        ? Math.max(0, Math.round(Number(input.durationFrames)))
+        : 0;
     const pin =
       !general &&
       input.pin &&
@@ -165,6 +173,19 @@ export class AssetReviewService extends TypertRemoteService {
             h: clamp01(Number(input.box.h)),
           }
         : null;
+    const arrow =
+      !general &&
+      input.arrow &&
+      [input.arrow.x1, input.arrow.y1, input.arrow.x2, input.arrow.y2].every(
+        (value) => Number.isFinite(Number(value)),
+      )
+        ? {
+            x1: clamp01(Number(input.arrow.x1)),
+            y1: clamp01(Number(input.arrow.y1)),
+            x2: clamp01(Number(input.arrow.x2)),
+            y2: clamp01(Number(input.arrow.y2)),
+          }
+        : null;
     return this.mutate((draft) => {
       const asset = draft.assets?.[assetId];
       if (!asset) throw new Error("素材不存在（可能已被删除）");
@@ -181,8 +202,10 @@ export class AssetReviewService extends TypertRemoteService {
         name: "素材审阅",
         note: formatAssetReviewNote(false, sourceFrame, fps, text, {
           general,
-          pin: box ? null : pin,
-          box,
+          pin: box || arrow ? null : pin,
+          box: arrow ? null : box,
+          arrow,
+          durationFrames,
           assetId,
           assetName:
             typeof asset.name === "string" && asset.name.trim()
@@ -194,7 +217,7 @@ export class AssetReviewService extends TypertRemoteService {
         }),
         color: "yellow",
         startFrame: sourceFrame,
-        durationFrames: 0,
+        durationFrames,
         target: { kind: "asset", assetId },
       };
       timeline.markers = [...cloneJson(timeline.markers ?? []), marker];
@@ -203,7 +226,131 @@ export class AssetReviewService extends TypertRemoteService {
         markerId: marker.id,
         assetId,
         sourceFrame,
+        durationFrames,
         general,
+      };
+    });
+  }
+
+  @Remote async updateNote(input: {
+    timelineId: string;
+    markerId: string;
+    text: string;
+    category?: string | null;
+    durationFrames?: number;
+  }): Promise<{
+    markerId: string;
+    text: string;
+    category: string | null;
+    durationFrames: number;
+    note: string;
+  }> {
+    const text = assertText(input.text);
+    const category = sanitizeTag(input.category);
+    return this.mutate((draft) => {
+      const timeline = timelineOf(draft, input.timelineId);
+      const fps = normalizeFps(draft.frameRate);
+      const markers = cloneJson(timeline.markers ?? []);
+      const index = markers.findIndex((marker) => marker.id === input.markerId);
+      if (index < 0) throw new Error("审阅意见不存在（可能已被删除）");
+      const current = markers[index]!;
+      const view = readAssetReviewMarker(current);
+      if (!view) throw new Error("该标记不是素材审阅意见");
+      const nextDuration =
+        !view.general &&
+        input.durationFrames !== undefined &&
+        Number.isFinite(Number(input.durationFrames))
+          ? Math.max(0, Math.round(Number(input.durationFrames)))
+          : view.durationFrames;
+      const note = rewriteAssetReviewNoteContent(current.note, {
+        text,
+        category,
+        durationFrames: nextDuration,
+        fps,
+        sourceFrame: view.sourceFrame,
+      });
+      markers[index] = {
+        ...current,
+        durationFrames: nextDuration,
+        note,
+      };
+      timeline.markers = markers;
+      return {
+        markerId: current.id,
+        text,
+        category,
+        durationFrames: nextDuration,
+        note,
+      };
+    });
+  }
+
+  @Remote async batchImport(input: {
+    timelineId: string;
+    assetId: string;
+    items: {
+      startFrame: number;
+      durationFrames: number;
+      text: string;
+      category?: string | null;
+    }[];
+  }): Promise<{
+    timelineId: string;
+    assetId: string;
+    added: number;
+    markerIds: string[];
+  }> {
+    const assetId = String(input.assetId ?? "");
+    if (!assetId) throw new Error("未选择素材");
+    const rawItems = Array.isArray(input.items) ? input.items.slice(0, 200) : [];
+    if (rawItems.length === 0) throw new Error("没有可导入的审阅意见");
+    return this.mutate((draft) => {
+      const asset = draft.assets?.[assetId];
+      if (!asset) throw new Error("素材不存在（可能已被删除）");
+      const timeline = timelineOf(draft, input.timelineId);
+      const fps = normalizeFps(draft.frameRate);
+      const maxFrames = assetFrames(asset, fps);
+      const assetName =
+        typeof asset.name === "string" && asset.name.trim()
+          ? asset.name.trim()
+          : typeof asset.filename === "string" && asset.filename.trim()
+            ? asset.filename.trim()
+            : assetId;
+      const nextMarkers = cloneJson(timeline.markers ?? []);
+      const markerIds: string[] = [];
+      for (const entry of rawItems) {
+        const trimmed = typeof entry.text === "string" ? entry.text.trim() : "";
+        if (!trimmed) continue;
+        const text = trimmed.slice(0, 1000);
+        const requested = Math.max(0, Math.round(Number(entry.startFrame) || 0));
+        const sourceFrame = maxFrames > 0 ? Math.min(requested, maxFrames - 1) : 0;
+        const durationFrames = Math.max(0, Math.round(Number(entry.durationFrames) || 0));
+        const category = sanitizeTag(entry.category);
+        const id = `asset-review:${assetId}:f${sourceFrame}:${randomUUID()}`;
+        nextMarkers.push({
+          id,
+          name: "素材审阅",
+          note: formatAssetReviewNote(false, sourceFrame, fps, text, {
+            general: false,
+            durationFrames,
+            assetId,
+            assetName,
+            category,
+          }),
+          color: "yellow",
+          startFrame: sourceFrame,
+          durationFrames,
+          target: { kind: "asset", assetId },
+        });
+        markerIds.push(id);
+      }
+      if (markerIds.length === 0) throw new Error("没有有效的审阅意见可导入");
+      timeline.markers = nextMarkers;
+      return {
+        timelineId: timeline.id,
+        assetId,
+        added: markerIds.length,
+        markerIds,
       };
     });
   }

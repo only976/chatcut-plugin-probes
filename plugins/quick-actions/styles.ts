@@ -730,4 +730,56 @@ export const QUICK_ACTIONS_CSS = `
   resize: vertical;
   box-sizing: border-box;
 }
+.qa-preset-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.qa-scope-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.qa-compare-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 220px;
+  background: #0b0e14;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  overflow: hidden;
+  user-select: none;
+}
+.qa-compare-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.qa-compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+  pointer-events: none;
+}
+.qa-compare-tag {
+  position: absolute;
+  top: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #fff;
+  font-size: 10px;
+  pointer-events: none;
+}
 `;

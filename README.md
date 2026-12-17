@@ -8,7 +8,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1. 音频波形与时间线批处理 | AutoPod / AutoCut / TimeBolt | [cut-fade-review](plugins/cut-fade-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `assets.readAudio`, `project.update`, `playback.editor` |
 | 2. 审片批注与画布叠层 | Frame.io 面板 | [frame-review](plugins/frame-review) | 中 | 已构建 | `viewer.overlay`, `timeline.ruler.overlay`, `workspace.panels`, `storageDomain`, `playback.editor` |
-| 3. 全局命令台、多步宏与热键效率 | Excalibur / FX Console / Stream Deck | [quick-actions](plugins/quick-actions) | 中～高 | 已构建 (v0.5.0) | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts`, `ctx.sessions`, `ctx.fileActions`, `storageDomain`, `project.update` |
+| 3. 全局命令台、多步宏与热键效率 | Excalibur / FX Console / Stream Deck | [quick-actions](plugins/quick-actions) | 中～高 | 已构建 (v0.6.0) | `editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `contextMenu.icon`, `ctx.selection`, `ctx.shortcuts`, `ctx.sessions`, `ctx.fileActions`, `capture.readFrames`, `storageDomain`, `project.update` |
 | 4. 动效/模板库与拖拽落轨 | Premiere Composer / Motion Bro | [mg-composer](plugins/mg-composer) | 中～高 | 已构建 | `ctx.playback.Player`, `ctx.drag`, `ctx.history`, `assets.import`, 原生 MG |
 | 5. 本地素材管理与项目组织 | Watchtower | [watchtower](plugins/watchtower) | 中 | 已构建 | `ctx.fileActions`, Host `fs.watch`, `assets.import`, `projects.*` |
 | 6. 分轨多版本一键导出 | Stems Exporter | [stems-export](plugins/stems-export) | 低～中 | 已构建 | `timeline.track.overlay`, `ctx.export`（显式草稿模型）, `storageDomain` |
@@ -19,11 +19,11 @@
 | 11. 素材选片与粗剪 | Lightroom / Prelude | [selects](plugins/selects) | 中 | 已构建 | `workspace.panels`, `assets.readFrames/import`, `playback.Player`, `storageDomain`, `project.update` |
 | 12. 工程体检与交接打包 | Project Manager / PlumePack | [project-doctor](plugins/project-doctor) | 中 | 已构建 | `workspace.panels`, `assets.resolve`, `project.read`, Host `node:fs`, `fileActions` |
 | 13. 场记事件标记 | 场记单 / Live Logger | [live-logger](plugins/live-logger) | 低～中 | 已构建 | `workspace.panels`, `playback.editor`, `storageDomain`, `fileActions.save` |
-| 14. 平台安全区参考线 | Safe Areas / Guides | [composition-guides](plugins/composition-guides) | 低 | 已构建 | `workspace.panels`, `viewer.overlay`, `storageDomain` |
+| 14. 平台安全区参考线 | Safe Areas / Guides | [composition-guides](plugins/composition-guides) | 低 | 已构建 (v0.3.0) | `workspace.panels`, `viewer.overlay`, `capture.readFrames`, `storageDomain`, `ctx.sessions` |
 | 15. 多机位手动导播 | Multicam / 导播台 | [multicam-director](plugins/multicam-director) | 中～高 | 已构建 | `workspace.panels`, 多个 `playback.Player` + `createClock()`, `storageDomain`, `project.update` |
-| 16. 成片审阅（时间线原生批注） | Frame.io 评论 → marker | [cut-review](plugins/cut-review) | 低 | 已构建 | `workspace.panels`, `selection`, `playback.editor`, `project.update`（原生 timeline/item marker）, `typert` |
-| 17. 素材审阅（绑定素材的原生意见） | 素材池审片意见 | [asset-review](plugins/asset-review) | 低 | 已构建 | `workspace.panels`, `timeline.item.overlay`, `selection`, `project.update`（原生 asset marker）, `typert` |
-| 18. 外部素材资源库 | 资源库检索与导入 | [resource-library](plugins/resource-library) | 中 | 已构建 | `workspace.panels`, Host `assets.import`（URL/本地 SVG）, `storageDomain`, `TypertRemoteService` |
+| 16. 成片审阅（时间线原生批注） | Frame.io 评论 → marker | [cut-review](plugins/cut-review) | 低 | 已构建 (v0.6.0) | `workspace.panels`, `viewer.overlay`, `selection`, `playback.editor`, `fileActions`, `project.update`（原生 timeline/item marker）, `typert` |
+| 17. 素材审阅（绑定素材的原生意见） | 素材池审片意见 | [asset-review](plugins/asset-review) | 低 | 已构建 (v0.8.0) | `workspace.panels`, `timeline.item.overlay`, `selection`, `fileActions`, `project.update`（原生 asset marker）, `typert` |
+| 18. 外部素材资源库 | 资源库检索与导入 | [resource-library](plugins/resource-library) | 中 | 已构建 (v0.7.0) | `workspace.panels`, Host `assets.import`（URL/本地 SVG）, `project.update`（直接插到播放头）, `playback.editor`, `storageDomain`, `TypertRemoteService` |
 
 ## 18 个探针插件简介
 

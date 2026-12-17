@@ -14,12 +14,17 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  formatReviewCsv,
+  formatReviewMarkdown,
   formatSourceTimecode,
   itemCoversFrame,
   normalizeFps,
+  parseTimecodeBatchImport,
   readAssetReviewMarker,
   REVIEW_TAGS,
+  type ReviewArrow,
   type ReviewBox,
+  type ReviewExportItem,
   type ReviewMarkerItem,
   type ReviewMarkerLike,
   type ReviewPin,
@@ -33,6 +38,7 @@ export const inject = [
   "sessions",
   "locale",
   "remote",
+  "fileActions",
 ];
 
 type AssetLike = {
@@ -70,9 +76,11 @@ type AssetReviewItem = {
   resolved: boolean;
   text: string;
   sourceFrame: number;
+  durationFrames: number;
   general: boolean;
   pin: ReviewPin | null;
   box: ReviewBox | null;
+  arrow: ReviewArrow | null;
   category: string | null;
 };
 
@@ -151,9 +159,11 @@ function readAssetReviewItems(snap: MemoryProjectModel): AssetReviewItem[] {
         resolved: view.resolved,
         text: view.text,
         sourceFrame: view.sourceFrame,
+        durationFrames: view.durationFrames,
         general: view.general,
         pin: view.pin,
         box: view.box,
+        arrow: view.arrow,
         category: view.category,
       });
     }
@@ -465,7 +475,7 @@ button.ar-chip:hover { background: var(--surface-overlay); color: var(--text-pri
 `;
 
 export function apply(ctx: PluginClientContext) {
-  const { locale, playback, project, remote, selection, sessions, slots } = ctx;
+  const { locale, playback, project, remote, selection, sessions, slots, fileActions } = ctx;
   if (!project || !slots || !playback || !selection || !sessions || !locale)
     return;
 
@@ -599,6 +609,20 @@ export function apply(ctx: PluginClientContext) {
     const [aiOpen, setAiOpen] = useState(false);
     const [aiChatId, setAiChatId] = useState("");
     const [aiBusy, setAiBusy] = useState(false);
+    const [arrowMode, setArrowMode] = useState(false);
+    const [pendingArrow, setPendingArrow] = useState<ReviewArrow | null>(null);
+    const [arrowDraft, setArrowDraft] = useState<ReviewArrow | null>(null);
+    const arrowDragRef = useRef<{ sx: number; sy: number } | null>(null);
+    const [rangeInFrame, setRangeInFrame] = useState<number | null>(null);
+    const [rangeOutFrame, setRangeOutFrame] = useState<number | null>(null);
+    const [autoResumePlay, setAutoResumePlay] = useState(true);
+    const wasPlayingOnFocusRef = useRef(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editText, setEditText] = useState("");
+    const [editCategory, setEditCategory] = useState("");
+    const [importOpen, setImportOpen] = useState(false);
+    const [importText, setImportText] = useState("");
+    const [exportOpen, setExportOpen] = useState(false);
 
     useEffect(() => {
       if (aiChatId) return;
@@ -693,6 +717,13 @@ export function apply(ctx: PluginClientContext) {
       setPendingBox(null);
       setBoxDraft(null);
       boxDragRef.current = null;
+      setArrowMode(false);
+      setPendingArrow(null);
+      setArrowDraft(null);
+      arrowDragRef.current = null;
+      setRangeInFrame(null);
+      setRangeOutFrame(null);
+      setEditingId(null);
     }, [manualAssetId, timelineId]);
 
     let autoAssetId: string | undefined;
@@ -751,6 +782,13 @@ export function apply(ctx: PluginClientContext) {
       setPendingBox(null);
       setBoxDraft(null);
       boxDragRef.current = null;
+      setArrowMode(false);
+      setPendingArrow(null);
+      setArrowDraft(null);
+      arrowDragRef.current = null;
+      setRangeInFrame(null);
+      setRangeOutFrame(null);
+      setEditingId(null);
     }, [activeAssetId]);
 
     // Stable draft preview model: only rebuild when the reviewed asset changes,
@@ -866,7 +904,10 @@ export function apply(ctx: PluginClientContext) {
       (activeAsset?.type === "video" || activeAsset?.type === "audio") &&
       Boolean(previewModel);
     const marksAtFrame = frameNotes.filter(
-      (item) => (item.pin || item.box) && item.sourceFrame === previewFrame,
+      (item) =>
+        (item.pin || item.box || item.arrow) &&
+        previewFrame >= item.sourceFrame &&
+        previewFrame <= item.sourceFrame + item.durationFrames,
     );
     const panelWidth = panelSize.width;
     const panelHeight = panelSize.height;
@@ -994,21 +1035,34 @@ export function apply(ctx: PluginClientContext) {
       return () => window.removeEventListener("keydown", onKeyDown);
     }, []);
 
+    const effectiveRange = (() => {
+      if (general || (rangeInFrame === null && rangeOutFrame === null)) return null;
+      const start = rangeInFrame ?? previewFrame;
+      const end = rangeOutFrame ?? previewFrame;
+      const lo = Math.min(start, end);
+      const hi = Math.max(start, end);
+      return { startFrame: lo, durationFrames: Math.max(0, hi - lo) };
+    })();
+
     async function handleAdd() {
       const trimmed = text.trim();
       if (!trimmed || busy || !activeAssetId) return;
       setBusy("add");
       setError(null);
       setStatus(null);
+      const targetFrame = effectiveRange ? effectiveRange.startFrame : previewFrame;
+      const durFrames = effectiveRange ? effectiveRange.durationFrames : 0;
       try {
         const res = await remote.assetReview.add({
           timelineId,
           assetId: activeAssetId,
-          frame: previewFrame,
+          frame: targetFrame,
+          durationFrames: durFrames,
           text: trimmed,
           general,
-          pin: general || pendingBox ? null : pendingPin,
-          box: general ? null : pendingBox,
+          pin: general || pendingBox || pendingArrow ? null : pendingPin,
+          box: general || pendingArrow ? null : pendingBox,
+          arrow: general ? null : pendingArrow,
           category: category || null,
         });
         if (!res.ok) {
@@ -1023,16 +1077,158 @@ export function apply(ctx: PluginClientContext) {
         setBoxMode(false);
         setBoxDraft(null);
         boxDragRef.current = null;
+        setPendingArrow(null);
+        setArrowMode(false);
+        setArrowDraft(null);
+        arrowDragRef.current = null;
+        setRangeInFrame(null);
+        setRangeOutFrame(null);
         setSelectedNoteId(res.value.markerId);
         setStatus(
           res.value.general
             ? t("已添加整条")
             : `${t("已添加")} @${formatSourceTimecode(res.value.sourceFrame, fps)}`,
         );
+        if (autoResumePlay && wasPlayingOnFocusRef.current && !general) {
+          wasPlayingOnFocusRef.current = false;
+          void playerNode?.play();
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(null);
+      }
+    }
+
+    async function handleSaveEdit(item: AssetReviewItem) {
+      const trimmed = editText.trim();
+      if (!trimmed || busy) return;
+      setBusy(item.markerId);
+      setError(null);
+      setStatus(null);
+      try {
+        const res = await remote.assetReview.updateNote({
+          timelineId: item.timelineId,
+          markerId: item.markerId,
+          text: trimmed,
+          category: editCategory || null,
+        });
+        if (!res.ok) setError(res.error.message);
+        else {
+          setEditingId(null);
+          setStatus("意见已保存");
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(null);
+      }
+    }
+
+    async function handleBatchImport() {
+      const parsed = parseTimecodeBatchImport(importText, fps);
+      if (parsed.length === 0 || busy || !activeAssetId) return;
+      setBusy("import");
+      setError(null);
+      setStatus(null);
+      try {
+        const res = await remote.assetReview.batchImport({
+          timelineId,
+          assetId: activeAssetId,
+          items: parsed.map((p) => ({
+            startFrame: p.startFrame,
+            durationFrames: p.durationFrames,
+            text: p.text,
+            category: p.category,
+          })),
+        });
+        if (!res.ok) {
+          setError(res.error.message);
+          return;
+        }
+        setImportOpen(false);
+        setImportText("");
+        setStatus(`已批量导入 ${res.value.added} 条素材审阅意见`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(null);
+      }
+    }
+
+    function buildExportRows(): ReviewExportItem[] {
+      return displayItems.map((item, idx) => ({
+        index: idx + 1,
+        resolved: item.resolved,
+        timecode: item.general ? "整条素材" : formatSourceTimecode(item.sourceFrame, fps),
+        rangeEndTimecode:
+          !item.general && item.durationFrames > 0
+            ? formatSourceTimecode(item.sourceFrame + item.durationFrames, fps)
+            : undefined,
+        frame: item.sourceFrame,
+        durationFrames: item.durationFrames,
+        anchorLabel: item.general ? "整条素材" : "源帧位置",
+        category: item.category,
+        shapeLabel: item.arrow
+          ? `箭头(${Math.round(item.arrow.x1 * 100)}%,${Math.round(item.arrow.y1 * 100)}%→${Math.round(item.arrow.x2 * 100)}%,${Math.round(item.arrow.y2 * 100)}%)`
+          : item.box
+            ? `矩形框(${Math.round(item.box.x * 100)}%,${Math.round(item.box.y * 100)}%)`
+            : item.pin
+              ? `点(${Math.round(item.pin.x * 100)}%,${Math.round(item.pin.y * 100)}%)`
+              : "",
+        text: item.text,
+      }));
+    }
+
+    async function copyExport(format: "md" | "csv") {
+      const meta = {
+        title: `素材审阅清单 · ${assetLabel(activeAsset)}`,
+        subtitle: `${fps}fps`,
+      };
+      const content =
+        format === "md"
+          ? formatReviewMarkdown(buildExportRows(), meta)
+          : formatReviewCsv(buildExportRows(), meta);
+      try {
+        await navigator.clipboard.writeText(content);
+        setStatus(format === "md" ? "已复制 Markdown 审阅清单" : "已复制 CSV 表格内容");
+        setExportOpen(false);
+      } catch {
+        setError("剪贴板复制失败");
+      }
+    }
+
+    async function saveExportFile(format: "md" | "csv") {
+      if (!fileActions) {
+        await copyExport(format);
+        return;
+      }
+      const meta = {
+        title: `素材审阅清单 · ${assetLabel(activeAsset)}`,
+        subtitle: `${fps}fps`,
+      };
+      const content =
+        format === "md"
+          ? formatReviewMarkdown(buildExportRows(), meta)
+          : formatReviewCsv(buildExportRows(), meta);
+      const ext = format === "md" ? "md" : "csv";
+      const res = await fileActions.save(
+        {
+          name: `asset-review-${activeAsset?.id || "asset"}.${ext}`,
+          mediaType: format === "md" ? "text/markdown" : "text/csv",
+          read: async () =>
+            new Blob([content], {
+              type:
+                format === "md"
+                  ? "text/markdown;charset=utf-8"
+                  : "text/csv;charset=utf-8",
+            }),
+        },
+        "saveAs",
+      );
+      if (res.status === "saved") {
+        setStatus(`已导出 ${ext.toUpperCase()} 文件`);
+        setExportOpen(false);
       }
     }
 
@@ -1117,8 +1313,15 @@ export function apply(ctx: PluginClientContext) {
           parts.push("[整条素材意见]");
         } else {
           parts.push(
-            `[源素材 ${formatSourceTimecode(item.sourceFrame, fps)} / 源帧 ${item.sourceFrame}]`,
+            item.durationFrames > 0
+              ? `[源素材 ${formatSourceTimecode(item.sourceFrame, fps)}-${formatSourceTimecode(item.sourceFrame + item.durationFrames, fps)} / 源帧 ${item.sourceFrame} 起共 ${item.durationFrames} 帧]`
+              : `[源素材 ${formatSourceTimecode(item.sourceFrame, fps)} / 源帧 ${item.sourceFrame}]`,
           );
+          if (item.arrow) {
+            parts.push(
+              `画面箭头 arrow=(x1=${item.arrow.x1.toFixed(2)}, y1=${item.arrow.y1.toFixed(2)} -> x2=${item.arrow.x2.toFixed(2)}, y2=${item.arrow.y2.toFixed(2)})（定义：整帧归一化坐标 0~1，从起点(x1,y1)指向问题目标(x2,y2)）`,
+            );
+          }
           if (item.pin) {
             parts.push(
               `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})（定义：x/y 为画面整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1）`,
@@ -1338,6 +1541,7 @@ export function apply(ctx: PluginClientContext) {
                         </button>
                       );
                     }
+                    if (note.arrow) return null;
                     if (!note.pin) return null;
                     return (
                       <button
@@ -1395,6 +1599,182 @@ export function apply(ctx: PluginClientContext) {
                       width: `${boxDraft.w * 100}%`,
                       height: `${boxDraft.h * 100}%`,
                     }}
+                  />
+                ) : null}
+                {(marksAtFrame.some((m) => Boolean(m.arrow)) || (pendingArrow && !general) || arrowDraft) ? (
+                  <svg
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      pointerEvents: "none",
+                      zIndex: 6,
+                    }}
+                    viewBox={`0 0 ${Math.max(100, canvasWidth)} ${Math.max(100, canvasHeight)}`}
+                  >
+                    {marksAtFrame.map((note) => {
+                      if (!note.arrow) return null;
+                      const vw = Math.max(100, canvasWidth);
+                      const vh = Math.max(100, canvasHeight);
+                      const u = Math.max(0.5, vw / 640);
+                      const a = note.arrow;
+                      const x1 = a.x1 * vw;
+                      const y1 = a.y1 * vh;
+                      const x2 = a.x2 * vw;
+                      const y2 = a.y2 * vh;
+                      const angle = Math.atan2(y2 - y1, x2 - x1);
+                      const headLen = 14 * u;
+                      const p1x = x2 - headLen * Math.cos(angle - Math.PI / 6);
+                      const p1y = y2 - headLen * Math.sin(angle - Math.PI / 6);
+                      const p2x = x2 - headLen * Math.cos(angle + Math.PI / 6);
+                      const p2y = y2 - headLen * Math.sin(angle + Math.PI / 6);
+                      const shaftX = x2 - headLen * 0.72 * Math.cos(angle);
+                      const shaftY = y2 - headLen * 0.72 * Math.sin(angle);
+                      const color = note.resolved ? "#10b981" : "#f59e0b";
+                      const badge = noteNumber.get(note.markerId);
+                      const active = selectedNoteId === note.markerId;
+                      return (
+                        <g
+                          key={note.markerId}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectNote(note, false);
+                          }}
+                          style={{ pointerEvents: "auto", cursor: "pointer" }}
+                        >
+                          {active ? (
+                            <line
+                              stroke="rgba(59,130,246,0.5)"
+                              strokeLinecap="round"
+                              strokeWidth={7 * u}
+                              x1={x1}
+                              x2={shaftX}
+                              y1={y1}
+                              y2={shaftY}
+                            />
+                          ) : null}
+                          <line
+                            stroke={color}
+                            strokeLinecap="round"
+                            strokeWidth={2.8 * u}
+                            x1={x1}
+                            x2={shaftX}
+                            y1={y1}
+                            y2={shaftY}
+                          />
+                          <polygon fill={color} points={`${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`} />
+                          {badge !== undefined ? (
+                            <g>
+                              <circle cx={x1} cy={y1} fill={color} r={8.5 * u} stroke="#ffffff" strokeWidth={1.5 * u} />
+                              <text
+                                dominantBaseline="central"
+                                fill="#111111"
+                                fontSize={8.5 * u}
+                                fontWeight="800"
+                                textAnchor="middle"
+                                x={x1}
+                                y={y1}
+                              >
+                                {badge}
+                              </text>
+                            </g>
+                          ) : null}
+                        </g>
+                      );
+                    })}
+                    {(arrowDraft || (pendingArrow && !general)) ? (() => {
+                      const a = arrowDraft ?? pendingArrow!;
+                      const vw = Math.max(100, canvasWidth);
+                      const vh = Math.max(100, canvasHeight);
+                      const u = Math.max(0.5, vw / 640);
+                      const x1 = a.x1 * vw;
+                      const y1 = a.y1 * vh;
+                      const x2 = a.x2 * vw;
+                      const y2 = a.y2 * vh;
+                      const angle = Math.atan2(y2 - y1, x2 - x1);
+                      const headLen = 14 * u;
+                      const p1x = x2 - headLen * Math.cos(angle - Math.PI / 6);
+                      const p1y = y2 - headLen * Math.sin(angle - Math.PI / 6);
+                      const p2x = x2 - headLen * Math.cos(angle + Math.PI / 6);
+                      const p2y = y2 - headLen * Math.sin(angle + Math.PI / 6);
+                      const shaftX = x2 - headLen * 0.72 * Math.cos(angle);
+                      const shaftY = y2 - headLen * 0.72 * Math.sin(angle);
+                      return (
+                        <g style={{ pointerEvents: "none" }}>
+                          <line
+                            stroke="#3b82f6"
+                            strokeDasharray={arrowDraft ? `${5 * u} ${4 * u}` : undefined}
+                            strokeLinecap="round"
+                            strokeWidth={2.8 * u}
+                            x1={x1}
+                            x2={shaftX}
+                            y1={y1}
+                            y2={shaftY}
+                          />
+                          <polygon fill="#3b82f6" points={`${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`} />
+                        </g>
+                      );
+                    })() : null}
+                  </svg>
+                ) : null}
+                {arrowMode && !general && canPreview ? (
+                  <div
+                    className="ar-draw-layer"
+                    onPointerCancel={(event) => {
+                      arrowDragRef.current = null;
+                      setArrowDraft(null);
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                    }}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      event.stopPropagation();
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      const sx = clamp01((event.clientX - rect.left) / rect.width);
+                      const sy = clamp01((event.clientY - rect.top) / rect.height);
+                      arrowDragRef.current = { sx, sy };
+                      setArrowDraft({ x1: sx, y1: sy, x2: sx, y2: sy });
+                    }}
+                    onPointerMove={(event) => {
+                      const start = arrowDragRef.current;
+                      if (!start) return;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const cx = clamp01((event.clientX - rect.left) / rect.width);
+                      const cy = clamp01((event.clientY - rect.top) / rect.height);
+                      setArrowDraft({ x1: start.sx, y1: start.sy, x2: cx, y2: cy });
+                    }}
+                    onPointerUp={(event) => {
+                      const start = arrowDragRef.current;
+                      arrowDragRef.current = null;
+                      setArrowDraft(null);
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                      if (!start) return;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const cx = clamp01((event.clientX - rect.left) / rect.width);
+                      const cy = clamp01((event.clientY - rect.top) / rect.height);
+                      if (Math.hypot(cx - start.sx, cy - start.sy) < 0.02) return;
+                      setPendingArrow({
+                        x1: round3(start.sx),
+                        y1: round3(start.sy),
+                        x2: round3(cx),
+                        y2: round3(cy),
+                      });
+                      setArrowMode(false);
+                      setPendingPin(null);
+                      setPinMode(false);
+                      setPendingBox(null);
+                      setBoxMode(false);
+                      setTimeout(() => composerRef.current?.focus(), 0);
+                    }}
+                    title="在画面上按住拖拽画箭头"
                   />
                 ) : null}
                 {pinMode && !general && canPreview ? (
@@ -1493,6 +1873,11 @@ export function apply(ctx: PluginClientContext) {
             {boxMode && !general && canPreview ? (
               <div className="ar-stage-hint">
                 ▭ 在画面上按住拖拽画框
+              </div>
+            ) : null}
+            {arrowMode && !general && canPreview ? (
+              <div className="ar-stage-hint">
+                ↗ 在画面上按住拖拽画箭头指向问题区域
               </div>
             ) : null}
           </div>
@@ -1608,6 +1993,27 @@ export function apply(ctx: PluginClientContext) {
                 style={{ left: `${scrubPercent}%` }}
               />
               {frameNotes.map((note) => {
+                if (note.durationFrames <= 0) return null;
+                const leftPct = Math.max(0, Math.min(100, (note.sourceFrame / Math.max(1, currentFrames - 1)) * 100));
+                const widthPct = Math.max(0.8, Math.min(100 - leftPct, (note.durationFrames / Math.max(1, currentFrames - 1)) * 100));
+                return (
+                  <div
+                    key={`${note.markerId}:range`}
+                    style={{
+                      position: "absolute",
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                      top: 6,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: note.resolved ? "rgba(16,185,129,0.45)" : "rgba(245,158,11,0.45)",
+                      pointerEvents: "none",
+                      zIndex: 2,
+                    }}
+                  />
+                );
+              })}
+              {frameNotes.map((note) => {
                 const active = selectedNoteId === note.markerId;
                 return (
                   <button
@@ -1644,6 +2050,7 @@ export function apply(ctx: PluginClientContext) {
           onChange={(event) => setText(event.target.value)}
           onFocus={() => {
             if (!general && playerState.playing) {
+              wasPlayingOnFocusRef.current = true;
               void playerNode?.pause();
             }
           }}
@@ -1675,6 +2082,12 @@ export function apply(ctx: PluginClientContext) {
                   setPendingBox(null);
                   setBoxDraft(null);
                   boxDragRef.current = null;
+                  setArrowMode(false);
+                  setPendingArrow(null);
+                  setArrowDraft(null);
+                  arrowDragRef.current = null;
+                  setRangeInFrame(null);
+                  setRangeOutFrame(null);
                 }
               }}
               type="checkbox"
@@ -1694,6 +2107,8 @@ export function apply(ctx: PluginClientContext) {
                 setPendingBox(null);
                 setBoxDraft(null);
                 boxDragRef.current = null;
+                setArrowMode(false);
+                setPendingArrow(null);
               }
             }}
             type="button"
@@ -1715,6 +2130,8 @@ export function apply(ctx: PluginClientContext) {
                 setBoxMode(true);
                 setPinMode(false);
                 setPendingPin(null);
+                setArrowMode(false);
+                setPendingArrow(null);
               }
             }}
             type="button"
@@ -1723,6 +2140,61 @@ export function apply(ctx: PluginClientContext) {
               ? "▭ 已画框 · 重画框"
               : "▭ 在画面上画框"}
           </button>
+          <button
+            className={`ar-btn ${arrowMode || pendingArrow ? "is-active" : ""}`}
+            disabled={general || !canPreview}
+            onClick={() => {
+              if (arrowMode || pendingArrow) {
+                setArrowMode(false);
+                setPendingArrow(null);
+                setArrowDraft(null);
+                arrowDragRef.current = null;
+              } else {
+                setArrowMode(true);
+                setPinMode(false);
+                setPendingPin(null);
+                setBoxMode(false);
+                setPendingBox(null);
+                setBoxDraft(null);
+                boxDragRef.current = null;
+              }
+            }}
+            type="button"
+          >
+            {pendingArrow ? "↗ 已画箭头 · 重画" : "↗ 画箭头"}
+          </button>
+          {!general ? (
+            <>
+              <button
+                className={`ar-btn ${rangeInFrame !== null ? "is-active" : ""}`}
+                onClick={() => setRangeInFrame(previewFrame)}
+                title="把当前帧设为区间入点"
+                type="button"
+              >
+                {rangeInFrame !== null ? `入 ${formatSourceTimecode(rangeInFrame, fps)}` : "设入点"}
+              </button>
+              <button
+                className={`ar-btn ${rangeOutFrame !== null ? "is-active" : ""}`}
+                onClick={() => setRangeOutFrame(previewFrame)}
+                title="把当前帧设为区间出点"
+                type="button"
+              >
+                {rangeOutFrame !== null ? `出 ${formatSourceTimecode(rangeOutFrame, fps)}` : "设出点"}
+              </button>
+              {(rangeInFrame !== null || rangeOutFrame !== null) ? (
+                <button
+                  className="ar-btn"
+                  onClick={() => {
+                    setRangeInFrame(null);
+                    setRangeOutFrame(null);
+                  }}
+                  type="button"
+                >
+                  清除区间
+                </button>
+              ) : null}
+            </>
+          ) : null}
           <select
             aria-label="分类"
             className="ar-btn"
@@ -1745,10 +2217,24 @@ export function apply(ctx: PluginClientContext) {
                 ? t("点击画面选择位置")
                 : boxMode
                   ? "在画面上按住拖拽画框"
-                  : pendingBox
-                    ? "已框选区域 · 写意见后提交"
-                    : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
+                  : arrowMode
+                    ? "在画面上按住拖拽画箭头"
+                    : effectiveRange && effectiveRange.durationFrames > 0
+                      ? `区间 ${formatSourceTimecode(effectiveRange.startFrame, fps)}-${formatSourceTimecode(effectiveRange.startFrame + effectiveRange.durationFrames, fps)}`
+                      : pendingArrow
+                        ? "已画箭头 · 写意见后提交"
+                        : pendingBox
+                          ? "已框选区域 · 写意见后提交"
+                          : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
           </span>
+          <label className="ar-check">
+            <input
+              checked={autoResumePlay}
+              onChange={(e) => setAutoResumePlay(e.target.checked)}
+              type="checkbox"
+            />
+            提交续播
+          </label>
           <button
             className="ar-btn is-primary"
             disabled={Boolean(busy) || !activeAssetId || !text.trim()}
@@ -1837,13 +2323,22 @@ export function apply(ctx: PluginClientContext) {
                           {item.category}
                         </span>
                       ) : null}
-                      {item.box ? (
+                      {item.arrow ? (
+                        <span className="ar-chip" title="已画箭头标记">
+                          ↗ 已画箭头
+                        </span>
+                      ) : item.box ? (
                         <span className="ar-chip" title="已画框标记">
                           ▭ 已画框
                         </span>
                       ) : item.pin ? (
                         <span className="ar-chip" title={t("已标位置")}>
                           ◎ {t("已标位置")}
+                        </span>
+                      ) : null}
+                      {!item.general && item.durationFrames > 0 ? (
+                        <span className="ar-chip" title="区间标记">
+                          ⏱ {formatSourceTimecode(item.sourceFrame, fps)}–{formatSourceTimecode(item.sourceFrame + item.durationFrames, fps)}
                         </span>
                       ) : null}
                       {item.timelineId !== timelineId ? (
@@ -1857,9 +2352,47 @@ export function apply(ctx: PluginClientContext) {
                         ● {item.resolved ? t("已处理") : t("待处理")}
                       </span>
                     </div>
-                    <div className="ar-note-text">
-                      {item.text || t("无内容")}
-                    </div>
+                    {editingId === item.markerId ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }} onClick={(e) => e.stopPropagation()}>
+                        <textarea
+                          className="ar-input"
+                          onChange={(e) => setEditText(e.target.value)}
+                          rows={2}
+                          value={editText}
+                        />
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <select
+                            className="ar-select"
+                            onChange={(e) => setEditCategory(e.target.value)}
+                            value={editCategory}
+                          >
+                            <option value="">分类…</option>
+                            {REVIEW_TAGS.map((tag) => (
+                              <option key={tag} value={tag}>{tag}</option>
+                            ))}
+                          </select>
+                          <button
+                            className="ar-btn is-primary"
+                            disabled={Boolean(busy) || !editText.trim()}
+                            onClick={() => void handleSaveEdit(item)}
+                            type="button"
+                          >
+                            保存
+                          </button>
+                          <button
+                            className="ar-btn is-ghost"
+                            onClick={() => setEditingId(null)}
+                            type="button"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="ar-note-text">
+                        {item.text || t("无内容")}
+                      </div>
+                    )}
                     <div className="ar-note-actions">
                       <button
                         className="ar-btn"
@@ -1871,6 +2404,19 @@ export function apply(ctx: PluginClientContext) {
                         type="button"
                       >
                         {item.resolved ? t("重新打开") : t("标记已处理")}
+                      </button>
+                      <button
+                        className="ar-btn is-ghost"
+                        disabled={Boolean(busy)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setEditingId(item.markerId);
+                          setEditText(item.text);
+                          setEditCategory(item.category ?? "");
+                        }}
+                        type="button"
+                      >
+                        编辑
                       </button>
                       <span className="ar-spacer" />
                       <button
@@ -1914,6 +2460,30 @@ export function apply(ctx: PluginClientContext) {
               ● {t("已处理")} {counts.resolved}
             </span>
             <button
+              className={`ar-btn ${importOpen ? "is-active" : ""}`}
+              disabled={!activeAssetId}
+              onClick={() => {
+                setImportOpen((p) => !p);
+                setExportOpen(false);
+              }}
+              title="粘贴时间码批注批量导入"
+              type="button"
+            >
+              导入意见
+            </button>
+            <button
+              className={`ar-btn ${exportOpen ? "is-active" : ""}`}
+              disabled={displayItems.length === 0}
+              onClick={() => {
+                setExportOpen((p) => !p);
+                setImportOpen(false);
+              }}
+              title="导出 Markdown / CSV 审阅清单"
+              type="button"
+            >
+              导出
+            </button>
+            <button
               className={`ar-btn ${aiOpen ? "is-active" : ""}`}
               disabled={counts.open === 0 || aiBusy}
               onClick={() => setAiOpen((prev) => !prev)}
@@ -1929,6 +2499,48 @@ export function apply(ctx: PluginClientContext) {
             </button>
           </div>
         </div>
+        {importOpen && activeAssetId ? (
+          <div className="ar-aibar" style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+              <strong style={{ fontSize: 11 }}>粘贴源素材时间码意见（支持 MM:SS / HH:MM:SS / 区间 00:12-00:18 [分类] 内容）</strong>
+              <button className="ar-btn is-ghost" onClick={() => setImportOpen(false)} type="button">关闭</button>
+            </div>
+            <textarea
+              className="ar-input"
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={"示例：\n00:08 [画面] 这个机位曝光略暗\n00:15-00:22 [声音] 背景电流声明显"}
+              rows={3}
+              value={importText}
+            />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
+                已识别 {parseTimecodeBatchImport(importText, fps).length} 条有效意见
+              </span>
+              <button
+                className="ar-btn is-primary"
+                disabled={Boolean(busy) || parseTimecodeBatchImport(importText, fps).length === 0}
+                onClick={() => void handleBatchImport()}
+                type="button"
+              >
+                批量导入到素材
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {exportOpen ? (
+          <div className="ar-aibar">
+            <span className="ar-aibar-text">导出「{assetLabel(activeAsset)}」的 {displayItems.length} 条审阅清单：</span>
+            <button className="ar-btn" onClick={() => void copyExport("md")} type="button">复制 Markdown</button>
+            <button className="ar-btn" onClick={() => void copyExport("csv")} type="button">复制 CSV</button>
+            {fileActions ? (
+              <>
+                <button className="ar-btn is-primary" onClick={() => void saveExportFile("md")} type="button">保存 .md</button>
+                <button className="ar-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">保存 .csv</button>
+              </>
+            ) : null}
+            <button className="ar-btn is-ghost" onClick={() => setExportOpen(false)} type="button">取消</button>
+          </div>
+        ) : null}
         {aiOpen && counts.open > 0 ? (
           <div className="ar-aibar">
             <span className="ar-aibar-text">

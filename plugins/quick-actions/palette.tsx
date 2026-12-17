@@ -7,6 +7,7 @@ import type {
   PresetApplyScope,
   QuickActionsState,
   ShortcutSpec,
+  TargetScope,
   UserMacro,
 } from "./shared";
 import {
@@ -16,6 +17,7 @@ import {
   GROUP_FILTER_TABS,
   MARKER_COLOR_META,
   MARKER_COLORS,
+  QUICK_PARAM_PRESETS,
   formatShortcutSpec,
   formatTimecode,
   parseCommandQuery,
@@ -23,6 +25,8 @@ import {
   scoreFuzzyMatch,
 } from "./shared";
 import { useEffect, useMemo, useRef, useState } from "react";
+
+const LAST_PARAMS_STORAGE_KEY = "chatcut.quick-actions.last-params.v1";
 
 export type SelectionContextSummary = {
   timelineId: string;
@@ -33,6 +37,8 @@ export type SelectionContextSummary = {
   audioCount: number;
   speedCount: number;
   selectedNames: string[];
+  sameColorCount?: number;
+  sameTypeCount?: number;
 };
 
 export type PaletteEntry =
@@ -292,11 +298,16 @@ export type CommandPaletteModalProps = {
   onExecuteCommand: (
     commandId: AtomicCommandDef["id"],
     params: CommandParams,
+    scope?: TargetScope,
   ) => Promise<ExecutionResult>;
-  onExecuteMacro: (macroId: string) => Promise<ExecutionResult>;
+  onExecuteMacro: (
+    macroId: string,
+    scope?: TargetScope,
+  ) => Promise<ExecutionResult>;
   onExecutePreset: (
     presetId: string,
     scope: PresetApplyScope,
+    targetScope?: TargetScope,
   ) => Promise<ExecutionResult>;
   onToggleFavorite: (uid: string) => Promise<void>;
   onCapturePreset: () => Promise<AttributePreset | null>;
@@ -318,7 +329,16 @@ export function CommandPaletteModal({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [paramOverrides, setParamOverrides] = useState<
     Record<string, CommandParams>
-  >({});
+  >(() => {
+    try {
+      const raw = localStorage.getItem(LAST_PARAMS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [targetScope, setTargetScope] = useState<TargetScope>("selected");
   const [presetScope, setPresetScope] = useState<PresetApplyScope>("all");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -377,11 +397,11 @@ export function CommandPaletteModal({
     try {
       let res: ExecutionResult;
       if (entry.kind === "command") {
-        res = await onExecuteCommand(entry.def.id, entry.resolvedParams);
+        res = await onExecuteCommand(entry.def.id, entry.resolvedParams, targetScope);
       } else if (entry.kind === "macro") {
-        res = await onExecuteMacro(entry.macro.id);
+        res = await onExecuteMacro(entry.macro.id, targetScope);
       } else {
-        res = await onExecutePreset(entry.preset.id, presetScope);
+        res = await onExecutePreset(entry.preset.id, presetScope, targetScope);
       }
       if (!keepOpen && res.ok) {
         onClose();
@@ -455,10 +475,16 @@ export function CommandPaletteModal({
   }
 
   function updateOverride(commandId: string, patch: Partial<CommandParams>) {
-    setParamOverrides((prev) => ({
-      ...prev,
-      [commandId]: { ...(prev[commandId] ?? {}), ...patch },
-    }));
+    setParamOverrides((prev) => {
+      const next = {
+        ...prev,
+        [commandId]: { ...(prev[commandId] ?? {}), ...patch },
+      };
+      try {
+        localStorage.setItem(LAST_PARAMS_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
   }
 
   return (
@@ -531,6 +557,34 @@ export function CommandPaletteModal({
             </button>
           ))}
         </div>
+
+        {selectionCtx.totalSelected > 0 ? (
+          <div className="qa-scope-pills">
+            <span className="qa-pal-param-label">作用范围：</span>
+            {(
+              [
+                ["selected", `选中片段 (${selectionCtx.totalSelected})`],
+                [
+                  "same-color",
+                  `同色标全部 (${selectionCtx.sameColorCount ?? selectionCtx.totalSelected})`,
+                ],
+                [
+                  "all-same-type",
+                  `全线同类 (${selectionCtx.sameTypeCount ?? selectionCtx.totalSelected})`,
+                ],
+              ] as const
+            ).map(([scopeId, scopeLabel]) => (
+              <button
+                className={`qa-btn is-sm ${targetScope === scopeId ? "is-primary" : ""}`}
+                key={scopeId}
+                onClick={() => setTargetScope(scopeId)}
+                type="button"
+              >
+                {scopeLabel}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <div className="qa-pal-list">
           {entries.length === 0 ? (
@@ -633,6 +687,23 @@ export function CommandPaletteModal({
             onClick={(e) => e.stopPropagation()}
           >
             <span className="qa-pal-param-label">参数：</span>
+            {(QUICK_PARAM_PRESETS[activeEntry.def.id] ?? []).length > 0 ? (
+              <div className="qa-preset-chips">
+                {(QUICK_PARAM_PRESETS[activeEntry.def.id] ?? []).map((chip) => (
+                  <button
+                    className="qa-btn is-sm"
+                    key={chip.label}
+                    onClick={() => {
+                      updateOverride(activeEntry.def.id, chip.params);
+                    }}
+                    title="一键填入预设参数（并记住上次用量）"
+                    type="button"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {activeEntry.def.paramFields.map((field) => {
               const val = (activeEntry.resolvedParams as Record<string, unknown>)[
                 field.key

@@ -1455,3 +1455,102 @@ export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
+
+export type QuickParamPreset = {
+  label: string;
+  params: CommandParams;
+};
+
+export const QUICK_PARAM_PRESETS: Partial<Record<AtomicCommandId, readonly QuickParamPreset[]>> = {
+  "duck-bg": [
+    { label: "-18dB", params: { duckDb: -18 } },
+    { label: "-12dB", params: { duckDb: -12 } },
+    { label: "-6dB", params: { duckDb: -6 } },
+    { label: "0dB", params: { duckDb: 0 } },
+  ],
+  "volume-delta": [
+    { label: "-6dB", params: { deltaDb: -6 } },
+    { label: "-3dB", params: { deltaDb: -3 } },
+    { label: "+3dB", params: { deltaDb: 3 } },
+    { label: "+6dB", params: { deltaDb: 6 } },
+  ],
+  "audio-fades": [
+    { label: "0.3s (9f)", params: { fadeFrames: 9 } },
+    { label: "0.5s (15f)", params: { fadeFrames: 15 } },
+    { label: "1.0s (30f)", params: { fadeFrames: 30 } },
+  ],
+  "video-fades": [
+    { label: "0.3s (9f)", params: { fadeFrames: 9 } },
+    { label: "0.5s (15f)", params: { fadeFrames: 15 } },
+    { label: "1.0s (30f)", params: { fadeFrames: 30 } },
+  ],
+  "set-speed": [
+    { label: "0.5x", params: { speedRate: 0.5 } },
+    { label: "1.25x", params: { speedRate: 1.25 } },
+    { label: "1.5x", params: { speedRate: 1.5 } },
+    { label: "2.0x", params: { speedRate: 2 } },
+  ],
+  "pip-corner": [
+    { label: "右下", params: { corner: "bottom-right", scalePct: 36 } },
+    { label: "左下", params: { corner: "bottom-left", scalePct: 36 } },
+    { label: "右上", params: { corner: "top-right", scalePct: 36 } },
+    { label: "左上", params: { corner: "top-left", scalePct: 36 } },
+  ],
+  "rotate-set": [
+    { label: "90°", params: { degrees: 90 } },
+    { label: "-90°", params: { degrees: -90 } },
+    { label: "180°", params: { degrees: 180 } },
+    { label: "0°", params: { degrees: 0 } },
+  ],
+  "scale-percent": [
+    { label: "100%", params: { scalePct: 100 } },
+    { label: "110%", params: { scalePct: 110 } },
+    { label: "125%", params: { scalePct: 125 } },
+    { label: "150%", params: { scalePct: 150 } },
+  ],
+  "opacity-set": [
+    { label: "100%", params: { opacityPct: 100 } },
+    { label: "80%", params: { opacityPct: 80 } },
+    { label: "50%", params: { opacityPct: 50 } },
+    { label: "25%", params: { opacityPct: 25 } },
+  ],
+};
+
+export type TargetScope = "selected" | "same-color" | "all-same-type";
+
+export function resolveTargetItemIds(
+  timeline: {
+    items: Record<string, { type?: string; clipColor?: string } | undefined>;
+  } | undefined,
+  selectedIds: readonly string[],
+  scope: TargetScope,
+): string[] {
+  const cleanSelected = selectedIds.filter((id) => Boolean(timeline?.items?.[id]));
+  if (scope === "selected" || cleanSelected.length === 0 || !timeline) {
+    return cleanSelected;
+  }
+  const allEntries = Object.entries(timeline.items).filter(
+    (entry): entry is [string, NonNullable<(typeof timeline.items)[string]>] =>
+      Boolean(entry[1]),
+  );
+  if (scope === "same-color") {
+    const colors = new Set(
+      cleanSelected
+        .map((id) => timeline.items[id]?.clipColor)
+        .filter((c): c is string => typeof c === "string" && c.length > 0),
+    );
+    if (colors.size === 0) return cleanSelected;
+    return allEntries
+      .filter(([, item]) => typeof item.clipColor === "string" && colors.has(item.clipColor))
+      .map(([id]) => id);
+  }
+  const types = new Set(
+    cleanSelected
+      .map((id) => timeline.items[id]?.type)
+      .filter((t): t is string => typeof t === "string" && t.length > 0),
+  );
+  if (types.size === 0) return cleanSelected;
+  return allEntries
+    .filter(([, item]) => typeof item.type === "string" && types.has(item.type))
+    .map(([id]) => id);
+}

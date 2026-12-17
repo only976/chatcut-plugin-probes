@@ -69,6 +69,11 @@ export type QuickActionsPanelProps = {
     macrosCount: number;
     presetsCount: number;
   }>;
+  onCaptureFrame?: (frame: number) => Promise<{
+    frame: number;
+    mimeType: string;
+    base64Png: string;
+  }>;
 };
 
 export function QuickActionsWorkspacePanel({
@@ -90,6 +95,7 @@ export function QuickActionsWorkspacePanel({
   onSaveConfig,
   onExportBundle,
   onImportBundle,
+  onCaptureFrame,
 }: QuickActionsPanelProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState(0);
@@ -113,6 +119,35 @@ export function QuickActionsWorkspacePanel({
 
   // Capture preset inline input
   const [presetNameInput, setPresetNameInput] = useState("");
+
+  // Before / After wipe comparison state
+  const [beforeSnap, setBeforeSnap] = useState<{ frame: number; src: string } | null>(null);
+  const [afterSnap, setAfterSnap] = useState<{ frame: number; src: string } | null>(null);
+  const [wipePct, setWipePct] = useState(50);
+  const [captureBusy, setCaptureBusy] = useState(false);
+
+  async function captureSlot(which: "before" | "after") {
+    if (!onCaptureFrame || captureBusy) return;
+    setCaptureBusy(true);
+    try {
+      const res = await onCaptureFrame(selectionCtx.playheadFrame);
+      const dataUrl = `data:${res.mimeType};base64,${res.base64Png}`;
+      if (which === "before") {
+        setBeforeSnap({ frame: res.frame, src: dataUrl });
+        setToast({ ok: true, message: `已定格改前画面 (${res.frame}f)` });
+      } else {
+        setAfterSnap({ frame: res.frame, src: dataUrl });
+        setToast({ ok: true, message: `已捕获当前画面 (${res.frame}f)` });
+      }
+    } catch (err) {
+      setToast({
+        ok: false,
+        message: `画面捕获失败：${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
+      setCaptureBusy(false);
+    }
+  }
 
   // Bundle modal
   const [bundleModal, setBundleModal] = useState<{
@@ -632,6 +667,77 @@ export function QuickActionsWorkspacePanel({
               </button>
             </div>
           </div>
+
+          {/* Before / After Split Wipe Comparison */}
+          {onCaptureFrame ? (
+            <div className="qa-section">
+              <div className="qa-section-head">
+                <span className="qa-section-title">前后对比 (Before / After)</span>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    className="qa-btn is-sm"
+                    disabled={captureBusy}
+                    onClick={() => void captureSlot("before")}
+                    type="button"
+                  >
+                    {beforeSnap ? `更新改前 (${beforeSnap.frame}f)` : "定格改前画面"}
+                  </button>
+                  <button
+                    className="qa-btn is-sm is-primary"
+                    disabled={captureBusy}
+                    onClick={() => void captureSlot("after")}
+                    type="button"
+                  >
+                    {afterSnap ? `更新改后 (${afterSnap.frame}f)` : "捕获当前画面"}
+                  </button>
+                  {(beforeSnap || afterSnap) ? (
+                    <button
+                      className="qa-btn is-sm"
+                      onClick={() => {
+                        setBeforeSnap(null);
+                        setAfterSnap(null);
+                      }}
+                      type="button"
+                    >
+                      清空
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {beforeSnap && afterSnap ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="qa-compare-box">
+                    <img alt="After" className="qa-compare-img" src={afterSnap.src} />
+                    <img
+                      alt="Before"
+                      className="qa-compare-img"
+                      src={beforeSnap.src}
+                      style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}
+                    />
+                    <div className="qa-compare-divider" style={{ left: `${wipePct}%` }} />
+                    <span className="qa-compare-tag" style={{ left: 8 }}>改前 ({beforeSnap.frame}f)</span>
+                    <span className="qa-compare-tag" style={{ right: 8 }}>改后 ({afterSnap.frame}f)</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11 }}>
+                    <span style={{ color: "var(--text-tertiary)" }}>分割滑杆</span>
+                    <input
+                      max={100}
+                      min={0}
+                      onChange={(e) => setWipePct(Number(e.target.value))}
+                      style={{ flex: 1 }}
+                      type="range"
+                      value={wipePct}
+                    />
+                    <span style={{ fontVariantNumeric: "tabular-nums", width: 34 }}>{wipePct}%</span>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
+                  操作前点「定格改前画面」，执行构图/变换/调色命令后点「捕获当前画面」，即可用滑杆直观对比前后差异。
+                </div>
+              )}
+            </div>
+          ) : null}
 
           {/* Full Atomic Command Catalog (with star toggle) */}
           <div className="qa-section">

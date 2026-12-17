@@ -15,6 +15,7 @@
 
 export type ReviewPin = { x: number; y: number };
 export type ReviewBox = { x: number; y: number; w: number; h: number };
+export type ReviewArrow = { x1: number; y1: number; x2: number; y2: number };
 
 export const REVIEW_TAGS = ["画面", "字幕", "声音", "节奏", "其他"] as const;
 
@@ -23,6 +24,8 @@ const BOX_DEF =
   "画面整帧左上角为原点，x向右/y向下，x/y/w/h按整帧宽高归一化到0~1；矩形框以(x,y)为左上角、w/h为宽高";
 const PIN_DEF =
   "画面整帧左上角为原点，x向右/y向下，x/y按整帧宽高归一化到0~1";
+const ARROW_DEF =
+  "画面整帧左上角为原点，x向右/y向下，按整帧宽高归一化到0~1；箭头从起点(x1,y1)指向终点(x2,y2)";
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -50,6 +53,8 @@ export function formatCutReviewNote(input: {
   itemLabel?: string | null;
   pin?: ReviewPin | null;
   box?: ReviewBox | null;
+  arrow?: ReviewArrow | null;
+  durationFrames?: number;
   category?: string | null;
   text: string;
 }): string {
@@ -61,6 +66,12 @@ export function formatCutReviewNote(input: {
   parts.push(
     "位置=时间线帧(动态：不写死帧号，实际位置以 manage_markers/preview_timeline 当前返回的 startFrame 为准；时间线被二次剪辑后可能已位移)",
   );
+  const dur = Math.max(0, Math.round(Number(input.durationFrames) || 0));
+  if (dur > 0) {
+    const startTc = formatTimelineTimecode(input.timelineFrame, input.fps);
+    const endTc = formatTimelineTimecode(input.timelineFrame + dur, input.fps);
+    parts.push(`区间=${startTc}-${endTc}(共${dur}帧)`);
+  }
   if (input.anchor === "item") {
     parts.push(
       `锚点=跟随片段(itemId=${cleanInline(input.itemId, "未知")},名称=${cleanInline(input.itemLabel, "片段")}；片段移动/裁剪/分割时自动跟随，分割时可能复制到各片段，片段被删除时本批注会一并移除)`,
@@ -70,7 +81,13 @@ export function formatCutReviewNote(input: {
       "锚点=时间点(时间线绝对帧；ripple/空隙编辑时由宿主自动平移，删除区间时可能被修剪或移除)",
     );
   }
-  if (input.box) {
+  if (input.arrow) {
+    const a = input.arrow;
+    parts.push(
+      `标注=箭头(x1=${clamp01(a.x1).toFixed(3)},y1=${clamp01(a.y1).toFixed(3)},x2=${clamp01(a.x2).toFixed(3)},y2=${clamp01(a.y2).toFixed(3)})`,
+    );
+    parts.push(`标注说明=${ARROW_DEF}`);
+  } else if (input.box) {
     const b = input.box;
     parts.push(
       `标注=矩形框(x=${clamp01(b.x).toFixed(3)},y=${clamp01(b.y).toFixed(3)},w=${clamp01(b.w).toFixed(3)},h=${clamp01(b.h).toFixed(3)})`,
@@ -93,12 +110,29 @@ export function formatCutReviewNote(input: {
 function parseShapeToken(value: string): {
   pin: ReviewPin | null;
   box: ReviewBox | null;
+  arrow: ReviewArrow | null;
 } {
+  if (value.startsWith("箭头")) {
+    const m = value.match(
+      /x1=([0-9.]+)\s*,\s*y1=([0-9.]+)\s*,\s*x2=([0-9.]+)\s*,\s*y2=([0-9.]+)/,
+    );
+    if (!m) return { pin: null, box: null, arrow: null };
+    return {
+      pin: null,
+      box: null,
+      arrow: {
+        x1: clamp01(Number(m[1])),
+        y1: clamp01(Number(m[2])),
+        x2: clamp01(Number(m[3])),
+        y2: clamp01(Number(m[4])),
+      },
+    };
+  }
   if (value.startsWith("矩形框")) {
     const m = value.match(
       /x=([0-9.]+)\s*,\s*y=([0-9.]+)\s*,\s*w=([0-9.]+)\s*,\s*h=([0-9.]+)/,
     );
-    if (!m) return { pin: null, box: null };
+    if (!m) return { pin: null, box: null, arrow: null };
     return {
       pin: null,
       box: {
@@ -107,23 +141,26 @@ function parseShapeToken(value: string): {
         w: clamp01(Number(m[3])),
         h: clamp01(Number(m[4])),
       },
+      arrow: null,
     };
   }
   if (value.startsWith("点")) {
     const m = value.match(/x=([0-9.]+)\s*,\s*y=([0-9.]+)/);
-    if (!m) return { pin: null, box: null };
+    if (!m) return { pin: null, box: null, arrow: null };
     return {
       pin: { x: clamp01(Number(m[1])), y: clamp01(Number(m[2])) },
       box: null,
+      arrow: null,
     };
   }
-  return { pin: null, box: null };
+  return { pin: null, box: null, arrow: null };
 }
 
 export type ParsedCutReviewNote = {
   resolved: boolean;
   pin: ReviewPin | null;
   box: ReviewBox | null;
+  arrow: ReviewArrow | null;
   category: string | null;
   text: string;
   anchor: "item" | "timeline" | null;
@@ -141,6 +178,7 @@ export function parseCutReviewNote(note: unknown): ParsedCutReviewNote | null {
     const segments = v3[2].split("｜");
     let pin: ReviewPin | null = null;
     let box: ReviewBox | null = null;
+    let arrow: ReviewArrow | null = null;
     let category: string | null = null;
     let text = "";
     let anchor: "item" | "timeline" | null = null;
@@ -161,13 +199,14 @@ export function parseCutReviewNote(note: unknown): ParsedCutReviewNote | null {
         const shape = parseShapeToken(segment.slice(3));
         pin = shape.pin;
         box = shape.box;
+        arrow = shape.arrow;
       } else if (segment.startsWith("分类=")) {
         category = sanitizeTag(segment.slice(3));
       } else if (segment.startsWith("内容=")) {
         text = segment.slice(3);
       }
     }
-    return { resolved, pin, box, category, text, anchor, itemId, itemLabel };
+    return { resolved, pin, box, arrow, category, text, anchor, itemId, itemLabel };
   }
   // Legacy notes: 【成片审阅·待处理】#pin=x,y 正文
   const legacy = note.match(
@@ -183,6 +222,7 @@ export function parseCutReviewNote(note: unknown): ParsedCutReviewNote | null {
         ? { x: clamp01(pinX), y: clamp01(pinY) }
         : null,
     box: null,
+    arrow: null,
     category: null,
     text: (legacy[4] ?? "").trim(),
     anchor: null,
@@ -238,10 +278,13 @@ export function readCutReviewMarker(marker: ReviewMarkerLike): {
   text: string;
   pin: ReviewPin | null;
   box: ReviewBox | null;
+  arrow: ReviewArrow | null;
+  durationFrames: number;
   category: string | null;
   anchor: "item" | "timeline" | null;
 } | null {
   if (!isCutReviewMarker(marker)) return null;
+  const durationFrames = Math.max(0, Math.round(Number(marker.durationFrames) || 0));
   const parsed = parseCutReviewNote(marker.note);
   if (parsed) {
     return {
@@ -249,6 +292,8 @@ export function readCutReviewMarker(marker: ReviewMarkerLike): {
       text: parsed.text,
       pin: parsed.pin,
       box: parsed.box,
+      arrow: parsed.arrow,
+      durationFrames,
       category: parsed.category,
       anchor: parsed.anchor,
     };
@@ -259,6 +304,8 @@ export function readCutReviewMarker(marker: ReviewMarkerLike): {
     text,
     pin: null,
     box: null,
+    arrow: null,
+    durationFrames,
     category: null,
     anchor: null,
   };
@@ -403,4 +450,198 @@ export function hasStaticCutPositionNote(note: unknown): boolean {
     note.includes("审阅v3｜") &&
     /位置=时间线帧\d+\s*\(/.test(note)
   );
+}
+
+export function rewriteCutReviewNoteContent(
+  note: unknown,
+  options: {
+    text: string;
+    category?: string | null;
+    durationFrames?: number;
+    fps?: number;
+    timelineFrame?: number;
+  },
+): string {
+  const safeText = options.text.trim().replace(/｜/g, "|");
+  const tag = sanitizeTag(options.category);
+  const fps = normalizeFps(options.fps);
+  const dur = options.durationFrames !== undefined ? Math.max(0, Math.round(options.durationFrames)) : undefined;
+  if (typeof note === "string" && /^【成片审阅·(待处理|已处理)】\s*审阅v3[｜|]/.test(note.trim())) {
+    const trimmed = note.trim();
+    const headerMatch = trimmed.match(/^(【成片审阅·(?:待处理|已处理)】\s*审阅v3[｜|])\s*([\s\S]*)$/);
+    if (headerMatch) {
+      const prefix = headerMatch[1];
+      const segments = headerMatch[2].split("｜").filter((seg) => {
+        if (seg.startsWith("分类=")) return false;
+        if (seg.startsWith("内容=")) return false;
+        if (dur !== undefined && seg.startsWith("区间=")) return false;
+        if (seg === STATUS_TAIL) return false;
+        return seg.trim().length > 0;
+      });
+      if (dur !== undefined && dur > 0 && options.timelineFrame !== undefined) {
+        const rangeSeg = `区间=${formatTimelineTimecode(options.timelineFrame, fps)}-${formatTimelineTimecode(options.timelineFrame + dur, fps)}(共${dur}帧)`;
+        const posIdx = segments.findIndex((s) => s.startsWith("位置="));
+        segments.splice(posIdx >= 0 ? posIdx + 1 : 1, 0, rangeSeg);
+      }
+      if (tag) segments.push(`分类=${tag}`);
+      segments.push(`内容=${safeText}`);
+      segments.push(STATUS_TAIL);
+      return `${prefix}${segments.join("｜")}`;
+    }
+  }
+  const parsed = parseCutReviewNote(note);
+  const status = parsed?.resolved ? "已处理" : "待处理";
+  return `【成片审阅·${status}】${tag ? `[${tag}] ` : ""}${safeText}`;
+}
+
+export type ParsedBatchReviewLine = {
+  startFrame: number;
+  durationFrames: number;
+  category: string | null;
+  text: string;
+  timecodeLabel: string;
+};
+
+function parseSingleTimecodeToFrames(token: string, fps: number): number | null {
+  const clean = token.trim().replace(/^[\[\(【]/, "").replace(/[\]\)】]$/, "");
+  // HH:MM:SS:FF (4 parts) or HH:MM:SS(.frac) or MM:SS(.frac) or MM:SS:FF
+  const m4 = clean.match(/^(\d{1,2}):(\d{2}):(\d{2})[:.](\d{1,3})$/);
+  if (m4) {
+    const h = Number(m4[1]);
+    const min = Number(m4[2]);
+    const sec = Number(m4[3]);
+    const tail = m4[4];
+    const extraFrames = clean.includes(":") && tail.length <= 2 && clean.lastIndexOf(":") > 5
+      ? Number(tail)
+      : Math.round(Number(`0.${tail}`) * fps);
+    return Math.max(0, Math.round((h * 3600 + min * 60 + sec) * fps + extraFrames));
+  }
+  const m3 = clean.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+  if (m3) {
+    const h = Number(m3[1]);
+    const min = Number(m3[2]);
+    const sec = Number(m3[3]);
+    return Math.max(0, Math.round((h * 3600 + min * 60 + sec) * fps));
+  }
+  const m2f = clean.match(/^(\d{1,3}):(\d{2})\.(\d{1,2})$/);
+  if (m2f) {
+    const min = Number(m2f[1]);
+    const sec = Number(m2f[2]);
+    const frac = m2f[3];
+    // Interpret .ff as frames if <= fps, else fractional seconds
+    const num = Number(frac);
+    const frames = frac.length === 2 && num < Math.ceil(fps) ? num : Math.round((num / Math.pow(10, frac.length)) * fps);
+    return Math.max(0, Math.round((min * 60 + sec) * fps + frames));
+  }
+  const m2 = clean.match(/^(\d{1,3}):(\d{2})$/);
+  if (m2) {
+    const min = Number(m2[1]);
+    const sec = Number(m2[2]);
+    return Math.max(0, Math.round((min * 60 + sec) * fps));
+  }
+  return null;
+}
+
+export function parseTimecodeBatchImport(raw: string, fpsInput: number): ParsedBatchReviewLine[] {
+  const fps = normalizeFps(fpsInput);
+  const lines = raw.split(/\r?\n/);
+  const out: ParsedBatchReviewLine[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    // Match optional leading bullet/index, optional bracketed timecode or range, optional [category], then comment text
+    const m = line.match(
+      /^(?:[-*•]\s*|\d+[.)、]\s*)?[\[\(【]?(\d{1,3}:\d{2}(?::\d{2})?(?:[:.]\d{1,3})?)(?:\s*[-~～—–]\s*(\d{1,3}:\d{2}(?::\d{2})?(?:[:.]\d{1,3})?))?[\]\)】]?\s*(?:[\[\(【]([^\]\)】]{1,12})[\]\)】]\s*)?[:：\-–—]?\s*(.+)$/,
+    );
+    if (!m) continue;
+    const startFrame = parseSingleTimecodeToFrames(m[1]!, fps);
+    if (startFrame === null) continue;
+    const endFrame = m[2] ? parseSingleTimecodeToFrames(m[2], fps) : null;
+    const durationFrames =
+      endFrame !== null && endFrame > startFrame ? endFrame - startFrame : 0;
+    const category = m[3] ? sanitizeTag(m[3]) : null;
+    const text = (m[4] ?? "").trim();
+    if (!text) continue;
+    out.push({
+      startFrame,
+      durationFrames,
+      category,
+      text: text.slice(0, 1000),
+      timecodeLabel: m[2] ? `${m[1]}-${m[2]}` : m[1]!,
+    });
+  }
+  return out;
+}
+
+export type ReviewExportItem = {
+  index: number;
+  resolved: boolean;
+  timecode: string;
+  rangeEndTimecode?: string;
+  frame: number;
+  durationFrames: number;
+  anchorLabel: string;
+  category: string | null;
+  shapeLabel: string;
+  text: string;
+};
+
+export function formatReviewMarkdown(
+  items: readonly ReviewExportItem[],
+  meta: { title: string; subtitle: string },
+): string {
+  const openCount = items.filter((i) => !i.resolved).length;
+  const doneCount = items.length - openCount;
+  const lines: string[] = [
+    `# ${meta.title}`,
+    "",
+    `> ${meta.subtitle} ｜ 共 ${items.length} 条（待处理 ${openCount} · 已处理 ${doneCount}）`,
+    "",
+    "| # | 状态 | 时间码 | 锚点/位置 | 分类 | 画面标注 | 修改意见 |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  for (const item of items) {
+    const status = item.resolved ? "✅ 已处理" : "🔴 待处理";
+    const tc = item.rangeEndTimecode
+      ? `${item.timecode} - ${item.rangeEndTimecode}`
+      : item.timecode;
+    const safeText = item.text.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+    lines.push(
+      `| ${item.index} | ${status} | \`${tc}\` | ${item.anchorLabel.replace(/\|/g, "/")} | ${item.category || "-"} | ${item.shapeLabel || "-"} | ${safeText} |`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function csvCell(value: unknown): string {
+  const s = String(value ?? "");
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+export function formatReviewCsv(
+  items: readonly ReviewExportItem[],
+  meta: { title: string; subtitle: string },
+): string {
+  const header = ["序号", "状态", "入点时间码", "出点时间码", "帧号", "区间帧数", "锚点", "分类", "画面标注", "修改意见", "工程来源"];
+  const rows = [header.map(csvCell).join(",")];
+  for (const item of items) {
+    rows.push(
+      [
+        item.index,
+        item.resolved ? "已处理" : "待处理",
+        item.timecode,
+        item.rangeEndTimecode || "",
+        item.frame,
+        item.durationFrames,
+        item.anchorLabel,
+        item.category || "",
+        item.shapeLabel || "",
+        item.text,
+        `${meta.title} (${meta.subtitle})`,
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  return `\uFEFF${rows.join("\n")}`;
 }

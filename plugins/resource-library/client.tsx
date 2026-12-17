@@ -11,8 +11,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import {
+  COLOR_FILTERS,
+  DEFAULT_BOARD_ID,
+  type FavoriteBoard,
+  normalizeBoards,
+  resolveItemBoardIds,
+  suggestEnglishQuery,
+} from "./search-helpers";
 
-export const inject = ["slots", "locale", "remote", "drag"];
+export const inject = ["slots", "locale", "remote", "drag", "project", "playback"];
 
 type ProviderInfo = {
   id: string;
@@ -82,6 +90,7 @@ type SearchMeta = {
   commercialOnly: boolean;
   orientation: Orientation;
   duration: DurationFilter;
+  color: string;
   page: number;
   hasMore: boolean;
   total: number;
@@ -128,6 +137,9 @@ const PROVIDER_KEY_HINTS: Record<string, string> = {
 };
 const FAVORITES_STORAGE_KEY = "chatcut.resource-library.favorites.v1";
 const RECENT_STORAGE_KEY = "chatcut.resource-library.recent-searches.v1";
+const BOARDS_STORAGE_KEY = "chatcut.resource-library.boards.v1";
+const FAV_BOARD_MAP_STORAGE_KEY = "chatcut.resource-library.fav-boards.v1";
+const AUTO_TRANSLATE_STORAGE_KEY = "chatcut.resource-library.auto-translate.v1";
 
 function interleaveLists(lists: AssetView[][]): AssetView[] {
   const out: AssetView[] = [];
@@ -590,7 +602,7 @@ function HoverableMedia({
 }
 
 export function apply(ctx: PluginClientContext) {
-  const { drag, locale, remote, slots } = ctx;
+  const { drag, locale, remote, slots, project, playback } = ctx;
   if (!locale || !slots) return;
 
   const zh: Record<string, string> = {
@@ -687,6 +699,39 @@ export function apply(ctx: PluginClientContext) {
     const [commercialOnly, setCommercialOnly] = useState(false);
     const [orientation, setOrientation] = useState<Orientation>("");
     const [duration, setDuration] = useState<DurationFilter>("");
+    const [colorFilter, setColorFilter] = useState<string>("");
+    const [autoTranslate, setAutoTranslate] = useState<boolean>(() => {
+      try {
+        return localStorage.getItem(AUTO_TRANSLATE_STORAGE_KEY) !== "0";
+      } catch {
+        return true;
+      }
+    });
+    const [boards, setBoards] = useState<FavoriteBoard[]>(() => {
+      try {
+        const raw = localStorage.getItem(BOARDS_STORAGE_KEY);
+        return normalizeBoards(raw ? JSON.parse(raw) : undefined);
+      } catch {
+        return normalizeBoards(undefined);
+      }
+    });
+    const [favBoardMap, setFavBoardMap] = useState<Record<string, string[]>>(() => {
+      try {
+        const raw = localStorage.getItem(FAV_BOARD_MAP_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    });
+    const [activeBoardId, setActiveBoardId] = useState<string>("__all__");
+    const [newBoardName, setNewBoardName] = useState("");
+    const [showNewBoard, setShowNewBoard] = useState(false);
+    const [audioPreviewKey, setAudioPreviewKey] = useState<string | null>(null);
+    const [audioPlaying, setAudioPlaying] = useState(false);
+    const [audioProgress, setAudioProgress] = useState(0);
+    const audioElRef = useRef<HTMLAudioElement | null>(null);
+    const [insertingKey, setInsertingKey] = useState<string | null>(null);
     const [recentSearches, setRecentSearches] = useState<string[]>(() => {
       try {
         const raw = localStorage.getItem(RECENT_STORAGE_KEY);
@@ -987,12 +1032,183 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    useEffect(() => {
+      return () => {
+        const el = audioElRef.current;
+        if (el) {
+          el.pause();
+          el.src = "";
+          audioElRef.current = null;
+        }
+      };
+    }, []);
+
+    function toggleAudioPreview(item: AssetView) {
+      const key = `${item.provider}:${item.id}`;
+      const src = item.previewUrl || item.variants[0]?.url || "";
+      if (!src) {
+        setToast("该音频暂无可试听地址");
+        return;
+      }
+      if (!audioElRef.current) {
+        const audio = new Audio();
+        audio.preload = "none";
+        audio.addEventListener("timeupdate", () => {
+          if (audio.duration > 0 && Number.isFinite(audio.duration)) {
+            setAudioProgress(Math.min(1, Math.max(0, audio.currentTime / audio.duration)));
+          }
+        });
+        audio.addEventListener("ended", () => {
+          setAudioPlaying(false);
+          setAudioProgress(0);
+        });
+        audio.addEventListener("error", () => {
+          setAudioPlaying(false);
+          setToast("音频预览加载失败");
+        });
+        audioElRef.current = audio;
+      }
+      const audio = audioElRef.current;
+      if (audioPreviewKey === key && !audio.paused) {
+        audio.pause();
+        setAudioPlaying(false);
+        return;
+      }
+      if (audioPreviewKey !== key) {
+        audio.pause();
+        audio.src = src;
+        audio.currentTime = 0;
+        setAudioPreviewKey(key);
+        setAudioProgress(0);
+      }
+      void audio.play().then(
+        () => setAudioPlaying(true),
+        () => {
+          setAudioPlaying(false);
+          setToast("浏览器阻止了音频自动播放或链接不可用");
+        },
+      );
+    }
+
+    function saveBoards(next: FavoriteBoard[]) {
+      const normalized = normalizeBoards(next);
+      setBoards(normalized);
+      try {
+        localStorage.setItem(BOARDS_STORAGE_KEY, JSON.stringify(normalized));
+      } catch {
+        // ignore storage error
+      }
+    }
+
+    function saveFavBoardMap(next: Record<string, string[]>) {
+      setFavBoardMap(next);
+      try {
+        localStorage.setItem(FAV_BOARD_MAP_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage error
+      }
+    }
+
+    function createBoard() {
+      const name = newBoardName.trim();
+      if (!name) return;
+      const id = `board-${Date.now().toString(36)}`;
+      saveBoards([...boards, { id, name, createdAt: Date.now() }]);
+      setNewBoardName("");
+      setShowNewBoard(false);
+      setActiveBoardId(id);
+      setToast(`已新建画板「${name}」`);
+    }
+
+    function deleteBoard(boardId: string) {
+      if (boardId === DEFAULT_BOARD_ID) return;
+      saveBoards(boards.filter((b) => b.id !== boardId));
+      const nextMap: Record<string, string[]> = {};
+      for (const [k, list] of Object.entries(favBoardMap)) {
+        const filtered = list.filter((id) => id !== boardId);
+        nextMap[k] = filtered.length > 0 ? filtered : [DEFAULT_BOARD_ID];
+      }
+      saveFavBoardMap(nextMap);
+      if (activeBoardId === boardId) setActiveBoardId("__all__");
+    }
+
+    async function insertItemToPlayhead(item: AssetView, indexOverride?: number) {
+      const key = `${item.provider}:${item.id}`;
+      if (insertingKey === key) return;
+      const index = indexOverride ?? preferredVariantIndex(item);
+      const variant = item.variants[index] ?? item.variants[0];
+      if (!variant) {
+        setToast("该素材没有可插入的文件地址");
+        return;
+      }
+      setInsertingKey(key);
+      markImportState(key, { status: "importing" });
+      try {
+        const snapshot = project?.getSnapshot();
+        const frame = Math.max(
+          0,
+          Math.round(playback?.editor.getSnapshot().frame ?? 0),
+        );
+        const timelineId = snapshot?.state.timelineId;
+        const res = await remote.resourceLibrary.insertAtPlayhead({
+          assetId: importedAssetIdFor(item),
+          timelineId,
+          frame,
+          durationSec: item.kind === "icon" ? 3 : 5,
+          provider: item.provider,
+          sourceId: item.id,
+          kind: item.kind,
+          title: item.title,
+          creator: item.creator,
+          creatorUrl: item.creatorUrl,
+          sourcePageUrl: item.sourcePageUrl,
+          thumbnailUrl: item.thumbnailUrl,
+          previewUrl: item.previewUrl,
+          url: variant.url,
+          variantLabel: variant.label,
+          mime: variant.mime,
+          format: item.format,
+          licenseId: item.license.id,
+          licenseName: item.license.name,
+          licenseUrl: item.license.url,
+          attributionRequired: item.license.attributionRequired,
+          commercialUse: item.license.commercialUse,
+          derivatives: item.license.derivatives,
+          shareAlike: item.license.shareAlike,
+          attributionText: item.license.attributionText,
+        });
+        if (!res.ok) throw res.error;
+        const inserted = res.value;
+        markImportState(key, {
+          status: "done",
+          reused: inserted.reused,
+          assetId: inserted.assetId,
+        });
+        setToast(`已插入到播放头（第 ${inserted.startFrame} 帧）`);
+        void refreshImports();
+        void refreshCacheInfo();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        markImportState(key, { status: "error", error: message });
+        setToast(`插入失败：${message}`);
+      } finally {
+        setInsertingKey(null);
+      }
+    }
+
     function toggleFavorite(item: AssetView) {
       const key = `${item.provider}:${item.id}`;
       const exists = Boolean(favorites[key]);
       const next = { ...favorites };
-      if (exists) delete next[key];
-      else next[key] = item;
+      if (exists) {
+        delete next[key];
+      } else {
+        next[key] = item;
+        if (!favBoardMap[key]) {
+          const targetBoard = activeBoardId !== "__all__" ? activeBoardId : DEFAULT_BOARD_ID;
+          saveFavBoardMap({ ...favBoardMap, [key]: [targetBoard] });
+        }
+      }
       setFavorites(next);
       try {
         localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
@@ -1011,15 +1227,23 @@ export function apply(ctx: PluginClientContext) {
       commercialOnly?: boolean;
       orientation?: Orientation;
       duration?: DurationFilter;
+      color?: string;
       page?: number;
       append?: boolean;
       providerId?: string;
+      rawQuery?: boolean;
     }) {
-      const q = (options?.query ?? query).trim();
+      const rawQ = (options?.query ?? query).trim();
+      const cnSuggestion = !options?.rawQuery ? suggestEnglishQuery(rawQ) : null;
+      const q =
+        autoTranslate && cnSuggestion && !options?.rawQuery
+          ? cnSuggestion.suggested
+          : rawQ;
       const nextKind = options?.kind ?? kind;
       const nextCommercial = options?.commercialOnly ?? commercialOnly;
       const nextOrientation = options?.orientation ?? orientation;
       const nextDuration = options?.duration ?? duration;
+      const nextColor = options?.color ?? colorFilter;
       const page = options?.page ?? 1;
       const append = Boolean(options?.append);
       const scopeId = options?.providerId ?? activeId;
@@ -1088,6 +1312,7 @@ export function apply(ctx: PluginClientContext) {
               perPage: perProvider,
               orientation: nextOrientation,
               duration: nextDuration,
+              color: nextColor,
             }),
           ),
         );
@@ -1119,6 +1344,9 @@ export function apply(ctx: PluginClientContext) {
         if (lists.length === 0) {
           throw new Error(failures.join("；") || "检索失败");
         }
+        if (autoTranslate && cnSuggestion && !options?.rawQuery) {
+          notices.unshift(`已自动译为英文检索「${cnSuggestion.suggested}」`);
+        }
         if (skippedCount > 0) {
           notices.unshift(
             `已跳过 ${skippedCount} 个不支持「${KIND_LABEL[nextKind] ?? nextKind}」的来源`,
@@ -1136,6 +1364,7 @@ export function apply(ctx: PluginClientContext) {
           commercialOnly: nextCommercial,
           orientation: nextOrientation,
           duration: nextDuration,
+          color: nextColor,
           page,
           hasMore,
           total,
@@ -1151,6 +1380,19 @@ export function apply(ctx: PluginClientContext) {
           setLoading(false);
           setLoadingMore(false);
         }
+      }
+    }
+
+    function changeColorFilter(nextColor: string) {
+      const target = colorFilter === nextColor ? "" : nextColor;
+      setColorFilter(target);
+      if (searchMeta) {
+        void performSearch({
+          query: query.trim() || searchMeta.query,
+          kind,
+          color: target,
+          page: 1,
+        });
       }
     }
 
@@ -2105,18 +2347,104 @@ export function apply(ctx: PluginClientContext) {
                 </Button>
               </div>
             ) : (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
-                  gap: "12px 10px",
-                }}
-              >
-                {Object.entries(favorites).map(([favKey, item]) => {
+              <div className="space-y-3">
+                {/* 收藏画板分类栏 */}
+                <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-1.5 rounded-lg border p-2">
+                  <button
+                    className={
+                      activeBoardId === "__all__"
+                        ? "bg-surface-elevated text-text-primary rounded-md px-2 py-0.5 text-[11px] font-medium shadow-sm"
+                        : "text-text-tertiary hover:text-text-primary rounded-md px-2 py-0.5 text-[11px]"
+                    }
+                    onClick={() => setActiveBoardId("__all__")}
+                    type="button"
+                  >
+                    全部 ({Object.keys(favorites).length})
+                  </button>
+                  {boards.map((board) => {
+                    const count = Object.keys(favorites).filter((k) =>
+                      resolveItemBoardIds(favBoardMap[k]).includes(board.id),
+                    ).length;
+                    const active = activeBoardId === board.id;
+                    return (
+                      <div className="inline-flex items-center gap-0.5" key={board.id}>
+                        <button
+                          className={
+                            active
+                              ? "bg-surface-elevated text-text-primary rounded-md px-2 py-0.5 text-[11px] font-medium shadow-sm"
+                              : "text-text-tertiary hover:text-text-primary rounded-md px-2 py-0.5 text-[11px]"
+                          }
+                          onClick={() => setActiveBoardId(board.id)}
+                          type="button"
+                        >
+                          {board.name} ({count})
+                        </button>
+                        {board.id !== DEFAULT_BOARD_ID && active ? (
+                          <button
+                            className="text-text-tertiary hover:text-destructive px-0.5 text-[10px]"
+                            onClick={() => deleteBoard(board.id)}
+                            title="删除该画板（素材保留在默认收藏）"
+                            type="button"
+                          >
+                            ×
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                  {showNewBoard ? (
+                    <div className="ml-auto flex items-center gap-1">
+                      <input
+                        className="border-divider bg-background text-text-primary h-6 w-24 rounded border px-1.5 text-[11px] outline-none"
+                        onChange={(e) => setNewBoardName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            createBoard();
+                          }
+                        }}
+                        placeholder="画板名称…"
+                        value={newBoardName}
+                      />
+                      <Button onClick={createBoard} size="compact" variant="secondary">
+                        创建
+                      </Button>
+                      <Button onClick={() => setShowNewBoard(false)} size="compact" variant="ghost">
+                        取消
+                      </Button>
+                    </div>
+                  ) : (
+                    <button
+                      className="border-divider text-text-secondary hover:text-text-primary ml-auto rounded-md border border-dashed px-2 py-0.5 text-[10px]"
+                      onClick={() => setShowNewBoard(true)}
+                      type="button"
+                    >
+                      + 新建画板
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
+                    gap: "12px 10px",
+                  }}
+                >
+                {Object.entries(favorites)
+                  .filter(([favKey]) =>
+                    activeBoardId === "__all__"
+                      ? true
+                      : resolveItemBoardIds(favBoardMap[favKey]).includes(activeBoardId),
+                  )
+                  .map(([favKey, item]) => {
                   const importState = importStates[favKey];
                   const quickBusy = importState?.status === "importing";
                   const quickDone = importState?.status === "done";
                   const quickFailed = importState?.status === "error";
+                  const isInserting = insertingKey === favKey;
+                  const isAudioPlaying = audioPreviewKey === favKey && audioPlaying;
+                  const itemBoards = resolveItemBoardIds(favBoardMap[favKey]);
                   return (
                     <div
                       className="group flex min-w-0 cursor-pointer flex-col gap-1 text-left"
@@ -2166,10 +2494,32 @@ export function apply(ctx: PluginClientContext) {
                         }}
                       >
                         {item.kind === "audio" ? (
-                          <AudioWave
-                            height={88}
-                            seed={`${item.provider}:${item.id}`}
-                          />
+                          <>
+                            <AudioWave
+                              height={88}
+                              seed={`${item.provider}:${item.id}`}
+                            />
+                            <button
+                              aria-label={isAudioPlaying ? "暂停试听" : "试听音频"}
+                              className="absolute bottom-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white shadow"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleAudioPreview(item);
+                              }}
+                              style={{ backgroundColor: "rgba(37,99,235,0.88)" }}
+                              type="button"
+                            >
+                              {isAudioPlaying ? "❚❚" : "▶"}
+                            </button>
+                            {audioPreviewKey === favKey ? (
+                              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                                <div
+                                  className="h-full bg-sky-400 transition-all"
+                                  style={{ width: `${Math.round(audioProgress * 100)}%` }}
+                                />
+                              </div>
+                            ) : null}
+                          </>
                         ) : item.thumbnailUrl ? (
                           <img
                             alt=""
@@ -2220,44 +2570,77 @@ export function apply(ctx: PluginClientContext) {
                         <div className="truncate text-xs font-medium">
                           {item.title}
                         </div>
-                        <div className="text-text-tertiary truncate text-[10px]">
-                          {item.creator || item.provider}
+                        <div className="flex items-center justify-between gap-1 text-text-tertiary text-[10px]">
+                          <span className="truncate">{item.creator || item.provider}</span>
+                          {boards.length > 1 ? (
+                            <select
+                              aria-label="画板归属"
+                              className="border-divider bg-surface-overlay text-text-secondary max-w-[74px] truncate rounded border px-1 text-[9px]"
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                saveFavBoardMap({ ...favBoardMap, [favKey]: [e.target.value] });
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              value={itemBoards[0] ?? DEFAULT_BOARD_ID}
+                            >
+                              {boards.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : null}
                         </div>
                         <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                           <LicenseBadge compact license={item.license} />
-                          {quickDone && importState?.assetId ? (
-                            <DragToTimelineHandle
-                              assetId={importState.assetId}
-                              compact
-                              label="拖入"
-                            />
-                          ) : (
+                          <div className="flex shrink-0 items-center gap-1">
                             <button
-                              className={
-                                quickFailed
-                                  ? "border-destructive/40 text-destructive inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
-                                  : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
-                              }
-                              disabled={quickBusy}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                quickImport(item);
+                              className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                              disabled={isInserting}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void insertItemToPlayhead(item);
                               }}
+                              title="导入并直接插入当前播放头"
                               type="button"
                             >
-                              <Icon name="download" size={10} />
-                              {quickBusy
-                                ? "导入中…"
-                                : quickFailed
-                                  ? "重试"
-                                  : "导入"}
+                              {isInserting ? "…" : "⬇ 插头"}
                             </button>
-                          )}
+                            {quickDone && importState?.assetId ? (
+                              <DragToTimelineHandle
+                                assetId={importState.assetId}
+                                compact
+                                label="拖入"
+                              />
+                            ) : (
+                              <button
+                                className={
+                                  quickFailed
+                                    ? "border-destructive/40 text-destructive inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                                    : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                                }
+                                disabled={quickBusy}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  quickImport(item);
+                                }}
+                                type="button"
+                              >
+                                <Icon name="download" size={10} />
+                                {quickBusy
+                                  ? "…"
+                                  : quickFailed
+                                    ? "重试"
+                                    : "导入"}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
             <div className="text-text-tertiary mt-5 text-center text-[10px] leading-relaxed">
@@ -2378,6 +2761,40 @@ export function apply(ctx: PluginClientContext) {
                 </Button>
               </div>
 
+              {(() => {
+                const suggestion = suggestEnglishQuery(query);
+                if (!suggestion) return null;
+                return (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="text-text-tertiary">中文词译：</span>
+                    <button
+                      className="border-divider bg-surface-overlay hover:bg-surface-elevated text-text-primary rounded-full border px-2 py-0.5 font-medium"
+                      onClick={() => {
+                        setQuery(suggestion.suggested);
+                        void performSearch({ query: suggestion.suggested, page: 1, rawQuery: true });
+                      }}
+                      type="button"
+                    >
+                      用英文搜「{suggestion.suggested}」
+                    </button>
+                    <label className="text-text-tertiary ml-auto flex cursor-pointer items-center gap-1">
+                      <input
+                        checked={autoTranslate}
+                        onChange={(e) => {
+                          const v = e.target.checked;
+                          setAutoTranslate(v);
+                          try {
+                            localStorage.setItem(AUTO_TRANSLATE_STORAGE_KEY, v ? "1" : "0");
+                          } catch {}
+                        }}
+                        type="checkbox"
+                      />
+                      自动中译英检索
+                    </label>
+                  </div>
+                );
+              })()}
+
               {recentSearches.length > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
                   <span className="text-text-tertiary">最近搜索</span>
@@ -2459,6 +2876,33 @@ export function apply(ctx: PluginClientContext) {
                     <option value="medium">15–60 秒</option>
                     <option value="long">60 秒以上</option>
                   </select>
+                ) : null}
+                {(kind === "all" || kind === "image" || kind === "video") ? (
+                  <div className="flex items-center gap-1" title="按主色调筛选（Pexels / Pixabay / Unsplash 支持）">
+                    {COLOR_FILTERS.map((swatch) => {
+                      const active = colorFilter === swatch.id;
+                      return (
+                        <button
+                          aria-label={`颜色：${swatch.label}`}
+                          className={
+                            active
+                              ? "ring-primary h-4 w-4 shrink-0 rounded-full ring-2 ring-offset-1"
+                              : "border-divider h-3.5 w-3.5 shrink-0 rounded-full border opacity-85 hover:opacity-100"
+                          }
+                          key={swatch.id || "all-color"}
+                          onClick={() => changeColorFilter(swatch.id)}
+                          style={{
+                            background:
+                              swatch.id === ""
+                                ? "conic-gradient(#e5484d, #f5d90a, #30a46c, #0090ff, #8e4ec6, #e5484d)"
+                                : swatch.hex,
+                          }}
+                          title={`主色调：${swatch.label}`}
+                          type="button"
+                        />
+                      );
+                    })}
+                  </div>
                 ) : null}
                 <span className="text-text-tertiary ml-auto text-[10px] tabular-nums">
                   {searchMeta
@@ -2664,10 +3108,33 @@ export function apply(ctx: PluginClientContext) {
                           }}
                         >
                           {item.kind === "audio" ? (
-                            <AudioWave
-                              seed={`${item.provider}:${item.id}`}
-                              height={88}
-                            />
+                            <>
+                              <AudioWave
+                                seed={`${item.provider}:${item.id}`}
+                                height={88}
+                              />
+                              <button
+                                aria-label={audioPreviewKey === key && audioPlaying ? "暂停试听" : "试听音频"}
+                                className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white shadow"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  toggleAudioPreview(item);
+                                }}
+                                style={{ backgroundColor: "rgba(37,99,235,0.88)" }}
+                                title="面板内直接试听音频"
+                                type="button"
+                              >
+                                {audioPreviewKey === key && audioPlaying ? "❚❚" : "▶"}
+                              </button>
+                              {audioPreviewKey === key ? (
+                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                                  <div
+                                    className="h-full bg-sky-400 transition-all"
+                                    style={{ width: `${Math.round(audioProgress * 100)}%` }}
+                                  />
+                                </div>
+                              ) : null}
+                            </>
                           ) : item.thumbnailUrl ? (
                             <img
                               alt=""
@@ -2775,39 +3242,53 @@ export function apply(ctx: PluginClientContext) {
                           </div>
                           <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                             <LicenseBadge compact license={item.license} />
-                            {quickDone && importState?.assetId ? (
-                              <DragToTimelineHandle
-                                assetId={importState.assetId}
-                                compact
-                                label="拖入"
-                              />
-                            ) : (
+                            <div className="flex shrink-0 items-center gap-1">
                               <button
-                                className={
-                                  quickFailed
-                                    ? "border-destructive/40 text-destructive hover:bg-destructive/10 inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
-                                    : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
-                                }
-                                disabled={quickBusy}
+                                className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
+                                disabled={insertingKey === key}
                                 onClick={(event) => {
                                   event.stopPropagation();
-                                  quickImport(item);
+                                  void insertItemToPlayhead(item);
                                 }}
-                                title={
-                                  quickFailed
-                                    ? `导入失败：${importState?.error ?? "未知错误"}，点击重试`
-                                    : "使用默认规格直接导入素材池"
-                                }
+                                title="导入并直接插入当前播放头位置"
                                 type="button"
                               >
-                                <Icon name="download" size={10} />
-                                {quickBusy
-                                  ? "导入中…"
-                                  : quickFailed
-                                    ? "重试"
-                                    : "导入"}
+                                {insertingKey === key ? "…" : "⬇ 插头"}
                               </button>
-                            )}
+                              {quickDone && importState?.assetId ? (
+                                <DragToTimelineHandle
+                                  assetId={importState.assetId}
+                                  compact
+                                  label="拖入"
+                                />
+                              ) : (
+                                <button
+                                  className={
+                                    quickFailed
+                                      ? "border-destructive/40 text-destructive hover:bg-destructive/10 inline-flex shrink-0 items-center gap-1 rounded-md border bg-transparent px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                                      : "border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-70"
+                                  }
+                                  disabled={quickBusy}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    quickImport(item);
+                                  }}
+                                  title={
+                                    quickFailed
+                                      ? `导入失败：${importState?.error ?? "未知错误"}，点击重试`
+                                      : "使用默认规格直接导入素材池"
+                                  }
+                                  type="button"
+                                >
+                                  <Icon name="download" size={10} />
+                                  {quickBusy
+                                    ? "…"
+                                    : quickFailed
+                                      ? "重试"
+                                      : "导入"}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -2827,8 +3308,10 @@ export function apply(ctx: PluginClientContext) {
                             commercialOnly: searchMeta.commercialOnly,
                             orientation: searchMeta.orientation,
                             duration: searchMeta.duration,
+                            color: searchMeta.color,
                             page: searchMeta.page + 1,
                             append: true,
+                            rawQuery: true,
                           })
                         }
                         size="compact"
@@ -3146,6 +3629,14 @@ export function apply(ctx: PluginClientContext) {
                   {importedId ? (
                     <DragToTimelineHandle assetId={importedId} label="拖入时间线" />
                   ) : null}
+                  <Button
+                    disabled={insertingKey === `${selected.provider}:${selected.id}` || !selectedVariant}
+                    onClick={() => void insertItemToPlayhead(selected, variantIndex)}
+                    size="compact"
+                    variant="secondary"
+                  >
+                    {insertingKey === `${selected.provider}:${selected.id}` ? "插入中…" : "⬇ 插到播放头"}
+                  </Button>
                   <Button
                     onClick={() => setSelected(null)}
                     size="compact"

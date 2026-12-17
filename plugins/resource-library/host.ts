@@ -17,8 +17,9 @@ import { pipeline } from "node:stream/promises";
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
-import type { PluginHostContext } from "@chatcut/plugin";
+import type { MemoryProjectModel, PluginHostContext } from "@chatcut/plugin";
 import { z } from "zod";
+import { mapColorForProvider } from "./search-helpers";
 
 export const inject = ["project", "assets", "storageDomain", "typert"];
 
@@ -598,12 +599,15 @@ async function pexelsSearchPhotos(
   apiKey: string,
   page: number,
   perPage: number,
+  color?: string,
 ): Promise<SearchOutput> {
   const params = new URLSearchParams({
     query,
     page: String(page),
     per_page: String(Math.min(perPage, 80)),
   });
+  const mappedColor = color ? mapColorForProvider(color, "pexels") : undefined;
+  if (mappedColor) params.set("color", mappedColor);
   const json = await fetchJson(
     `https://api.pexels.com/v1/search?${params.toString()}`,
     { Authorization: apiKey },
@@ -692,12 +696,15 @@ async function pexelsSearchVideos(
   apiKey: string,
   page: number,
   perPage: number,
+  color?: string,
 ): Promise<SearchOutput> {
   const params = new URLSearchParams({
     query,
     page: String(page),
     per_page: String(Math.min(perPage, 80)),
   });
+  const mappedColor = color ? mapColorForProvider(color, "pexels") : undefined;
+  if (mappedColor) params.set("color", mappedColor);
   const json = await fetchJson(
     `https://api.pexels.com/v1/videos/search?${params.toString()}`,
     { Authorization: apiKey },
@@ -780,6 +787,7 @@ async function searchUnsplash(
   kind: string,
   page: number,
   perPage: number,
+  color?: string,
 ): Promise<SearchOutput> {
   if (kind !== "all" && kind !== "image") {
     return { results: [], total: 0, hasMore: false, notice: "Unsplash 仅支持图片检索" };
@@ -790,6 +798,8 @@ async function searchUnsplash(
     per_page: String(Math.min(30, Math.max(3, perPage))),
     content_filter: "high",
   });
+  const mappedColor = color ? mapColorForProvider(color, "unsplash") : undefined;
+  if (mappedColor) params.set("color", mappedColor);
   const json = await fetchJson(
     `https://api.unsplash.com/search/photos?${params.toString()}`,
     {
@@ -892,18 +902,19 @@ async function searchPexels(
   kind: string,
   page: number,
   perPage: number,
+  color?: string,
 ): Promise<SearchOutput> {
   if (kind === "image") {
-    return pexelsSearchPhotos(query, apiKey, page, perPage);
+    return pexelsSearchPhotos(query, apiKey, page, perPage, color);
   }
   if (kind === "video") {
-    return pexelsSearchVideos(query, apiKey, page, perPage);
+    return pexelsSearchVideos(query, apiKey, page, perPage, color);
   }
   if (kind === "all") {
     const each = Math.max(4, Math.ceil(perPage / 2));
     const [images, videos] = await Promise.all([
-      pexelsSearchPhotos(query, apiKey, page, each),
-      pexelsSearchVideos(query, apiKey, page, each),
+      pexelsSearchPhotos(query, apiKey, page, each, color),
+      pexelsSearchVideos(query, apiKey, page, each, color),
     ]);
     const merged: AssetResult[] = [];
     const max = Math.max(images.results.length, videos.results.length);
@@ -926,6 +937,7 @@ async function pixabaySearchImages(
   apiKey: string,
   page: number,
   perPage: number,
+  color?: string,
 ): Promise<SearchOutput> {
   const params = new URLSearchParams({
     key: apiKey,
@@ -936,6 +948,8 @@ async function pixabaySearchImages(
     safesearch: "true",
     order: "popular",
   });
+  const mappedColor = color ? mapColorForProvider(color, "pixabay") : undefined;
+  if (mappedColor) params.set("colors", mappedColor);
   const json = await fetchJson(`https://pixabay.com/api/?${params.toString()}`);
   const raw = Array.isArray(json?.hits) ? json.hits : [];
   const results: AssetResult[] = raw.map((hit: any) => {
@@ -1085,13 +1099,14 @@ async function searchPixabay(
   kind: string,
   page: number,
   perPage: number,
+  color?: string,
 ): Promise<SearchOutput> {
-  if (kind === "image") return pixabaySearchImages(query, apiKey, page, perPage);
+  if (kind === "image") return pixabaySearchImages(query, apiKey, page, perPage, color);
   if (kind === "video") return pixabaySearchVideos(query, apiKey, page, perPage);
   if (kind === "all") {
     const each = Math.max(3, Math.ceil(perPage / 2));
     const [images, videos] = await Promise.all([
-      pixabaySearchImages(query, apiKey, page, each),
+      pixabaySearchImages(query, apiKey, page, each, color),
       pixabaySearchVideos(query, apiKey, page, each),
     ]);
     const merged: AssetResult[] = [];
@@ -1766,6 +1781,7 @@ export class ResourceLibraryService extends TypertRemoteService {
     perPage: number;
     orientation?: string;
     duration?: string;
+    color?: string;
   }): Promise<SearchOutput> {
     const provider = PROVIDERS.find((item) => item.id === input.providerId);
     if (!provider) throw new Error("未知的素材提供商");
@@ -1804,13 +1820,13 @@ export class ResourceLibraryService extends TypertRemoteService {
         }
         break;
       case "pexels":
-        output = await searchPexels(query, apiKey, kind, page, perPage);
+        output = await searchPexels(query, apiKey, kind, page, perPage, input.color);
         break;
       case "pixabay":
-        output = await searchPixabay(query, apiKey, kind, page, perPage);
+        output = await searchPixabay(query, apiKey, kind, page, perPage, input.color);
         break;
       case "unsplash":
-        output = await searchUnsplash(query, apiKey, kind, page, perPage);
+        output = await searchUnsplash(query, apiKey, kind, page, perPage, input.color);
         break;
       case "freesound":
         if (kind !== "all" && kind !== "audio") {
@@ -1966,6 +1982,7 @@ export class ResourceLibraryService extends TypertRemoteService {
     perPage?: number;
     orientation?: string;
     duration?: string;
+    color?: string;
   }): Promise<{
     providerId: string;
     page: number;
@@ -2021,6 +2038,7 @@ export class ResourceLibraryService extends TypertRemoteService {
       perPage,
       orientation: input.orientation,
       duration: input.duration,
+      color: input.color,
     });
     return {
       providerId: input.providerId,
@@ -2164,6 +2182,222 @@ export class ResourceLibraryService extends TypertRemoteService {
       }),
     );
     return { assetId, reused: false, cacheHit: cached.cacheHit };
+  }
+
+  @Remote async insertAtPlayhead(input: {
+    assetId?: string;
+    timelineId?: string;
+    frame: number;
+    durationSec?: number;
+    provider: string;
+    sourceId: string;
+    kind: string;
+    title: string;
+    creator: string;
+    creatorUrl: string;
+    sourcePageUrl: string;
+    thumbnailUrl: string;
+    previewUrl?: string;
+    url: string;
+    variantLabel: string;
+    mime: string;
+    format: string;
+    licenseId: string;
+    licenseName: string;
+    licenseUrl: string;
+    attributionRequired: boolean;
+    commercialUse: boolean;
+    derivatives: boolean;
+    shareAlike: boolean;
+    attributionText: string;
+  }): Promise<{
+    assetId: string;
+    itemId: string;
+    trackId: string;
+    startFrame: number;
+    durationFrames: number;
+    reused: boolean;
+    cacheHit: boolean;
+  }> {
+    let assetId = (input.assetId || "").trim();
+    let reused = false;
+    let cacheHit = false;
+    if (assetId && (await this.assetExists(assetId))) {
+      reused = true;
+      cacheHit = true;
+    } else {
+      const imported = await this.importAsset({
+        provider: input.provider,
+        sourceId: input.sourceId,
+        kind: input.kind,
+        title: input.title,
+        creator: input.creator,
+        creatorUrl: input.creatorUrl,
+        sourcePageUrl: input.sourcePageUrl,
+        thumbnailUrl: input.thumbnailUrl,
+        previewUrl: input.previewUrl,
+        url: input.url,
+        variantLabel: input.variantLabel,
+        mime: input.mime,
+        format: input.format,
+        licenseId: input.licenseId,
+        licenseName: input.licenseName,
+        licenseUrl: input.licenseUrl,
+        attributionRequired: input.attributionRequired,
+        commercialUse: input.commercialUse,
+        derivatives: input.derivatives,
+        shareAlike: input.shareAlike,
+        attributionText: input.attributionText,
+      });
+      assetId = imported.assetId;
+      reused = imported.reused;
+      cacheHit = imported.cacheHit;
+    }
+
+    const snapshot = await this.project.read();
+    const fps = Math.max(1, Number(snapshot.project.frameRate) || 30);
+    const startFrame = Math.max(0, Math.round(input.frame));
+    const itemId = randomUUID();
+    let resolvedTrackId = "";
+    let resolvedDurationFrames = Math.max(1, Math.round((input.durationSec ?? 5) * fps));
+
+    await this.project.update(
+      { expectedRevision: snapshot.revision },
+      (draft: MemoryProjectModel) => {
+        const targetTimelineId =
+          input.timelineId && draft.timelines[input.timelineId]
+            ? input.timelineId
+            : draft.state.timelineId;
+        const timeline =
+          draft.timelines[targetTimelineId] ?? Object.values(draft.timelines)[0];
+        if (!timeline) throw new Error("当前工程没有可用时间线");
+        const asset = draft.assets[assetId];
+        if (!asset) throw new Error("导入后的素材未在工程中找到");
+
+        const compWidth = Number(timeline.compositionWidth) || 1920;
+        const compHeight = Number(timeline.compositionHeight) || 1080;
+
+        if ((asset.type === "video" || asset.type === "audio") && Number((asset as any).duration) > 0) {
+          resolvedDurationFrames = Math.max(
+            1,
+            Math.round((Number((asset as any).duration) / 1_000_000) * fps),
+          );
+        }
+
+        const isAudio = asset.type === "audio" || input.kind === "audio";
+        const trackList = isAudio ? timeline.audioTracks : timeline.videoTracks;
+        const endFrame = startFrame + resolvedDurationFrames;
+
+        const hasOverlap = (track: (typeof trackList)[number]) =>
+          track.items.some((id) => {
+            const existing = timeline.items[id];
+            if (!existing) return false;
+            const s = Number(existing.startFrame) || 0;
+            const d = Number(existing.durationFrames) || 0;
+            return s < endFrame && s + d > startFrame;
+          });
+
+        let targetTrack = trackList.find((t) => !t.locked && !hasOverlap(t));
+        if (!targetTrack) {
+          targetTrack = {
+            id: randomUUID(),
+            type: isAudio ? "audio" : "video",
+            name: isAudio ? "音效/配乐" : "素材轨",
+            items: [],
+            locked: false,
+            muted: false,
+            hidden: false,
+          } as (typeof trackList)[number];
+          trackList.push(targetTrack);
+        }
+        resolvedTrackId = targetTrack.id;
+
+        type TimelineItem = MemoryProjectModel["timelines"][string]["items"][string];
+        type FrameUnit = TimelineItem["startFrame"];
+        type MicrosUnit = Extract<TimelineItem, { type: "audio" }>["sourceIn"];
+        const startFrameBranded = startFrame as FrameUnit;
+        const durationFramesBranded = resolvedDurationFrames as FrameUnit;
+        const zeroFrame = 0 as FrameUnit;
+        const zeroMicros = 0 as MicrosUnit;
+
+        if (isAudio) {
+          timeline.items[itemId] = {
+            id: itemId,
+            type: "audio",
+            assetId,
+            startFrame: startFrameBranded,
+            durationFrames: durationFramesBranded,
+            sourceIn: zeroMicros,
+            fadeInDurationFrames: zeroFrame,
+            fadeOutDurationFrames: zeroFrame,
+            audioPitchMode: "preservePitch",
+            volume: { enabled: true, level: 0 },
+          };
+        } else {
+          const srcWidth = Number((asset as any).width) || compWidth;
+          const srcHeight = Number((asset as any).height) || compHeight;
+          const isIcon = asset.type === "svg" || input.kind === "icon";
+          const scale = isIcon
+            ? Math.min((compWidth * 0.25) / srcWidth, (compHeight * 0.25) / srcHeight)
+            : Math.min(compWidth / srcWidth, compHeight / srcHeight);
+          const displayWidth = Math.max(16, Math.round(srcWidth * scale));
+          const displayHeight = Math.max(16, Math.round(srcHeight * scale));
+          const transform = {
+            enabled: true,
+            left: Math.round((compWidth - displayWidth) / 2),
+            top: Math.round((compHeight - displayHeight) / 2),
+            width: displayWidth,
+            height: displayHeight,
+            rotation: 0,
+          };
+          const commonPixel = {
+            id: itemId,
+            assetId,
+            startFrame: startFrameBranded,
+            durationFrames: durationFramesBranded,
+            keepAspectRatio: true,
+            crop: { enabled: true, top: 0, right: 0, bottom: 0, left: 0 },
+            composite: {
+              enabled: true,
+              opacity: 1,
+              blendingMode: "normal" as const,
+              borderRadius: 0,
+            },
+            fadeInDurationFrames: zeroFrame,
+            fadeOutDurationFrames: zeroFrame,
+            transform,
+          };
+          if (asset.type === "video") {
+            timeline.items[itemId] = {
+              ...commonPixel,
+              type: "video",
+              sourceIn: zeroMicros,
+            };
+          } else if (isIcon) {
+            timeline.items[itemId] = {
+              ...commonPixel,
+              type: "svg",
+            };
+          } else {
+            timeline.items[itemId] = {
+              ...commonPixel,
+              type: "image",
+            };
+          }
+        }
+        targetTrack.items.push(itemId);
+      },
+    );
+
+    return {
+      assetId,
+      itemId,
+      trackId: resolvedTrackId,
+      startFrame,
+      durationFrames: resolvedDurationFrames,
+      reused,
+      cacheHit,
+    };
   }
 }
 

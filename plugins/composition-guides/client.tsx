@@ -9,10 +9,13 @@ import { Button } from "@chatcut/ui/button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_PLATFORM_ID,
+  FEED_MOCKUPS,
+  getAdjustedPlatformProfile,
   ICON_PATHS,
   NO_OCCLUSION_ID,
   PLATFORM_PROFILES,
   resolvePlatformProfile,
+  UNIVERSAL_VERTICAL_ID,
   type NormRect,
   type PlatformProfile,
 } from "./platforms";
@@ -35,6 +38,8 @@ type Prefs = {
   showGrid: boolean;
   showCenter: boolean;
   opacity: number;
+  expandedCaption: boolean;
+  commerceCart: boolean;
 };
 
 type RiskWarning = {
@@ -545,6 +550,8 @@ export function apply(ctx: PluginClientContext) {
     showGrid: true,
     showCenter: true,
     opacity: 0.88,
+    expandedCaption: false,
+    commerceCart: false,
   };
   const subscribePrefs = (fn: () => void) => {
     listeners.add(fn);
@@ -1115,11 +1122,15 @@ export function apply(ctx: PluginClientContext) {
     const snap = useSyncExternalStore(project!.subscribe, project!.getSnapshot);
     const compW = props.width;
     const compH = props.height;
-    const profile = resolvePlatformProfile(
+    const baseProfile = resolvePlatformProfile(
       state.platform,
       compW > 0 ? compW : 16,
       compH > 0 ? compH : 9,
     );
+    const profile = getAdjustedPlatformProfile(baseProfile, {
+      expandedCaption: state.expandedCaption,
+      commerceCart: state.commerceCart,
+    });
     const warnings = useMemo(
       () => computeWarnings(snap, profile),
       [snap, profile],
@@ -1714,6 +1725,10 @@ export function apply(ctx: PluginClientContext) {
     const [error, setError] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [aiBusy, setAiBusy] = useState(false);
+    const [panelTab, setPanelTab] = useState<"stage" | "compare" | "feed">("stage");
+    const [capturedImg, setCapturedImg] = useState<{ frame: number; src: string } | null>(null);
+    const [capturing, setCapturing] = useState(false);
+    const [coverTitle, setCoverTitle] = useState("一条让人忍不住点进来的高完播率视频标题示例");
     const rootRef = useRef<HTMLDivElement | null>(null);
     const panelActive = useElementVisible(rootRef);
 
@@ -1723,7 +1738,11 @@ export function apply(ctx: PluginClientContext) {
       Object.values(snap.timelines)[0];
     const compW = Number(timeline?.compositionWidth) || 1920;
     const compH = Number(timeline?.compositionHeight) || 1080;
-    const profile = resolvePlatformProfile(state.platform, compW, compH);
+    const baseProfile = resolvePlatformProfile(state.platform, compW, compH);
+    const profile = getAdjustedPlatformProfile(baseProfile, {
+      expandedCaption: state.expandedCaption,
+      commerceCart: state.commerceCart,
+    });
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile);
     const warnings = useMemo(
@@ -1740,6 +1759,62 @@ export function apply(ctx: PluginClientContext) {
       setPrefs(next);
       const res = await remote.compositionGuides.savePrefs({ prefs: next });
       if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
+    }
+
+    async function captureFrameNow() {
+      if (capturing) return;
+      setCapturing(true);
+      setError(null);
+      try {
+        let frame = 0;
+        try {
+          frame = Math.max(0, Math.round(playback!.editor.getSnapshot().frame));
+        } catch {
+          frame = 0;
+        }
+        const res = await remote.compositionGuides.captureCoverFrame({ frame });
+        if (!res.ok) throw res.error;
+        setCapturedImg({
+          frame: res.value.frame,
+          src: `data:${res.value.mimeType};base64,${res.value.base64Png}`,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setCapturing(false);
+      }
+    }
+
+    async function askAiFeedOptimization() {
+      if (aiBusy) return;
+      setAiBusy(true);
+      setError(null);
+      setNote(null);
+      try {
+        const chats = sessionsSnap.chats;
+        const chatId = chats[0]?.chatId ?? (await sessions!.create());
+        const promptText = [
+          `请针对以下各平台信息流推荐卡片（小红书双列 3:4、B站首页 16:9、抖音主页 3 列 3:4、YouTube 推荐流 16:9），优化我当前视频的标题与封面构图建议：`,
+          `- 当前拟定封面/信息流标题：${JSON.stringify(coverTitle)}`,
+          `- 工程画幅：${compW}×${compH}（时间线：${timeline?.name || "未命名"}）`,
+          `- 关注重点：小红书与B站 2 行截断前 18 字的核心钩子、抖音主页 3:4 裁切中心人物构图、封面大字避开角标区域。`,
+          "请给出 3 组可直接使用的爆款标题变体，以及封面主体/花字的调整建议。",
+        ].join("\n");
+        const result = await sessions!.using(
+          chatId,
+          { source: "chatcut.composition-guides.feed", signal: ctx.signal },
+          async (ref) => {
+            const binding = await ref.ready;
+            return binding.session.prompt([{ type: "text", text: promptText }], "queue");
+          },
+        );
+        if (!result.ok) throw result.error;
+        setNote("已将信息流封面与标题发给 AI 生成优化建议");
+      } catch (err) {
+        setError(`${t("发送失败")}: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setAiBusy(false);
+      }
     }
 
     async function askAi() {
@@ -1955,12 +2030,232 @@ export function apply(ctx: PluginClientContext) {
           </div>
         )}
 
-        {!state.visible && (
+        {!state.visible && panelTab === "stage" && (
           <div className="border-divider bg-surface-overlay text-text-secondary rounded-md border px-2.5 py-1.5 text-[11px] leading-relaxed">
             {t("已隐藏提示")}
           </div>
         )}
 
+        {/* 3-tab switcher */}
+        <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-1 rounded-lg border p-1 text-xs">
+          {(
+            [
+              ["stage", "播放页安全区"],
+              ["compare", "多平台同屏对比"],
+              ["feed", "信息流封面预览"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              className={
+                panelTab === id
+                  ? "bg-surface-elevated text-text-primary rounded-md px-2.5 py-1 text-[11px] font-medium shadow-sm"
+                  : "text-text-tertiary hover:text-text-primary rounded-md px-2.5 py-1 text-[11px]"
+              }
+              key={id}
+              onClick={() => setPanelTab(id)}
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+          {panelTab === "stage" && state.platform !== UNIVERSAL_VERTICAL_ID ? (
+            <button
+              className="border-divider text-text-secondary hover:text-text-primary ml-auto rounded-md border px-2 py-0.5 text-[10px]"
+              onClick={() =>
+                void update({ ...state, platform: UNIVERSAL_VERTICAL_ID, visible: true })
+              }
+              title="一键切换到抖音/小红书/视频号/Reels 四平台最大安全区交集"
+              type="button"
+            >
+              一键通用竖屏交集
+            </button>
+          ) : null}
+          {(panelTab === "compare" || panelTab === "feed") ? (
+            <Button
+              className="ml-auto"
+              disabled={capturing}
+              onClick={() => void captureFrameNow()}
+              size="compact"
+              variant="secondary"
+            >
+              {capturing ? "抓帧中…" : capturedImg ? `刷新抓帧 (${capturedImg.frame}f)` : "捕获当前帧"}
+            </Button>
+          ) : null}
+        </div>
+
+        {panelTab === "compare" ? (
+          <div className="space-y-3">
+            <div className="text-text-tertiary text-[11px]">
+              同屏对比 4 大竖屏平台遮挡区与安全框（点击任意卡片可切换主 Viewer 参考线；勾选「文案展开 / 电商挂车」时同步叠加模拟）。
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+                gap: 10,
+              }}
+            >
+              {["douyin", "xiaohongshu", "wechat-channels", "instagram-reels"].map((pid) => {
+                const rawP = resolvePlatformProfile(pid, compW, compH);
+                const p = getAdjustedPlatformProfile(rawP, {
+                  expandedCaption: state.expandedCaption,
+                  commerceCart: state.commerceCart,
+                });
+                const pWarnings = computeWarnings(snap, p);
+                const selected = state.platform === pid;
+                return (
+                  <button
+                    className={`border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-colors ${selected ? "ring-primary ring-1" : "hover:bg-surface-elevated"}`}
+                    key={pid}
+                    onClick={() =>
+                      void update({ ...state, platform: pid, visible: true })
+                    }
+                    type="button"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-xs">
+                      <span className="font-medium">{p.name} ({p.ratioLabel})</span>
+                      <span
+                        className={
+                          pWarnings.length > 0
+                            ? "text-destructive text-[10px] font-medium"
+                            : "text-success text-[10px] font-medium"
+                        }
+                      >
+                        {pWarnings.length > 0 ? `${pWarnings.length} 碰撞` : "安全"}
+                      </span>
+                    </div>
+                    <div
+                      className="relative w-full overflow-hidden rounded-lg bg-black"
+                      style={{ aspectRatio: `${p.ratio}` }}
+                    >
+                      {capturedImg ? (
+                        <img
+                          alt=""
+                          className="h-full w-full object-contain"
+                          src={capturedImg.src}
+                        />
+                      ) : (
+                        <div className="text-text-tertiary flex h-full w-full items-center justify-center text-[10px]">
+                          点击右上角捕获当前帧
+                        </div>
+                      )}
+                      {p.zones.map((z) => (
+                        <div
+                          key={z.id}
+                          style={{
+                            position: "absolute",
+                            left: `${z.rect.x * 100}%`,
+                            top: `${z.rect.y * 100}%`,
+                            width: `${z.rect.w * 100}%`,
+                            height: `${z.rect.h * 100}%`,
+                            backgroundColor:
+                              z.severity === "blocking"
+                                ? "rgba(239,68,68,0.28)"
+                                : "rgba(245,158,11,0.22)",
+                            border: `1px solid ${z.severity === "blocking" ? "rgba(239,68,68,0.7)" : "rgba(245,158,11,0.6)"}`,
+                            pointerEvents: "none",
+                          }}
+                        />
+                      ))}
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: `${p.safeZone.x * 100}%`,
+                          top: `${p.safeZone.y * 100}%`,
+                          width: `${p.safeZone.w * 100}%`,
+                          height: `${p.safeZone.h * 100}%`,
+                          border: "1.5px dashed rgba(16,185,129,0.92)",
+                          backgroundColor: "rgba(16,185,129,0.06)",
+                          pointerEvents: "none",
+                        }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : panelTab === "feed" ? (
+          <div className="space-y-3">
+            <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-2 rounded-xl border p-2.5">
+              <span className="text-text-secondary shrink-0 text-xs">封面/信息流标题：</span>
+              <input
+                className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2.5 py-1 text-xs outline-none"
+                onChange={(e) => setCoverTitle(e.target.value)}
+                placeholder="输入拟定发布标题以预览 1–2 行截断效果…"
+                value={coverTitle}
+              />
+              <Button
+                disabled={aiBusy}
+                onClick={() => void askAiFeedOptimization()}
+                size="compact"
+                variant="secondary"
+              >
+                {aiBusy ? t("发送中") : "✦ 让 AI 优化封面/标题"}
+              </Button>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
+                gap: 10,
+              }}
+            >
+              {FEED_MOCKUPS.map((mock) => (
+                <div
+                  className="border-divider bg-surface-overlay flex flex-col overflow-hidden rounded-xl border"
+                  key={mock.id}
+                >
+                  <div
+                    className="relative w-full overflow-hidden bg-slate-900"
+                    style={{ aspectRatio: `${mock.aspectRatio}` }}
+                  >
+                    {capturedImg ? (
+                      <img
+                        alt=""
+                        className="h-full w-full object-cover"
+                        src={capturedImg.src}
+                      />
+                    ) : (
+                      <div className="text-text-tertiary flex h-full w-full items-center justify-center text-[10px]">
+                        点上方「捕获当前帧」预览裁切效果
+                      </div>
+                    )}
+                    <span
+                      className="absolute right-1.5 bottom-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-white"
+                      style={{ backgroundColor: "rgba(0,0,0,0.68)" }}
+                    >
+                      {mock.badgeText}
+                    </span>
+                    <span
+                      className="absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] text-white"
+                      style={{ backgroundColor: "rgba(0,0,0,0.58)" }}
+                    >
+                      {mock.name} · {mock.aspectLabel}
+                    </span>
+                  </div>
+                  <div className="space-y-1 p-2.5">
+                    <div
+                      className="text-text-primary text-xs font-medium leading-snug"
+                      style={{
+                        display: "-webkit-box",
+                        WebkitLineClamp: mock.titleLines,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                      }}
+                    >
+                      {coverTitle || "请输入标题…"}
+                    </div>
+                    <div className="text-text-tertiary flex items-center justify-between text-[10px]">
+                      <span>创作者示例 · 刚刚</span>
+                      <span>最多 {mock.titleLines} 行</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
         <div
           style={{
             display: "flex",
@@ -2113,6 +2408,42 @@ export function apply(ctx: PluginClientContext) {
                   />
                   {t("中心线")}
                 </label>
+                {profile.id !== NO_OCCLUSION_ID && profile.ratio <= 1 ? (
+                  <>
+                    <label
+                      className="flex cursor-pointer items-center gap-1.5"
+                      title="模拟用户点开多行长文案/话题后底部扩展遮挡"
+                    >
+                      <input
+                        checked={state.expandedCaption}
+                        onChange={(event) =>
+                          void update({
+                            ...state,
+                            expandedCaption: event.target.checked,
+                          })
+                        }
+                        type="checkbox"
+                      />
+                      文案展开
+                    </label>
+                    <label
+                      className="flex cursor-pointer items-center gap-1.5"
+                      title="模拟带货视频左下角商品橱窗/购物车卡片遮挡"
+                    >
+                      <input
+                        checked={state.commerceCart}
+                        onChange={(event) =>
+                          void update({
+                            ...state,
+                            commerceCart: event.target.checked,
+                          })
+                        }
+                        type="checkbox"
+                      />
+                      电商挂车
+                    </label>
+                  </>
+                ) : null}
               </div>
               <div className="border-divider flex items-center gap-2 border-t pt-2.5 text-xs">
                 <span className="text-text-secondary shrink-0">
@@ -2180,6 +2511,7 @@ export function apply(ctx: PluginClientContext) {
             </div>
           </div>
         </div>
+        )}
 
       </div>
     );

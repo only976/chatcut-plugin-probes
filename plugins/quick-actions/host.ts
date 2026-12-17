@@ -23,7 +23,7 @@ import {
   type UserMacro,
 } from "./shared";
 
-export const inject = ["project", "storageDomain", "typert"];
+export const inject = ["project", "storageDomain", "typert", "capture"];
 
 const spec = defineDomain({
   name: "chatcut_command_palette",
@@ -544,8 +544,9 @@ export function applyStepToDraft(
 }
 
 export class QuickActions extends TypertRemoteService {
-  static inject = ["project", "storageDomain", "typert"];
+  static inject = ["project", "storageDomain", "typert", "capture"];
   private readonly project: NonNullable<PluginHostContext["project"]>;
+  private readonly capture: PluginHostContext["capture"];
 
   constructor(private host: Context) {
     super(host, "quickActions");
@@ -554,6 +555,7 @@ export class QuickActions extends TypertRemoteService {
       throw new Error("QuickActions requires project access");
     }
     this.project = hostCtx.project;
+    this.capture = hostCtx.capture;
   }
 
   private async ensureSeeded(): Promise<void> {
@@ -1067,6 +1069,29 @@ export class QuickActions extends TypertRemoteService {
     } finally {
       await db.close();
     }
+  }
+
+  @Remote async captureFrame(input: { frame: number }): Promise<{
+    frame: number;
+    mimeType: string;
+    base64Png: string;
+  }> {
+    if (!this.capture) {
+      throw new Error("当前宿主环境不支持画面捕获");
+    }
+    const frame = Math.max(0, Math.round(Number(input.frame) || 0));
+    const snapshot = await this.project.read();
+    const frames = await this.capture.readFrames({
+      model: snapshot.project,
+      frames: [frame],
+    });
+    const first = frames[0];
+    if (!first) throw new Error("未能捕获指定帧画面");
+    return {
+      frame: first.frame,
+      mimeType: first.mimeType || "image/png",
+      base64Png: Buffer.from(first.data).toString("base64"),
+    };
   }
 }
 
