@@ -2911,6 +2911,19 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    const activeFeedSpec = resolveFeedMockupForPlatform(state.platform);
+    const activeFeedSlot =
+      (activeFeedSpec.defaultSlotIndex + feedSlotOffset) %
+      activeFeedSpec.totalSlots;
+
+    useEffect(() => {
+      if (!state.configured) return;
+      if (panelTab !== "feed" && panelTab !== "compare") return;
+      if (capturedImg || capturing || autoCapturedRef.current) return;
+      autoCapturedRef.current = true;
+      void captureFrameNow();
+    }, [state.configured, panelTab, capturedImg, capturing]);
+
     if (!state.configured) {
       return (
         <div
@@ -3040,18 +3053,6 @@ export function apply(ctx: PluginClientContext) {
         compareDevices: [...DEFAULT_COMPARE_DEVICES],
       });
     };
-
-    const activeFeedSpec = resolveFeedMockupForPlatform(state.platform);
-    const activeFeedSlot =
-      (activeFeedSpec.defaultSlotIndex + feedSlotOffset) %
-      activeFeedSpec.totalSlots;
-
-    useEffect(() => {
-      if (panelTab !== "feed" && panelTab !== "compare") return;
-      if (capturedImg || capturing || autoCapturedRef.current) return;
-      autoCapturedRef.current = true;
-      void captureFrameNow();
-    }, [panelTab, capturedImg, capturing]);
 
     const visibleWarnings = showAllWarnings
       ? warnings.slice(0, 24)

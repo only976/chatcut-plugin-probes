@@ -1,4 +1,7 @@
-# composition-guides（平台安全区参考台 v0.10.0）
+# composition-guides（平台安全区参考台 v0.10.1）
+
+- **0.10.1 修复面板打开即崩溃的 React Hooks 顺序问题**：
+  - 将 `v0.10.0` 新增的自动抓帧 `useEffect`（及 `activeFeedSpec` / `activeFeedSlot`）移至 `if (!state.configured) return` 之前，解决首次渲染与读取设置后 Hook 数量不一致导致的 `Rendered more hooks than during the previous render` 崩溃。
 
 - **0.10.0 真实信息流上下文预览（支持切换 7 大平台 + 白框邻居占位）**：
   - 「信息流封面预览」Tab 支持一键切换全部 7 大平台（小红书双列、抖音主页 3 列、视频号双列、B站首页、YouTube 推荐流、Shorts 推荐栏、Reels 主页 3 列），并与顶栏平台下拉框双向同步。
