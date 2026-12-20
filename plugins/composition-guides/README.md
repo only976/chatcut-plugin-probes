@@ -1,4 +1,13 @@
-# composition-guides（平台安全区参考台 v0.8.0）
+# composition-guides（平台安全区参考台 v0.8.1）
+
+- **0.8.1 修复真机预览遮挡重叠、横屏过度放大、机型×比例矩阵与窄栏截断**：
+  - 将带刘海/灵动岛/挖孔/浏览器顶栏与 Home 指示条/安卓导航栏设备的 `uiElements` 映射到可用 App 视口区间内，消除顶部 `9:41` / 灵动岛与平台标题重叠、底部导航与 Home 条及圆角裁切碰撞（`standard` 基准不变）。
+  - 图标尺寸按 `ratioScale * uiScale` 保持纵向比例，避免竖屏平台切到 `desktop-web` / `iPad` / `Fold` 时图标放大重叠，并让 `iPhone SE` 的 `uiScale` 生效。
+  - 修复 `iPhone SE` 竖屏比例标签（`16:9` → `9:16`），新增横竖屏方向感知分辨率 `portraitResolutionLabel` / `landscapeResolutionLabel`（如横屏 iPhone `2556×1179`、竖屏 iPad `1536×2048`）。
+  - 将窄长屏 `cover` 裁切阈值收紧至 `compRatio <= 0.65`（仅 9:16 级竖屏素材在 19.5:9 / 20:9 手机上裁切左右边；`3:4` / `1:1` / `4:3` / `16:9` / `21:9` 均统一 `contain` 留黑边），并将 `shouldUseCoverFit` / `computePlaybackLayout` 收敛至 `platforms.ts`。
+  - `无遮挡`（`none`）模式下隐藏真机外观叠加层（灵动岛 / Home 条 / 安卓导航栏等）。
+  - `PreviewTransport` 改为双行布局（全宽进度条 + 播放/时间码/跟随时间线），修复窄栏下进度条被压缩成圆点的问题。
+  - 顶栏拆为两行（标题 + 操作按钮 / 等宽并列平台与设备下拉框），简化预览卡片头部并修复漏翻的 `profile.name`，底栏信息卡片支持换行显示完整分辨率。
 
 - **0.8.0 全面补齐 5 语言国际化**：
   - 补齐全部平台/硬件/动态遮挡区标题与说明、舞台/对比/Viewer 上的 UI 模拟标签、头像占位与关注/订阅后缀、图层类型前缀、悬停提示及宿主抓帧/冲突错误本地化。

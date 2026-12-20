@@ -9,6 +9,7 @@ import { Button } from "@chatcut/ui/button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CATALOGS } from "./i18n";
 import {
+  computePlaybackLayout,
   DEFAULT_DEVICE_ID,
   DEFAULT_PLATFORM_ID,
   DEVICE_PROFILES,
@@ -22,11 +23,13 @@ import {
   resolveDeviceProfile,
   resolvePlatformProfile,
   resolveUiElementDisplay,
+  shouldUseCoverFit,
   UNIVERSAL_VERTICAL_ID,
   type DeviceProfile,
   type MockPreviewContent,
   type NormRect,
   type PlatformProfile,
+  type PlaybackLayout,
 } from "./platforms";
 
 export const inject = [
@@ -118,19 +121,6 @@ function toFps(value: unknown): number {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : 30;
 }
-
-type PlaybackLayout = {
-  /** Viewport width/height normalized so viewport height = 1 and width = platform ratio. */
-  viewportW: number;
-  viewportH: number;
-  /** Video content rect inside the platform viewport (same units as viewportW/H). */
-  video: { x: number; y: number; w: number; h: number };
-  /** Letterbox thickness as a fraction of viewport height (top/bottom) or width (left/right). */
-  letterbox: { top: number; bottom: number; left: number; right: number };
-  /** Cropped fraction of the source video per edge when fitMode === "cover". */
-  crop: { top: number; bottom: number; left: number; right: number };
-  kind: "none" | "letterbox" | "pillarbox" | "crop-x" | "crop-y";
-};
 
 function gcdInt(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -234,62 +224,6 @@ function useOverlayCssScale(
     };
   }, [ref, compW]);
   return scale;
-}
-
-/**
- * Platforms play a source video inside their fixed viewport using "contain":
- * when the aspect differs, the player adds black bars (letterbox top/bottom for
- * horizontal sources on vertical platforms; pillarbox left/right for vertical
- * sources on horizontal players). Platform UI still overlays the full viewport,
- * so only the part of a UI zone that intersects the video actually covers it.
- */
-function computePlaybackLayout(
-  compW: number,
-  compH: number,
-  profile: PlatformProfile,
-): PlaybackLayout {
-  const viewportW = profile.ratio;
-  const viewportH = 1;
-  const compRatio = compW / compH;
-  const isCover = profile.fitMode === "cover";
-  let video = { x: 0, y: 0, w: viewportW, h: viewportH };
-  let crop = { top: 0, bottom: 0, left: 0, right: 0 };
-  if (Math.abs(compRatio - profile.ratio) > 1e-4) {
-    if (isCover) {
-      if (compRatio > profile.ratio) {
-        const w = viewportH * compRatio;
-        video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
-        const side = (w - viewportW) / (2 * w);
-        crop = { top: 0, bottom: 0, left: side, right: side };
-      } else {
-        const h = viewportW / compRatio;
-        video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
-        const tb = (h - viewportH) / (2 * h);
-        crop = { top: tb, bottom: tb, left: 0, right: 0 };
-      }
-    } else if (compRatio > profile.ratio) {
-      const h = viewportW / compRatio;
-      video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
-    } else {
-      const w = viewportH * compRatio;
-      video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
-    }
-  }
-  const top = Math.max(0, video.y / viewportH);
-  const bottom = Math.max(0, (viewportH - video.y - video.h) / viewportH);
-  const left = Math.max(0, video.x / viewportW);
-  const right = Math.max(0, (viewportW - video.x - video.w) / viewportW);
-  const kind: PlaybackLayout["kind"] =
-    crop.left > 1e-4 || crop.right > 1e-4
-      ? "crop-x"
-      : crop.top > 1e-4 || crop.bottom > 1e-4
-        ? "crop-y"
-        : top > 1e-4 || bottom > 1e-4
-          ? "letterbox"
-          : left > 1e-4 || right > 1e-4
-            ? "pillarbox"
-            : "none";
-  return { viewportW, viewportH, video, letterbox: { top, bottom, left, right }, crop, kind };
 }
 
 /** Map a viewport-normalized rect into source composition pixels, clipped to video content. */
@@ -816,44 +750,46 @@ export function apply(ctx: PluginClientContext) {
     }
 
     return (
-      <div className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Button
-            onClick={togglePlay}
-            size="compact"
-            variant="outline"
-          >
-            {editorSnap.playing ? t("暂停") : t("播放")}
-          </Button>
-          <span className="text-text-secondary font-mono text-[11px] tabular-nums">
-            {formatTime(shownFrame, fps)}
-            <span className="text-text-tertiary">
-              {" "}
-              / {formatTime(maxFrame, fps)}
+      <div className="space-y-1.5">
+        <input
+          aria-label={t("平台预览播放位置")}
+          className="block w-full"
+          max={maxFrame}
+          min={0}
+          onBlur={(event) => {
+            if (dragging !== null)
+              commitSeek(Number(event.currentTarget.value));
+          }}
+          onChange={(event) => setDragging(Number(event.target.value))}
+          onKeyUp={(event) => {
+            if (dragging !== null)
+              commitSeek(Number(event.currentTarget.value));
+          }}
+          onPointerUp={(event) => {
+            if (dragging !== null)
+              commitSeek(Number(event.currentTarget.value));
+          }}
+          type="range"
+          value={shownFrame}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button
+              onClick={togglePlay}
+              size="compact"
+              variant="outline"
+            >
+              {editorSnap.playing ? t("暂停") : t("播放")}
+            </Button>
+            <span className="text-text-secondary truncate font-mono text-[11px] tabular-nums">
+              {formatTime(shownFrame, fps)}
+              <span className="text-text-tertiary">
+                {" "}
+                / {formatTime(maxFrame, fps)}
+              </span>
             </span>
-          </span>
-          <input
-            aria-label={t("平台预览播放位置")}
-            className="min-w-0 flex-1"
-            max={maxFrame}
-            min={0}
-            onBlur={(event) => {
-              if (dragging !== null)
-                commitSeek(Number(event.currentTarget.value));
-            }}
-            onChange={(event) => setDragging(Number(event.target.value))}
-            onKeyUp={(event) => {
-              if (dragging !== null)
-                commitSeek(Number(event.currentTarget.value));
-            }}
-            onPointerUp={(event) => {
-              if (dragging !== null)
-                commitSeek(Number(event.currentTarget.value));
-            }}
-            type="range"
-            value={shownFrame}
-          />
-          <span className="text-text-tertiary text-[10px] whitespace-nowrap">
+          </div>
+          <span className="text-text-tertiary shrink-0 whitespace-nowrap text-[10px]">
             {t("跟随时间线")}
           </span>
         </div>
@@ -1034,19 +970,30 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    const renderDevice =
+      profile.id === NO_OCCLUSION_ID
+        ? resolveDeviceProfile(DEFAULT_DEVICE_ID)
+        : device;
+    const platformDisplayName =
+      profile.id === NO_OCCLUSION_ID
+        ? t("无遮挡")
+        : t(`platform.${profile.id}.name`);
+    const stageHeaderTitle =
+      profile.id === NO_OCCLUSION_ID
+        ? platformDisplayName
+        : `${platformDisplayName} · ${t(`device.${device.id}.short`)}`;
+
     return (
       <div className="border-divider bg-surface-overlay flex flex-col gap-2.5 rounded-xl border p-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="text-text-secondary truncate text-[11px] font-medium">
-              {t("播放预览")}
-            </span>
-            <span className="text-text-tertiary truncate text-[11px]">
-              {profile.name} · {t(`device.${device.id}.short`)} · {profile.ratioLabel}
-            </span>
-          </div>
+          <span
+            className="text-text-secondary min-w-0 truncate text-[11px] font-medium"
+            title={stageHeaderTitle}
+          >
+            {stageHeaderTitle}
+          </span>
           <span className="text-text-tertiary bg-surface-elevated shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
-            {profile.referenceFrame}
+            {profile.ratioLabel} · {profile.referenceFrame}
           </span>
         </div>
         <div
@@ -1072,8 +1019,8 @@ export function apply(ctx: PluginClientContext) {
               flexShrink: 0,
               backgroundColor: "#000",
               overflow: "hidden",
-              borderRadius: device.borderRadius,
-              border: `${device.bezelPx}px solid rgba(15,23,42,${device.id === DEFAULT_DEVICE_ID ? 0.32 : 0.85})`,
+              borderRadius: renderDevice.borderRadius,
+              border: `${renderDevice.bezelPx}px solid rgba(15,23,42,${renderDevice.id === DEFAULT_DEVICE_ID ? 0.32 : 0.85})`,
               boxShadow: "0 10px 26px rgba(15,23,42,0.24)",
               boxSizing: "border-box",
               opacity: screenW > 0 ? 1 : 0,
@@ -1486,13 +1433,13 @@ export function apply(ctx: PluginClientContext) {
               );
             })}
             {/* Realistic hardware bezel/cutout chrome */}
-            {device.cutout === "dynamic-island" && profile.ratio <= 1 && (
+            {renderDevice.cutout === "dynamic-island" && profile.ratio <= 1 && (
               <>
                 <div
                   style={{
                     position: "absolute",
-                    left: 10,
-                    top: 6,
+                    left: "8%",
+                    top: "1.6%",
                     fontSize: 8,
                     fontWeight: 700,
                     color: "rgba(255,255,255,0.88)",
@@ -1524,8 +1471,8 @@ export function apply(ctx: PluginClientContext) {
                 <div
                   style={{
                     position: "absolute",
-                    right: 10,
-                    top: 8,
+                    right: "8%",
+                    top: "2.2%",
                     width: 12,
                     height: 6,
                     borderRadius: 2,
@@ -1537,7 +1484,7 @@ export function apply(ctx: PluginClientContext) {
                 />
               </>
             )}
-            {device.cutout === "punch-hole" && profile.ratio <= 1 && (
+            {renderDevice.cutout === "punch-hole" && profile.ratio <= 1 && (
               <div
                 style={{
                   position: "absolute",
@@ -1554,7 +1501,7 @@ export function apply(ctx: PluginClientContext) {
                 }}
               />
             )}
-            {device.cutout === "fold-crease" && (
+            {renderDevice.cutout === "fold-crease" && (
               <>
                 <div
                   style={{
@@ -1586,7 +1533,7 @@ export function apply(ctx: PluginClientContext) {
                 />
               </>
             )}
-            {device.cutout === "browser-bar" && (
+            {renderDevice.cutout === "browser-bar" && (
               <div
                 style={{
                   position: "absolute",
@@ -1620,7 +1567,7 @@ export function apply(ctx: PluginClientContext) {
                 />
               </div>
             )}
-            {device.hasAndroidNav && profile.ratio <= 1 && (
+            {renderDevice.hasAndroidNav && profile.ratio <= 1 && (
               <div
                 style={{
                   position: "absolute",
@@ -1645,7 +1592,7 @@ export function apply(ctx: PluginClientContext) {
                 <span>▢</span>
               </div>
             )}
-            {device.hasHomeBar && (
+            {renderDevice.hasHomeBar && (
               <div
                 style={{
                   position: "absolute",
@@ -2649,11 +2596,15 @@ export function apply(ctx: PluginClientContext) {
       profile.id === NO_OCCLUSION_ID
         ? t("无遮挡")
         : `${profile.referenceFrame} · ${t(`platform.${profile.id}.summary`)}`;
-    const deviceSelectTitle = `${activeDevice.resolutionLabel} · ${t(`device.${activeDevice.id}.hint`)}`;
+    const activeDeviceResolution =
+      baseProfile.ratio <= 1
+        ? activeDevice.portraitResolutionLabel
+        : activeDevice.landscapeResolutionLabel;
+    const deviceSelectTitle = `${activeDeviceResolution} · ${t(`device.${activeDevice.id}.hint`)}`;
     const headerSelectStyle = {
-      width: 156,
-      minWidth: 156,
-      maxWidth: 156,
+      flex: "1 1 0",
+      minWidth: 0,
+      maxWidth: 220,
     } as const;
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile, t);
@@ -2855,11 +2806,11 @@ export function apply(ctx: PluginClientContext) {
           // playback may be unavailable while switching projects
         }
         const promptLines = [
-          `请对当前时间线发布到「${profile.name} ${profile.ratioLabel}（${activeDevice.name} ${activeDevice.resolutionLabel}）」做平台遮挡审查，并直接执行安全的调整。`,
+          `请对当前时间线发布到「${profile.name} ${profile.ratioLabel}（${activeDevice.name} ${activeDeviceResolution}）」做平台遮挡审查，并直接执行安全的调整。`,
           "",
           "【平台与播放策略】",
           `- 屏幕：${profile.name} ${profile.ratioLabel}（${profile.referenceFrame}）`,
-          `- 预览设备：${activeDevice.name}（${activeDevice.resolutionLabel}，${profile.fitMode === "cover" ? "cover 裁切" : "contain 适配"}）`,
+          `- 预览设备：${activeDevice.name}（${activeDeviceResolution}，${layout.kind === "crop-x" || layout.kind === "crop-y" ? "cover 裁切" : "contain 适配"}）`,
           `- 播放适配：${playbackText}`,
           `- 视频内容在平台视口中的区域（0..1）：${JSON.stringify(videoViewport)}`,
           `- 安全区（视口 0..1）：${JSON.stringify(profile.safeZone)}`,
@@ -3031,7 +2982,7 @@ export function apply(ctx: PluginClientContext) {
         }
       >
         <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="bg-surface-elevated text-text-secondary flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px]">
               ▣
@@ -3039,56 +2990,58 @@ export function apply(ctx: PluginClientContext) {
             <h2 className="text-ui-body truncate font-medium">{t("标题")}</h2>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <select
-              aria-label={t("平台")}
-              className="border-divider bg-surface-overlay text-text-primary h-7 shrink-0 truncate rounded-md border px-2 text-xs"
-              onChange={(event) =>
-                void update({ ...state, platform: event.target.value })
-              }
-              style={headerSelectStyle}
-              title={platformSelectTitle}
-              value={state.platform}
+            <Button
+              disabled={aiBusy || profile.id === NO_OCCLUSION_ID}
+              onClick={() => void askAi()}
+              size="compact"
+              variant="secondary"
             >
-              {getPlatformOptions().map((item) => (
-                <option key={item.id} value={item.id}>
-                  {formatPlatformOptionLabel(item)}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={t("预览设备")}
-              className="border-divider bg-surface-overlay text-text-primary h-7 shrink-0 truncate rounded-md border px-2 text-xs"
-              onChange={(event) =>
-                void update({ ...state, device: event.target.value })
-              }
-              style={headerSelectStyle}
-              title={deviceSelectTitle}
-              value={activeDevice.id}
+              {aiBusy ? t("发送中") : t("让AI检查")}
+            </Button>
+            <Button
+              aria-pressed={fullscreen}
+              onClick={() => setFullscreen((prev) => !prev)}
+              size="compact"
+              title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
+              variant={fullscreen ? "secondary" : "ghost"}
             >
-              {DEVICE_PROFILES.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {formatDeviceOptionLabel(item)}
-                </option>
-              ))}
-            </select>
+              {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
+            </Button>
           </div>
-          <Button
-            disabled={aiBusy || profile.id === NO_OCCLUSION_ID}
-            onClick={() => void askAi()}
-            size="compact"
-            variant="secondary"
+        </div>
+        <div className="flex items-center gap-1.5">
+          <select
+            aria-label={t("平台")}
+            className="border-divider bg-surface-overlay text-text-primary h-7 truncate rounded-md border px-2 text-xs"
+            onChange={(event) =>
+              void update({ ...state, platform: event.target.value })
+            }
+            style={headerSelectStyle}
+            title={platformSelectTitle}
+            value={state.platform}
           >
-            {aiBusy ? t("发送中") : t("让AI检查")}
-          </Button>
-          <Button
-            aria-pressed={fullscreen}
-            onClick={() => setFullscreen((prev) => !prev)}
-            size="compact"
-            title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
-            variant={fullscreen ? "secondary" : "ghost"}
+            {getPlatformOptions().map((item) => (
+              <option key={item.id} value={item.id}>
+                {formatPlatformOptionLabel(item)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t("预览设备")}
+            className="border-divider bg-surface-overlay text-text-primary h-7 truncate rounded-md border px-2 text-xs"
+            onChange={(event) =>
+              void update({ ...state, device: event.target.value })
+            }
+            style={headerSelectStyle}
+            title={deviceSelectTitle}
+            value={activeDevice.id}
           >
-            {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
-          </Button>
+            {DEVICE_PROFILES.map((item) => (
+              <option key={item.id} value={item.id}>
+                {formatDeviceOptionLabel(item)}
+              </option>
+            ))}
+          </select>
         </div>
 
         {(error || note) && (
@@ -3214,7 +3167,7 @@ export function apply(ctx: PluginClientContext) {
                         <img
                           alt=""
                           className={
-                            p.fitMode === "cover"
+                            shouldUseCoverFit(compW, compH, p)
                               ? "h-full w-full object-cover"
                               : "h-full w-full object-contain"
                           }
@@ -3929,8 +3882,8 @@ export function apply(ctx: PluginClientContext) {
             </details>
 
             <div className="border-divider bg-surface-overlay space-y-2 rounded-xl border p-3 text-[11px]">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="text-text-secondary truncate text-xs font-medium">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                <span className="text-text-secondary text-xs font-medium">
                   {profile.id === NO_OCCLUSION_ID ? t("无遮挡") : t(`platform.${profile.id}.name`)} · {profile.id === NO_OCCLUSION_ID ? t("原始画幅") : profile.ratioLabel} · {profile.referenceFrame}
                 </span>
                 {profile.id !== NO_OCCLUSION_ID && (

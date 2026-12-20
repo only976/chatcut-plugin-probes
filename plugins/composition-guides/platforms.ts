@@ -128,6 +128,8 @@ export type DeviceProfile = {
   name: string;
   shortName: string;
   resolutionLabel: string;
+  portraitResolutionLabel: string;
+  landscapeResolutionLabel: string;
   portraitRatio: number | null;
   landscapeRatio: number | null;
   portraitRatioLabel: string;
@@ -157,6 +159,8 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "平台标准基准",
     shortName: "标准",
     resolutionLabel: "1080×1920",
+    portraitResolutionLabel: "1080×1920",
+    landscapeResolutionLabel: "1920×1080",
     portraitRatio: null,
     landscapeRatio: null,
     portraitRatioLabel: "",
@@ -177,6 +181,8 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "iPhone 16 Pro / 15 Pro",
     shortName: "iPhone 16 Pro",
     resolutionLabel: "1179×2556",
+    portraitResolutionLabel: "1179×2556",
+    landscapeResolutionLabel: "2556×1179",
     portraitRatio: 9 / 19.5,
     landscapeRatio: 19.5 / 9,
     portraitRatioLabel: "19.5:9",
@@ -198,6 +204,8 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "安卓旗舰直屏（20:9）",
     shortName: "安卓 20:9",
     resolutionLabel: "1080×2400",
+    portraitResolutionLabel: "1080×2400",
+    landscapeResolutionLabel: "2400×1080",
     portraitRatio: 9 / 20,
     landscapeRatio: 20 / 9,
     portraitRatioLabel: "20:9",
@@ -219,10 +227,12 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "iPhone SE / 小屏直屏",
     shortName: "iPhone SE",
     resolutionLabel: "750×1334",
+    portraitResolutionLabel: "750×1334",
+    landscapeResolutionLabel: "1334×750",
     portraitRatio: 9 / 16,
     landscapeRatio: 16 / 9,
     portraitFit: "contain",
-    portraitRatioLabel: "16:9",
+    portraitRatioLabel: "9:16",
     landscapeRatioLabel: "16:9",
     cutout: "none",
     hasHomeBar: false,
@@ -240,6 +250,8 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "折叠屏展开（6:7）",
     shortName: "折叠屏",
     resolutionLabel: "1812×2176",
+    portraitResolutionLabel: "1812×2176",
+    landscapeResolutionLabel: "2176×1812",
     portraitRatio: 6 / 7,
     landscapeRatio: 7 / 6,
     portraitRatioLabel: "6:7",
@@ -260,6 +272,8 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "iPad 平板（4:3）",
     shortName: "iPad",
     resolutionLabel: "2048×1536",
+    portraitResolutionLabel: "1536×2048",
+    landscapeResolutionLabel: "2048×1536",
     portraitRatio: 3 / 4,
     landscapeRatio: 4 / 3,
     portraitRatioLabel: "3:4",
@@ -280,6 +294,8 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     name: "桌面网页端（16:9）",
     shortName: "桌面网页",
     resolutionLabel: "1920×1080",
+    portraitResolutionLabel: "1920×1080",
+    landscapeResolutionLabel: "1920×1080",
     portraitRatio: 16 / 9,
     landscapeRatio: 16 / 9,
     portraitRatioLabel: "16:9",
@@ -987,11 +1003,51 @@ export function getAdjustedPlatformProfile(
     safeTop = Math.max(safeTop, 0.06);
   }
 
+  // Remap platform UI elements into the device's usable app area between
+  // hardware top chrome (Dynamic Island / punch-hole / browser bar) and bottom
+  // navigation chrome (Home Indicator / Android 3-button bar), while
+  // preserving icon vertical proportions across aspect ratio changes.
+  const appTop =
+    device.cutout === "dynamic-island" && isVertical
+      ? 0.068
+      : device.cutout === "punch-hole" && isVertical
+        ? 0.052
+        : device.cutout === "browser-bar"
+          ? 0.054
+          : 0;
+  const appBottom =
+    device.hasAndroidNav && isVertical
+      ? 0.935
+      : device.hasHomeBar
+        ? 0.958
+        : 1;
+  const span = appBottom - appTop;
+  const ratioScale = adjusted.ratio / effectiveRatio;
+  const remappedUiElements: UiMockElement[] = adjusted.uiElements.map((el) => {
+    const nextY = Number((appTop + el.y * span).toFixed(4));
+    if (el.kind === "pill") {
+      return {
+        ...el,
+        y: nextY,
+        h: Number((el.h * span).toFixed(4)),
+      };
+    }
+    return {
+      ...el,
+      y: nextY,
+      size: Number(
+        Math.min(0.14, Math.max(0.018, el.size * ratioScale * device.uiScale)).toFixed(4),
+      ),
+    };
+  });
+
   return {
     ...adjusted,
     ratio: effectiveRatio,
     ratioLabel: effectiveRatioLabel,
-    referenceFrame: device.resolutionLabel,
+    referenceFrame: isVertical
+      ? device.portraitResolutionLabel
+      : device.landscapeResolutionLabel,
     fitMode,
     safeZone: {
       x: Number(safeLeft.toFixed(4)),
@@ -1000,7 +1056,93 @@ export function getAdjustedPlatformProfile(
       h: Math.max(0.15, Number((safeBottom - safeTop).toFixed(4))),
     },
     zones,
+    uiElements: remappedUiElements,
   };
+}
+
+export type PlaybackLayout = {
+  /** Viewport width/height normalized so viewport height = 1 and width = platform ratio. */
+  viewportW: number;
+  viewportH: number;
+  /** Video content rect inside the platform viewport (same units as viewportW/H). */
+  video: { x: number; y: number; w: number; h: number };
+  /** Letterbox thickness as a fraction of viewport height (top/bottom) or width (left/right). */
+  letterbox: { top: number; bottom: number; left: number; right: number };
+  /** Cropped fraction of the source video per edge when fitMode === "cover". */
+  crop: { top: number; bottom: number; left: number; right: number };
+  kind: "none" | "letterbox" | "pillarbox" | "crop-x" | "crop-y";
+};
+
+/**
+ * Only tall 9:16-class vertical footage (ratio <= 0.65) applies cover-crop
+ * side trimming on tall modern phones (19.5:9 / 20:9). Square, 3:4, 4:3,
+ * 16:9, and 21:9 sources stay contain/letterboxed just like standard feeds.
+ */
+export function shouldUseCoverFit(
+  compW: number,
+  compH: number,
+  profile: PlatformProfile,
+): boolean {
+  return (
+    profile.fitMode === "cover" &&
+    compW > 0 &&
+    compH > 0 &&
+    compW / compH <= 0.65
+  );
+}
+
+/**
+ * Compute how source video sits inside a target platform/device viewport.
+ * Tall vertical feeds cover-crop only tall vertical sources; other aspect
+ * combinations use contain so footage keeps its aspect ratio with black bars.
+ */
+export function computePlaybackLayout(
+  compW: number,
+  compH: number,
+  profile: PlatformProfile,
+): PlaybackLayout {
+  const viewportW = profile.ratio;
+  const viewportH = 1;
+  const compRatio = compW / compH;
+  const isCover = shouldUseCoverFit(compW, compH, profile);
+  let video = { x: 0, y: 0, w: viewportW, h: viewportH };
+  let crop = { top: 0, bottom: 0, left: 0, right: 0 };
+  if (Math.abs(compRatio - profile.ratio) > 1e-4) {
+    if (isCover) {
+      if (compRatio > profile.ratio) {
+        const w = viewportH * compRatio;
+        video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
+        const side = (w - viewportW) / (2 * w);
+        crop = { top: 0, bottom: 0, left: side, right: side };
+      } else {
+        const h = viewportW / compRatio;
+        video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
+        const tb = (h - viewportH) / (2 * h);
+        crop = { top: tb, bottom: tb, left: 0, right: 0 };
+      }
+    } else if (compRatio > profile.ratio) {
+      const h = viewportW / compRatio;
+      video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
+    } else {
+      const w = viewportH * compRatio;
+      video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
+    }
+  }
+  const top = Math.max(0, video.y / viewportH);
+  const bottom = Math.max(0, (viewportH - video.y - video.h) / viewportH);
+  const left = Math.max(0, video.x / viewportW);
+  const right = Math.max(0, (viewportW - video.x - video.w) / viewportW);
+  const kind: PlaybackLayout["kind"] =
+    crop.left > 1e-4 || crop.right > 1e-4
+      ? "crop-x"
+      : crop.top > 1e-4 || crop.bottom > 1e-4
+        ? "crop-y"
+        : top > 1e-4 || bottom > 1e-4
+          ? "letterbox"
+          : left > 1e-4 || right > 1e-4
+            ? "pillarbox"
+            : "none";
+  return { viewportW, viewportH, video, letterbox: { top, bottom, left, right }, crop, kind };
 }
 
 export type MockPreviewContent = {
