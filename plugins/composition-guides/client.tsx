@@ -2571,6 +2571,15 @@ export function apply(ctx: PluginClientContext) {
       adMode: state.adMode,
       device: activeDevice,
     });
+    const formatDeviceOptionLabel = (item: DeviceProfile): string => {
+      const short = t(`device.${item.id}.short`);
+      const ratio =
+        baseProfile.ratio <= 1
+          ? item.portraitRatioLabel
+          : item.landscapeRatioLabel;
+      if (!ratio || short.includes(ratio)) return short;
+      return `${short} · ${ratio}`;
+    };
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile, t);
     const warnings = useMemo(
@@ -2853,22 +2862,43 @@ export function apply(ctx: PluginClientContext) {
                 {t("空说明")}
               </p>
             </div>
-            <label className="block space-y-1">
-              <span className="text-text-secondary text-[11px]">{t("平台")}</span>
-              <select
-                className="border-divider bg-background text-text-primary focus:border-text-secondary w-full rounded-md border px-2.5 py-2 text-xs outline-none"
-                onChange={(event) =>
-                  void update({ ...state, platform: event.target.value })
-                }
-                value={state.platform}
-              >
-                {getPlatformOptions().map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {item.ratioLabel}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="text-text-secondary text-[11px]">{t("平台")}</span>
+                <select
+                  aria-label={t("平台")}
+                  className="border-divider bg-background text-text-primary focus:border-text-secondary w-full rounded-md border px-2.5 py-2 text-xs outline-none"
+                  onChange={(event) =>
+                    void update({ ...state, platform: event.target.value })
+                  }
+                  value={state.platform}
+                >
+                  {getPlatformOptions().map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {item.ratioLabel}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-text-secondary text-[11px]">{t("预览设备")}</span>
+                <select
+                  aria-label={t("预览设备")}
+                  className="border-divider bg-background text-text-primary focus:border-text-secondary w-full rounded-md border px-2.5 py-2 text-xs outline-none"
+                  onChange={(event) =>
+                    void update({ ...state, device: event.target.value })
+                  }
+                  title={`${activeDevice.resolutionLabel} · ${t(`device.${activeDevice.id}.hint`)}`}
+                  value={activeDevice.id}
+                >
+                  {DEVICE_PROFILES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {formatDeviceOptionLabel(item)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             {profile.id !== NO_OCCLUSION_ID && (
               <div className="text-text-tertiary text-[11px] leading-relaxed">
                 {t(`platform.${profile.id}.summary`)}
@@ -2934,7 +2964,7 @@ export function apply(ctx: PluginClientContext) {
           </div>
           <select
             aria-label={t("平台")}
-            className="border-divider bg-surface-overlay text-text-primary h-7 min-w-[120px] max-w-[172px] shrink-0 rounded-md border px-2 text-xs"
+            className="border-divider bg-surface-overlay text-text-primary h-7 min-w-[116px] max-w-[164px] shrink-0 rounded-md border px-2 text-xs"
             onChange={(event) =>
               void update({ ...state, platform: event.target.value })
             }
@@ -2943,6 +2973,21 @@ export function apply(ctx: PluginClientContext) {
             {getPlatformOptions().map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name} · {item.ratioLabel}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t("预览设备")}
+            className="border-divider bg-surface-overlay text-text-primary h-7 min-w-[116px] max-w-[164px] shrink-0 rounded-md border px-2 text-xs"
+            onChange={(event) =>
+              void update({ ...state, device: event.target.value })
+            }
+            title={`${activeDevice.resolutionLabel} · ${t(`device.${activeDevice.id}.hint`)}`}
+            value={activeDevice.id}
+          >
+            {DEVICE_PROFILES.map((item) => (
+              <option key={item.id} value={item.id}>
+                {formatDeviceOptionLabel(item)}
               </option>
             ))}
           </select>
@@ -3033,40 +3078,6 @@ export function apply(ctx: PluginClientContext) {
             </Button>
           ) : null}
         </div>
-        {(panelTab === "stage" || panelTab === "compare") && (
-          <div className="flex flex-col gap-1">
-            <div
-              className="flex items-center gap-1 overflow-x-auto pb-0.5"
-              style={{ scrollbarWidth: "none" }}
-            >
-              <span className="text-text-tertiary shrink-0 pr-0.5 text-[10px]">
-                {t("预览设备")}
-              </span>
-              {DEVICE_PROFILES.map((item) => {
-                const isSelected = activeDevice.id === item.id;
-                return (
-                  <button
-                    aria-pressed={isSelected}
-                    className={
-                      isSelected
-                        ? "border-primary bg-primary/12 text-primary shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
-                        : "border-divider bg-surface-overlay text-text-secondary hover:text-text-primary shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] whitespace-nowrap"
-                    }
-                    key={item.id}
-                    onClick={() => void update({ ...state, device: item.id })}
-                    title={t(`device.${item.id}.hint`)}
-                    type="button"
-                  >
-                    {t(`device.${item.id}.short`)}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="text-text-tertiary truncate text-[10px]">
-              {activeDevice.resolutionLabel} · {t(`device.${activeDevice.id}.hint`)}
-            </div>
-          </div>
-        )}
 
         </div>
 
