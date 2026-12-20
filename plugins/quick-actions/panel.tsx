@@ -195,6 +195,25 @@ export function QuickActionsWorkspacePanel({
     mode: "export" | "import";
     text: string;
   } | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmKey) return;
+    const timer = setTimeout(() => setConfirmKey(null), 3000);
+    return () => clearTimeout(timer);
+  }, [confirmKey]);
+
+  useEffect(() => {
+    if (!bundleModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setBundleModal(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bundleModal]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -1373,10 +1392,18 @@ export function QuickActionsWorkspacePanel({
                           )}
                           <button
                             className="qa-btn is-sm is-danger"
-                            onClick={() => void onDeletePreset(preset.id)}
+                            onClick={() => {
+                              const key = `preset:${preset.id}`;
+                              if (confirmKey !== key) {
+                                setConfirmKey(key);
+                                return;
+                              }
+                              setConfirmKey(null);
+                              void onDeletePreset(preset.id);
+                            }}
                             type="button"
                           >
-                            删
+                            {confirmKey === `preset:${preset.id}` ? "确认?" : tr("删")}
                           </button>
                         </div>
                       </div>
@@ -1448,15 +1475,20 @@ export function QuickActionsWorkspacePanel({
                     {tr("+ 新建")}
                   </button>
                   <button
-                    className="qa-btn is-sm"
-                    onClick={() =>
+                    className={`qa-btn is-sm ${confirmKey === "reset-macros" ? "is-danger" : ""}`}
+                    onClick={() => {
+                      if (confirmKey !== "reset-macros") {
+                        setConfirmKey("reset-macros");
+                        return;
+                      }
+                      setConfirmKey(null);
                       void onResetDefaultMacros().then(() =>
                         setToast({ ok: true, message: tr("恢复预设") }),
-                      )
-                    }
+                      );
+                    }}
                     type="button"
                   >
-                    {tr("恢复预设")}
+                    {confirmKey === "reset-macros" ? "确认?" : tr("恢复预设")}
                   </button>
                 </div>
               </div>
@@ -1513,14 +1545,20 @@ export function QuickActionsWorkspacePanel({
                       </button>
                       <button
                         className="qa-btn is-sm is-danger"
-                        onClick={() =>
+                        onClick={() => {
+                          const key = `macro:${draftMacro.id}`;
+                          if (confirmKey !== key) {
+                            setConfirmKey(key);
+                            return;
+                          }
+                          setConfirmKey(null);
                           void onDeleteMacro(draftMacro.id).then(() =>
                             setToast({ ok: true, message: "已删除宏" }),
-                          )
-                        }
+                          );
+                        }}
                         type="button"
                       >
-                        删除
+                        {confirmKey === `macro:${draftMacro.id}` ? "确认?" : tr("删除")}
                       </button>
                     </div>
                   </div>
@@ -1920,12 +1958,24 @@ export function QuickActionsWorkspacePanel({
                   <button
                     className="qa-btn is-primary"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(bundleModal.text);
-                      setToast({ ok: true, message: "已复制配置 JSON 到剪贴板" });
+                      void (async () => {
+                        try {
+                          if (!navigator.clipboard) {
+                            throw new Error("clipboard unavailable");
+                          }
+                          await navigator.clipboard.writeText(bundleModal.text);
+                          setToast({ ok: true, message: "已复制配置 JSON 到剪贴板" });
+                        } catch (err) {
+                          setToast({
+                            ok: false,
+                            message: `复制失败：${err instanceof Error ? err.message : String(err)}`,
+                          });
+                        }
+                      })();
                     }}
                     type="button"
                   >
-                    复制 JSON
+                    {tr("复制 JSON")}
                   </button>
                 </>
               ) : (

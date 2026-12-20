@@ -1366,8 +1366,17 @@ export function apply(ctx: PluginClientContext) {
           setMenuOpen(false);
         }
       };
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          setMenuOpen(false);
+        }
+      };
       window.addEventListener("pointerdown", close);
-      return () => window.removeEventListener("pointerdown", close);
+      window.addEventListener("keydown", onKey);
+      return () => {
+        window.removeEventListener("pointerdown", close);
+        window.removeEventListener("keydown", onKey);
+      };
     }, [menuOpen]);
 
     const cssScale = useOverlayCssScale(rootRef, compW);
@@ -2120,6 +2129,12 @@ export function apply(ctx: PluginClientContext) {
       };
     }, []);
 
+    useEffect(() => {
+      if (!note) return;
+      const timer = window.setTimeout(() => setNote(null), 4000);
+      return () => window.clearTimeout(timer);
+    }, [note]);
+
     const fps = toFps(snap.frameRate);
     const timeline =
       snap.timelines[snap.state.timelineId] ??
@@ -2150,6 +2165,12 @@ export function apply(ctx: PluginClientContext) {
     );
     const [nudging, setNudging] = useState(false);
     const [nudgeNote, setNudgeNote] = useState<string | null>(null);
+
+    useEffect(() => {
+      if (!nudgeNote) return;
+      const timer = window.setTimeout(() => setNudgeNote(null), 4500);
+      return () => window.clearTimeout(timer);
+    }, [nudgeNote]);
 
     async function handleNudgeToSafeZone(targetIds: string[]) {
       if (nudging || !timeline || !safeCompRect || targetIds.length === 0) return;
@@ -2458,7 +2479,7 @@ export function apply(ctx: PluginClientContext) {
         ref={rootRef}
       >
         <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="bg-surface-elevated text-text-secondary flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px]">
               ▣
@@ -2467,11 +2488,10 @@ export function apply(ctx: PluginClientContext) {
           </div>
           <select
             aria-label={t("平台")}
-            className="border-divider bg-surface-overlay text-text-primary h-7 shrink-0 rounded-md border px-2 text-xs"
+            className="border-divider bg-surface-overlay text-text-primary h-7 min-w-[120px] max-w-[172px] shrink-0 rounded-md border px-2 text-xs"
             onChange={(event) =>
               void update({ ...state, platform: event.target.value })
             }
-            style={{ width: 152 }}
             value={state.platform}
           >
             {getPlatformOptions().map((item) => (

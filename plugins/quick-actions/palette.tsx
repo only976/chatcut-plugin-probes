@@ -459,6 +459,7 @@ export function CommandPaletteModal({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const inParamBar =
       e.target instanceof Element && Boolean(e.target.closest(".qa-pal-param-bar"));
 
@@ -524,13 +525,22 @@ export function CommandPaletteModal({
     }
     if (inParamBar) return;
     if (e.key === "ArrowRight" && activeEntry) {
-      const choices = getSubMenuChoices(activeEntry);
-      if (choices.length > 0) {
-        e.preventDefault();
-        e.stopPropagation();
-        setSubMenuEntryUid(activeEntry.uid);
-        setSubIndex(0);
-        return;
+      const target = e.target;
+      const isTextInput =
+        target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      const caretAtEnd =
+        !isTextInput ||
+        (target.selectionStart === target.value.length &&
+          target.selectionEnd === target.value.length);
+      if (caretAtEnd) {
+        const choices = getSubMenuChoices(activeEntry);
+        if (choices.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSubMenuEntryUid(activeEntry.uid);
+          setSubIndex(0);
+          return;
+        }
       }
     }
     if (e.key === "Tab") {

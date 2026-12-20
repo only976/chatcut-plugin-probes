@@ -352,7 +352,7 @@ function makeAssetPreviewModel(
 
 
 const ASSET_REVIEW_CSS = `
-.ar-root { position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
+.ar-root { box-sizing: border-box; width: 100%; position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
 .ar-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; flex-wrap: wrap; }
 .ar-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); }
 .ar-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
@@ -989,6 +989,20 @@ export function apply(ctx: PluginClientContext) {
     };
     useEffect(() => {
       const onKeyDown = (event: KeyboardEvent) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        const root = rootRef.current;
+        if (!root || !root.isConnected || root.closest("[hidden],[inert]")) return;
+        const rect = root.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const active = document.activeElement;
+        if (
+          active &&
+          active !== document.body &&
+          !root.contains(active) &&
+          active.closest("[data-project-plugin-panel], .dv-content-container")
+        ) {
+          return;
+        }
         const target = event.target as HTMLElement | null;
         if (
           target &&

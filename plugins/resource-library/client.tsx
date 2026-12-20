@@ -1112,6 +1112,24 @@ export function apply(ctx: PluginClientContext) {
       };
     }, []);
 
+    useEffect(() => {
+      if (!audioPlaying) return;
+      const checkHidden = () => {
+        const root = panelRef.current;
+        if (!root) return;
+        const hidden =
+          !root.isConnected ||
+          Boolean(root.closest("[hidden],[inert]")) ||
+          root.getBoundingClientRect().width <= 0;
+        if (hidden) {
+          audioElRef.current?.pause();
+          setAudioPlaying(false);
+        }
+      };
+      const timer = window.setInterval(checkHidden, 500);
+      return () => window.clearInterval(timer);
+    }, [audioPlaying]);
+
     function safeTimelinePlay() {
       if (!syncTimelineAudioRef.current || !playback?.editor) return;
       try {
@@ -2006,7 +2024,7 @@ export function apply(ctx: PluginClientContext) {
             {t("设置")}
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.10.0
+            v0.10.1
           </span>
         </div>
 
@@ -2707,6 +2725,7 @@ export function apply(ctx: PluginClientContext) {
                         className="border-divider bg-background text-text-primary h-6 w-24 rounded border px-1.5 text-[11px] outline-none"
                         onChange={(e) => setNewBoardName(e.target.value)}
                         onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                           if (e.key === "Enter") {
                             e.preventDefault();
                             createBoard();
@@ -3042,6 +3061,7 @@ export function apply(ctx: PluginClientContext) {
                     className="text-text-primary min-w-0 flex-1 bg-transparent text-xs outline-none"
                     onChange={(event) => setQuery(event.target.value)}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                       if (event.key === "Enter") {
                         event.preventDefault();
                         void performSearch({ page: 1 });
@@ -4047,7 +4067,7 @@ export function apply(ctx: PluginClientContext) {
 
         {toast ? (
           <div
-            className="pointer-events-none absolute bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-full px-3 py-1.5 text-[11px] text-white shadow-lg"
+            className={`pointer-events-none absolute left-1/2 z-50 -translate-x-1/2 rounded-full px-3 py-1.5 text-[11px] text-white shadow-lg ${audioMeta ? "bottom-16" : "bottom-4"}`}
             style={{ backgroundColor: "rgba(15,23,42,0.92)" }}
           >
             {toast}
