@@ -222,9 +222,10 @@ const CUT_REVIEW_CSS = `
 .cr-docked { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .cr-docked .cr-comments { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .cr-docked .cr-comments-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.cr-fs-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--primary) 34%, var(--divider)); background: color-mix(in oklab, var(--primary) 9%, var(--surface-raised)); }
+.cr-fs-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--primary) 34%, var(--divider)); border-left: 3px solid var(--primary); background: color-mix(in oklab, var(--primary) 9%, var(--surface-raised)); }
 .cr-fs-banner-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cr-fs-banner-title { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
+.cr-fs-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; background: color-mix(in oklab, var(--primary) 16%, transparent); color: var(--primary); margin-left: 6px; vertical-align: middle; }
 .cr-fs-banner-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
 .cr-fs-banner-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
 .cr-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -1814,7 +1815,10 @@ export function apply(ctx: PluginClientContext) {
           <div className="cr-docked">
             <div className="cr-fs-banner">
               <div className="cr-fs-banner-body">
-                <div className="cr-fs-banner-title">⤢ {t("全屏展开完整成片审片台")}</div>
+                <div className="cr-fs-banner-title">
+                  ⤢ {t("全屏展开完整成片审片台")}
+                  <span className="cr-fs-badge">{t("推荐全屏")}</span>
+                </div>
                 <div className="cr-fs-banner-desc">
                   {t("非全屏仅展示批注列表以节省空间；进入全屏查看时间线批注地图与左右分栏编辑")}
                 </div>

@@ -384,9 +384,10 @@ const ASSET_REVIEW_CSS = `
 .ar-docked { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .ar-docked .ar-comments { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .ar-docked .ar-comments-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.ar-fs-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--primary) 34%, var(--divider)); background: color-mix(in oklab, var(--primary) 9%, var(--surface-raised)); }
+.ar-fs-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--primary) 34%, var(--divider)); border-left: 3px solid var(--primary); background: color-mix(in oklab, var(--primary) 9%, var(--surface-raised)); }
 .ar-fs-banner-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ar-fs-banner-title { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
+.ar-fs-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; background: color-mix(in oklab, var(--primary) 16%, transparent); color: var(--primary); margin-left: 6px; vertical-align: middle; }
 .ar-fs-banner-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
 .ar-center { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ar-compact .ar-center { flex: 0 0 auto; overflow: visible; }
@@ -2758,7 +2759,10 @@ export function apply(ctx: PluginClientContext) {
             </div>
             <div className="ar-fs-banner">
               <div className="ar-fs-banner-body">
-                <div className="ar-fs-banner-title">⤢ {t("全屏查看画面与标注")}</div>
+                <div className="ar-fs-banner-title">
+                  ⤢ {t("全屏查看画面与标注")}
+                  <span className="ar-fs-badge">{t("推荐全屏")}</span>
+                </div>
                 <div className="ar-fs-banner-desc">
                   {t("非全屏仅展示意见列表；全屏后可逐帧预览「{name}」并打点/画框/画箭头", {
                     name: assetLabel(activeAsset),
