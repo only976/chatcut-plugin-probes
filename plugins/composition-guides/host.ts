@@ -25,6 +25,10 @@ const prefsSchema = z.object({
   expandedCaption: z.boolean().optional().default(false),
   commerceCart: z.boolean().optional().default(false),
   adMode: z.boolean().optional().default(false),
+  mockAuthor: z.string().max(80).optional().default(""),
+  mockCaption: z.string().max(400).optional().default(""),
+  mockBio: z.string().max(200).optional().default(""),
+  mockAvatarUrl: z.string().max(120_000).optional().default(""),
 });
 
 // Permissive stored schema keeps older records (from the 4-aspect version)
@@ -43,6 +47,10 @@ const storedPrefsSchema = z.object({
   expandedCaption: z.boolean().optional(),
   commerceCart: z.boolean().optional(),
   adMode: z.boolean().optional(),
+  mockAuthor: z.string().optional(),
+  mockCaption: z.string().optional(),
+  mockBio: z.string().optional(),
+  mockAvatarUrl: z.string().optional(),
 });
 const stateSchema = z.object({ prefs: storedPrefsSchema });
 const spec = defineDomain({
@@ -63,6 +71,10 @@ type Prefs = {
   expandedCaption: boolean;
   commerceCart: boolean;
   adMode: boolean;
+  mockAuthor: string;
+  mockCaption: string;
+  mockBio: string;
+  mockAvatarUrl: string;
 };
 
 const DEFAULT_PREFS: Prefs = {
@@ -77,6 +89,10 @@ const DEFAULT_PREFS: Prefs = {
   expandedCaption: false,
   commerceCart: false,
   adMode: false,
+  mockAuthor: "",
+  mockCaption: "",
+  mockBio: "",
+  mockAvatarUrl: "",
 };
 
 function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Prefs {
@@ -104,6 +120,10 @@ function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Pre
     expandedCaption: raw.expandedCaption ?? false,
     commerceCart: raw.commerceCart ?? false,
     adMode: raw.adMode ?? false,
+    mockAuthor: typeof raw.mockAuthor === "string" ? raw.mockAuthor : "",
+    mockCaption: typeof raw.mockCaption === "string" ? raw.mockCaption : "",
+    mockBio: typeof raw.mockBio === "string" ? raw.mockBio : "",
+    mockAvatarUrl: typeof raw.mockAvatarUrl === "string" ? raw.mockAvatarUrl : "",
   };
 }
 
@@ -154,6 +174,10 @@ export class CompositionGuidesService extends TypertRemoteService {
       expandedCaption: boolean;
       commerceCart: boolean;
       adMode: boolean;
+      mockAuthor: string;
+      mockCaption: string;
+      mockBio: string;
+      mockAvatarUrl: string;
     };
   }> {
     return this.withStorageLock(async () => {
@@ -180,6 +204,10 @@ export class CompositionGuidesService extends TypertRemoteService {
       expandedCaption?: boolean;
       commerceCart?: boolean;
       adMode?: boolean;
+      mockAuthor?: string;
+      mockCaption?: string;
+      mockBio?: string;
+      mockAvatarUrl?: string;
     };
   }): Promise<{
     prefs: {
@@ -194,6 +222,10 @@ export class CompositionGuidesService extends TypertRemoteService {
       expandedCaption: boolean;
       commerceCart: boolean;
       adMode: boolean;
+      mockAuthor: string;
+      mockCaption: string;
+      mockBio: string;
+      mockAvatarUrl: string;
     };
   }> {
     const parsed = prefsSchema.parse(input.prefs);
@@ -202,6 +234,10 @@ export class CompositionGuidesService extends TypertRemoteService {
       expandedCaption: Boolean(parsed.expandedCaption),
       commerceCart: Boolean(parsed.commerceCart),
       adMode: Boolean(parsed.adMode),
+      mockAuthor: parsed.mockAuthor ?? "",
+      mockCaption: parsed.mockCaption ?? "",
+      mockBio: parsed.mockBio ?? "",
+      mockAvatarUrl: parsed.mockAvatarUrl ?? "",
     };
     return this.withStorageLock(async () => {
       const db = await (this.host as any).storageDomain.open(spec);

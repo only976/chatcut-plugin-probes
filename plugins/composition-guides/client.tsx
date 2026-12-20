@@ -11,11 +11,15 @@ import {
   DEFAULT_PLATFORM_ID,
   FEED_MOCKUPS,
   getAdjustedPlatformProfile,
+  hasMockPreviewContent,
   ICON_PATHS,
+  MOCK_PREVIEW_PRESETS,
   NO_OCCLUSION_ID,
   PLATFORM_PROFILES,
   resolvePlatformProfile,
+  resolveUiElementDisplay,
   UNIVERSAL_VERTICAL_ID,
+  type MockPreviewContent,
   type NormRect,
   type PlatformProfile,
 } from "./platforms";
@@ -41,7 +45,57 @@ type Prefs = {
   expandedCaption: boolean;
   commerceCart: boolean;
   adMode: boolean;
+  mockAuthor: string;
+  mockCaption: string;
+  mockBio: string;
+  mockAvatarUrl: string;
 };
+
+function extractMockContent(state: Prefs): MockPreviewContent {
+  return {
+    author: state.mockAuthor ?? "",
+    caption: state.mockCaption ?? "",
+    bio: state.mockBio ?? "",
+    avatarUrl: state.mockAvatarUrl ?? "",
+  };
+}
+
+function resizeAvatarFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    return Promise.reject(new Error("请选择图片文件（PNG / JPG / WebP 等）"));
+  }
+  const url = URL.createObjectURL(file);
+  return new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const size = 96;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx2d = canvas.getContext("2d");
+        if (!ctx2d) {
+          reject(new Error("浏览器不支持头像缩放"));
+          return;
+        }
+        const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        const sx = Math.max(0, ((img.naturalWidth || img.width) - side) / 2);
+        const sy = Math.max(0, ((img.naturalHeight || img.height) - side) / 2);
+        ctx2d.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("头像图片读取失败，请换一张重试"));
+    };
+    img.src = url;
+  });
+}
 
 type RiskWarning = {
   itemId: string;
@@ -554,6 +608,10 @@ export function apply(ctx: PluginClientContext) {
     expandedCaption: false,
     commerceCart: false,
     adMode: false,
+    mockAuthor: "",
+    mockCaption: "",
+    mockBio: "",
+    mockAvatarUrl: "",
   };
   const subscribePrefs = (fn: () => void) => {
     listeners.add(fn);
@@ -988,7 +1046,77 @@ export function apply(ctx: PluginClientContext) {
 
             {state.showZones &&
               profile.uiElements.map((element) => {
+                const resolved = resolveUiElementDisplay(
+                  element,
+                  profile.id,
+                  extractMockContent(state),
+                );
                 if (element.kind === "icon") {
+                  if (element.role === "avatar" && resolved.isCustom) {
+                    return (
+                      <div
+                        key={element.id}
+                        style={{
+                          position: "absolute",
+                          left: `${element.x * 100}%`,
+                          top: `${element.y * 100}%`,
+                          width: `${element.size * 100}%`,
+                          aspectRatio: "1 / 1",
+                          transform: "translate(-50%, -50%)",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            borderRadius: "50%",
+                            border: "1.5px solid rgba(255,255,255,0.95)",
+                            overflow: "hidden",
+                            background: "linear-gradient(135deg, #334155, #0f172a)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            color: "#fff",
+                            fontSize: 11,
+                            fontWeight: 700,
+                            boxShadow: "0 1px 4px rgba(0,0,0,0.65)",
+                          }}
+                        >
+                          {resolved.avatarUrl ? (
+                            <img
+                              alt=""
+                              src={resolved.avatarUrl}
+                              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                            />
+                          ) : (
+                            <span>{resolved.avatarInitial || "我"}</span>
+                          )}
+                        </div>
+                        {(profile.id === "douyin" || profile.id === "xiaohongshu") && (
+                          <span
+                            style={{
+                              position: "absolute",
+                              left: "50%",
+                              bottom: -3,
+                              transform: "translateX(-50%)",
+                              width: 10,
+                              height: 10,
+                              borderRadius: "50%",
+                              backgroundColor: "#fe2c55",
+                              color: "#fff",
+                              fontSize: 8,
+                              lineHeight: "10px",
+                              textAlign: "center",
+                              fontWeight: 700,
+                            }}
+                          >
+                            +
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
                   return (
                     <div
                       key={element.id}
@@ -1041,6 +1169,43 @@ export function apply(ctx: PluginClientContext) {
                     </div>
                   );
                 }
+                if (!resolved.isCustom) {
+                  return (
+                    <div
+                      key={element.id}
+                      style={{
+                        position: "absolute",
+                        left: `${(element.x - element.w / 2) * 100}%`,
+                        top: `${(element.y - element.h / 2) * 100}%`,
+                        width: `${element.w * 100}%`,
+                        height: `${element.h * 100}%`,
+                        border: "1px dashed rgba(255,255,255,0.75)",
+                        borderRadius: 999,
+                        backgroundColor: "rgba(15,23,42,0.38)",
+                        color: "#f8fafc",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        boxSizing: "border-box",
+                        padding: "0 4px",
+                        overflow: "hidden",
+                        whiteSpace: "nowrap",
+                        textOverflow: "ellipsis",
+                        fontSize: 8,
+                        fontWeight: 600,
+                        lineHeight: 1.1,
+                        pointerEvents: "none",
+                      }}
+                    >
+                      {element.label}
+                    </div>
+                  );
+                }
+                const isMultiLine =
+                  element.role === "caption" ||
+                  element.role === "author-caption" ||
+                  element.role === "expanded-caption";
+                const maxLines = element.role === "expanded-caption" ? 3 : 2;
                 return (
                   <div
                     key={element.id}
@@ -1049,26 +1214,96 @@ export function apply(ctx: PluginClientContext) {
                       left: `${(element.x - element.w / 2) * 100}%`,
                       top: `${(element.y - element.h / 2) * 100}%`,
                       width: `${element.w * 100}%`,
-                      height: `${element.h * 100}%`,
-                      border: "1px dashed rgba(255,255,255,0.75)",
-                      borderRadius: 999,
-                      backgroundColor: "rgba(15,23,42,0.38)",
-                      color: "#f8fafc",
+                      ...(isMultiLine && resolved.secondaryText
+                        ? { minHeight: `${element.h * 100}%`, maxHeight: "20%" }
+                        : { height: `${element.h * 100}%` }),
+                      border: "1px solid rgba(255,255,255,0.22)",
+                      borderRadius: 6,
+                      backgroundColor: "rgba(15,23,42,0.74)",
+                      color: "#ffffff",
                       display: "flex",
-                      alignItems: "center",
+                      flexDirection: isMultiLine ? "column" : "row",
+                      alignItems: isMultiLine ? "flex-start" : "center",
                       justifyContent: "center",
+                      gap: isMultiLine ? 1 : 4,
                       boxSizing: "border-box",
-                      padding: "0 4px",
+                      padding: isMultiLine ? "2px 5px" : "0 5px",
                       overflow: "hidden",
-                      whiteSpace: "nowrap",
-                      textOverflow: "ellipsis",
-                      fontSize: 8,
-                      fontWeight: 600,
-                      lineHeight: 1.1,
+                      fontSize: element.role === "author" ? 9 : 8,
+                      fontWeight: element.role === "author" ? 700 : 500,
+                      lineHeight: 1.2,
+                      textShadow: "0 1px 2px rgba(0,0,0,0.75)",
                       pointerEvents: "none",
                     }}
                   >
-                    {element.label}
+                    {!isMultiLine && resolved.showInlineAvatar && (
+                      <span
+                        style={{
+                          width: 14,
+                          height: 14,
+                          borderRadius: "50%",
+                          border: "1px solid rgba(255,255,255,0.9)",
+                          overflow: "hidden",
+                          background: "linear-gradient(135deg, #334155, #0f172a)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: 7,
+                          fontWeight: 700,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {resolved.avatarUrl ? (
+                          <img
+                            alt=""
+                            src={resolved.avatarUrl}
+                            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                          />
+                        ) : (
+                          resolved.avatarInitial || "我"
+                        )}
+                      </span>
+                    )}
+                    {isMultiLine ? (
+                      <>
+                        <span
+                          style={{
+                            width: "100%",
+                            display: "-webkit-box",
+                            WebkitLineClamp: maxLines,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden",
+                          }}
+                        >
+                          {resolved.text}
+                        </span>
+                        {resolved.secondaryText && (
+                          <span
+                            style={{
+                              width: "100%",
+                              color: "#cbd5e1",
+                              fontSize: 7,
+                              fontWeight: 400,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {resolved.secondaryText}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          whiteSpace: "nowrap",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {resolved.text}
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -1406,6 +1641,11 @@ export function apply(ctx: PluginClientContext) {
             inside the video content (elements on black bars are omitted). */}
         {state.showZones &&
           profile.uiElements.map((element) => {
+            const resolved = resolveUiElementDisplay(
+              element,
+              profile.id,
+              extractMockContent(state),
+            );
             if (element.kind === "icon") {
               const vx = element.x * layout.viewportW;
               const vy = element.y * layout.viewportH;
@@ -1421,6 +1661,49 @@ export function apply(ctx: PluginClientContext) {
               const cy = ((vy - videoRect.y) / videoRect.h) * 100;
               const widthPct =
                 ((element.size * layout.viewportW) / videoRect.w) * 100;
+              if (element.role === "avatar" && resolved.isCustom) {
+                return (
+                  <div
+                    key={element.id}
+                    style={{
+                      position: "absolute",
+                      left: `${cx}%`,
+                      top: `${cy}%`,
+                      width: `${widthPct}%`,
+                      aspectRatio: "1 / 1",
+                      transform: "translate(-50%, -50%)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        borderRadius: "50%",
+                        border: `${Math.max(2, fs(3))}px solid rgba(255,255,255,0.95)`,
+                        overflow: "hidden",
+                        background: "linear-gradient(135deg, #334155, #0f172a)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: "#fff",
+                        fontSize: fs(42),
+                        fontWeight: 700,
+                        boxShadow: "0 2px 8px rgba(0,0,0,0.6)",
+                      }}
+                    >
+                      {resolved.avatarUrl ? (
+                        <img
+                          alt=""
+                          src={resolved.avatarUrl}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                        />
+                      ) : (
+                        <span>{resolved.avatarInitial || "我"}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div
                   key={element.id}
@@ -1480,6 +1763,43 @@ export function apply(ctx: PluginClientContext) {
               h: element.h,
             });
             if (!rect) return null;
+            if (!resolved.isCustom) {
+              return (
+                <div
+                  key={element.id}
+                  style={{
+                    position: "absolute",
+                    left: `${(rect.x / compW) * 100}%`,
+                    top: `${(rect.y / compH) * 100}%`,
+                    width: `${(rect.w / compW) * 100}%`,
+                    height: `${(rect.h / compH) * 100}%`,
+                    border: `${Math.max(1, fs(1.5))}px dashed rgba(255,255,255,0.75)`,
+                    borderRadius: 999,
+                    backgroundColor: "rgba(15, 23, 42, 0.38)",
+                    color: "#f8fafc",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    boxSizing: "border-box",
+                    padding: `0 ${fs(12)}px`,
+                    overflow: "hidden",
+                    whiteSpace: "nowrap",
+                    textOverflow: "ellipsis",
+                    fontSize: fs(34),
+                    fontWeight: 600,
+                    lineHeight: 1.1,
+                    textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+                  }}
+                >
+                  {element.label}
+                </div>
+              );
+            }
+            const isMultiLine =
+              element.role === "caption" ||
+              element.role === "author-caption" ||
+              element.role === "expanded-caption";
+            const maxLines = element.role === "expanded-caption" ? 3 : 2;
             return (
               <div
                 key={element.id}
@@ -1488,26 +1808,95 @@ export function apply(ctx: PluginClientContext) {
                   left: `${(rect.x / compW) * 100}%`,
                   top: `${(rect.y / compH) * 100}%`,
                   width: `${(rect.w / compW) * 100}%`,
-                  height: `${(rect.h / compH) * 100}%`,
-                  border: `${Math.max(1, fs(1.5))}px dashed rgba(255,255,255,0.75)`,
-                  borderRadius: 999,
-                  backgroundColor: "rgba(15, 23, 42, 0.38)",
-                  color: "#f8fafc",
+                  minHeight: `${(rect.h / compH) * 100}%`,
+                  border: `${Math.max(1, fs(1.5))}px solid rgba(255,255,255,0.24)`,
+                  borderRadius: fs(12),
+                  backgroundColor: "rgba(15, 23, 42, 0.74)",
+                  color: "#ffffff",
                   display: "flex",
-                  alignItems: "center",
+                  flexDirection: isMultiLine ? "column" : "row",
+                  alignItems: isMultiLine ? "flex-start" : "center",
                   justifyContent: "center",
+                  gap: isMultiLine ? fs(4) : fs(10),
                   boxSizing: "border-box",
-                  padding: `0 ${fs(12)}px`,
+                  padding: isMultiLine
+                    ? `${fs(8)}px ${fs(16)}px`
+                    : `${fs(4)}px ${fs(14)}px`,
                   overflow: "hidden",
-                  whiteSpace: "nowrap",
-                  textOverflow: "ellipsis",
-                  fontSize: fs(34),
-                  fontWeight: 600,
-                  lineHeight: 1.1,
-                  textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+                  fontSize: element.role === "author" ? fs(36) : fs(30),
+                  fontWeight: element.role === "author" ? 700 : 500,
+                  lineHeight: 1.25,
+                  textShadow: "0 1px 2px rgba(0,0,0,0.85)",
                 }}
               >
-                {element.label}
+                {!isMultiLine && resolved.showInlineAvatar && (
+                  <span
+                    style={{
+                      width: fs(40),
+                      height: fs(40),
+                      borderRadius: "50%",
+                      border: `${Math.max(1, fs(2))}px solid rgba(255,255,255,0.9)`,
+                      overflow: "hidden",
+                      background: "linear-gradient(135deg, #334155, #0f172a)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: fs(22),
+                      fontWeight: 700,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {resolved.avatarUrl ? (
+                      <img
+                        alt=""
+                        src={resolved.avatarUrl}
+                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      />
+                    ) : (
+                      resolved.avatarInitial || "我"
+                    )}
+                  </span>
+                )}
+                {isMultiLine ? (
+                  <>
+                    <span
+                      style={{
+                        width: "100%",
+                        display: "-webkit-box",
+                        WebkitLineClamp: maxLines,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                      }}
+                    >
+                      {resolved.text}
+                    </span>
+                    {resolved.secondaryText && (
+                      <span
+                        style={{
+                          width: "100%",
+                          color: "#cbd5e1",
+                          fontSize: fs(24),
+                          fontWeight: 400,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {resolved.secondaryText}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {resolved.text}
+                  </span>
+                )}
               </div>
             );
           })}
@@ -1731,9 +2120,25 @@ export function apply(ctx: PluginClientContext) {
     const [panelTab, setPanelTab] = useState<"stage" | "compare" | "feed">("stage");
     const [capturedImg, setCapturedImg] = useState<{ frame: number; src: string } | null>(null);
     const [capturing, setCapturing] = useState(false);
-    const [coverTitle, setCoverTitle] = useState("一条让人忍不住点进来的高完播率视频标题示例");
+    const [coverTitleOverride, setCoverTitleOverride] = useState<string | null>(null);
+    const [avatarBusy, setAvatarBusy] = useState(false);
+    const avatarInputRef = useRef<HTMLInputElement | null>(null);
+    const saveTimerRef = useRef<number | undefined>(undefined);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const panelActive = useElementVisible(rootRef);
+    const mockContent = extractMockContent(state);
+    const mockEnabled = hasMockPreviewContent(mockContent);
+    const effectiveCoverTitle =
+      coverTitleOverride ??
+      (state.mockCaption.trim() || "一条让人忍不住点进来的高完播率视频标题示例");
+
+    useEffect(() => {
+      return () => {
+        if (saveTimerRef.current !== undefined) {
+          window.clearTimeout(saveTimerRef.current);
+        }
+      };
+    }, []);
 
     const fps = toFps(snap.frameRate);
     const timeline =
@@ -1803,10 +2208,43 @@ export function apply(ctx: PluginClientContext) {
     );
 
     async function update(next: Prefs) {
+      if (saveTimerRef.current !== undefined) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = undefined;
+      }
       setError(null);
       setPrefs(next);
       const res = await remote.compositionGuides.savePrefs({ prefs: next });
       if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
+    }
+
+    function debouncedUpdate(next: Prefs) {
+      setError(null);
+      setPrefs(next);
+      if (saveTimerRef.current !== undefined) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = undefined;
+        void remote.compositionGuides.savePrefs({ prefs: next }).then((res) => {
+          if (!res.ok) setError(`${t("保存失败")}: ${res.error.message}`);
+        });
+      }, 300);
+    }
+
+    async function handleAvatarUpload(file: File | undefined) {
+      if (!file || avatarBusy) return;
+      setAvatarBusy(true);
+      setError(null);
+      try {
+        const dataUrl = await resizeAvatarFileToDataUrl(file);
+        await update({ ...prefs, mockAvatarUrl: dataUrl });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAvatarBusy(false);
+        if (avatarInputRef.current) avatarInputRef.current.value = "";
+      }
     }
 
     async function captureFrameNow() {
@@ -1843,7 +2281,7 @@ export function apply(ctx: PluginClientContext) {
         const chatId = chats[0]?.chatId ?? (await sessions!.create());
         const promptText = [
           `请针对以下各平台信息流推荐卡片（小红书双列 3:4、B站首页 16:9、抖音主页 3 列 3:4、YouTube 推荐流 16:9），优化我当前视频的标题与封面构图建议：`,
-          `- 当前拟定封面/信息流标题：${JSON.stringify(coverTitle)}`,
+          `- 当前拟定封面/信息流标题：${JSON.stringify(effectiveCoverTitle)}`,
           `- 工程画幅：${compW}×${compH}（时间线：${timeline?.name || "未命名"}）`,
           `- 关注重点：小红书与B站 2 行截断前 18 字的核心钩子、抖音主页 3:4 裁切中心人物构图、封面大字避开角标区域。`,
           "请给出 3 组可直接使用的爆款标题变体，以及封面主体/花字的调整建议。",
@@ -2218,6 +2656,110 @@ export function apply(ctx: PluginClientContext) {
                           pointerEvents: "none",
                         }}
                       />
+                      {mockEnabled &&
+                        p.uiElements.map((element) => {
+                          const resolved = resolveUiElementDisplay(
+                            element,
+                            p.id,
+                            mockContent,
+                          );
+                          if (!resolved.isCustom) return null;
+                          if (element.kind === "icon" && element.role === "avatar") {
+                            return (
+                              <div
+                                key={element.id}
+                                style={{
+                                  position: "absolute",
+                                  left: `${element.x * 100}%`,
+                                  top: `${element.y * 100}%`,
+                                  width: `${element.size * 100}%`,
+                                  aspectRatio: "1 / 1",
+                                  transform: "translate(-50%, -50%)",
+                                  borderRadius: "50%",
+                                  border: "1px solid rgba(255,255,255,0.92)",
+                                  overflow: "hidden",
+                                  background: "linear-gradient(135deg, #334155, #0f172a)",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  color: "#fff",
+                                  fontSize: 8,
+                                  fontWeight: 700,
+                                  pointerEvents: "none",
+                                }}
+                              >
+                                {resolved.avatarUrl ? (
+                                  <img
+                                    alt=""
+                                    src={resolved.avatarUrl}
+                                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                                  />
+                                ) : (
+                                  resolved.avatarInitial || "我"
+                                )}
+                              </div>
+                            );
+                          }
+                          if (element.kind === "pill") {
+                            return (
+                              <div
+                                key={element.id}
+                                style={{
+                                  position: "absolute",
+                                  left: `${(element.x - element.w / 2) * 100}%`,
+                                  top: `${(element.y - element.h / 2) * 100}%`,
+                                  width: `${element.w * 100}%`,
+                                  height: `${element.h * 100}%`,
+                                  borderRadius: 4,
+                                  backgroundColor: "rgba(15,23,42,0.74)",
+                                  color: "#fff",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 3,
+                                  padding: "0 3px",
+                                  boxSizing: "border-box",
+                                  overflow: "hidden",
+                                  whiteSpace: "nowrap",
+                                  textOverflow: "ellipsis",
+                                  fontSize: 7.5,
+                                  fontWeight: element.role === "author" ? 700 : 500,
+                                  pointerEvents: "none",
+                                }}
+                              >
+                                {resolved.showInlineAvatar && (
+                                  <span
+                                    style={{
+                                      width: 10,
+                                      height: 10,
+                                      borderRadius: "50%",
+                                      overflow: "hidden",
+                                      background: "#334155",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      fontSize: 6,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {resolved.avatarUrl ? (
+                                      <img
+                                        alt=""
+                                        src={resolved.avatarUrl}
+                                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                                      />
+                                    ) : (
+                                      resolved.avatarInitial || "我"
+                                    )}
+                                  </span>
+                                )}
+                                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  {resolved.text}
+                                </span>
+                              </div>
+                            );
+                          }
+                          return null;
+                        })}
                     </div>
                   </button>
                 );
@@ -2230,10 +2772,19 @@ export function apply(ctx: PluginClientContext) {
               <span className="text-text-secondary shrink-0 text-xs">封面/信息流标题：</span>
               <input
                 className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2.5 py-1 text-xs outline-none"
-                onChange={(e) => setCoverTitle(e.target.value)}
+                onChange={(e) => setCoverTitleOverride(e.target.value)}
                 placeholder="输入拟定发布标题以预览 1–2 行截断效果…"
-                value={coverTitle}
+                value={effectiveCoverTitle}
               />
+              {coverTitleOverride !== null && state.mockCaption.trim() && (
+                <button
+                  className="border-divider text-text-secondary hover:text-text-primary shrink-0 rounded-md border px-2 py-1 text-[10.5px]"
+                  onClick={() => setCoverTitleOverride(null)}
+                  type="button"
+                >
+                  同步模拟文案
+                </button>
+              )}
               <Button
                 disabled={aiBusy}
                 onClick={() => void askAiFeedOptimization()}
@@ -2293,11 +2844,45 @@ export function apply(ctx: PluginClientContext) {
                         overflow: "hidden",
                       }}
                     >
-                      {coverTitle || "请输入标题…"}
+                      {effectiveCoverTitle || "请输入标题…"}
                     </div>
-                    <div className="text-text-tertiary flex items-center justify-between text-[10px]">
-                      <span>创作者示例 · 刚刚</span>
-                      <span>最多 {mock.titleLines} 行</span>
+                    <div className="text-text-tertiary flex items-center justify-between gap-2 text-[10px]">
+                      {state.mockAuthor.trim() || state.mockAvatarUrl.trim() ? (
+                        <span className="flex min-w-0 items-center gap-1">
+                          <span
+                            style={{
+                              width: 16,
+                              height: 16,
+                              borderRadius: "50%",
+                              overflow: "hidden",
+                              background: "linear-gradient(135deg, #334155, #0f172a)",
+                              color: "#fff",
+                              fontSize: 8.5,
+                              fontWeight: 700,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {state.mockAvatarUrl.trim() ? (
+                              <img
+                                alt=""
+                                src={state.mockAvatarUrl.trim()}
+                                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                              />
+                            ) : (
+                              [...state.mockAuthor.trim().replace(/^@+/, "")][0] || "我"
+                            )}
+                          </span>
+                          <span className="truncate">
+                            {state.mockAuthor.trim().replace(/^@+/, "") || "创作者示例"} · 刚刚
+                          </span>
+                        </span>
+                      ) : (
+                        <span>创作者示例 · 刚刚</span>
+                      )}
+                      <span className="shrink-0">最多 {mock.titleLines} 行</span>
                     </div>
                   </div>
                 </div>
@@ -2562,6 +3147,168 @@ export function apply(ctx: PluginClientContext) {
                 </span>
               </div>
             </div>
+
+            <details className="border-divider bg-surface-overlay rounded-xl border p-3 text-[11px]">
+              <summary className="flex cursor-pointer items-center justify-between gap-2 select-none">
+                <span className="text-text-secondary text-xs font-medium">
+                  模拟内容预设（可选）
+                </span>
+                <span
+                  className={
+                    mockEnabled
+                      ? "bg-primary/15 text-primary rounded px-1.5 py-0.5 text-[10px] font-medium"
+                      : "bg-surface-elevated text-text-tertiary rounded px-1.5 py-0.5 text-[10px]"
+                  }
+                >
+                  {mockEnabled ? "已启用真实预览" : "默认线框"}
+                </span>
+              </summary>
+              <div className="mt-2.5 space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {MOCK_PREVIEW_PRESETS.map((preset) => (
+                    <button
+                      className="border-divider bg-background hover:bg-surface-elevated rounded-md border px-2 py-1 text-[10.5px] font-medium"
+                      key={preset.id}
+                      onClick={() =>
+                        void update({
+                          ...state,
+                          mockAuthor: preset.content.author,
+                          mockCaption: preset.content.caption,
+                          mockBio: preset.content.bio,
+                          mockAvatarUrl: preset.content.avatarUrl,
+                        })
+                      }
+                      type="button"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {mockEnabled && (
+                    <button
+                      className="border-divider text-text-tertiary hover:text-text-primary ml-auto rounded-md border px-2 py-1 text-[10.5px]"
+                      onClick={() =>
+                        void update({
+                          ...state,
+                          mockAuthor: "",
+                          mockCaption: "",
+                          mockBio: "",
+                          mockAvatarUrl: "",
+                        })
+                      }
+                      type="button"
+                    >
+                      清空还原
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div
+                    className="border-divider shrink-0 overflow-hidden rounded-full border"
+                    style={{
+                      width: 32,
+                      height: 32,
+                      background: "linear-gradient(135deg, #334155, #0f172a)",
+                      color: "#fff",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {state.mockAvatarUrl.trim() ? (
+                      <img
+                        alt=""
+                        src={state.mockAvatarUrl.trim()}
+                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      />
+                    ) : state.mockAuthor.trim() ? (
+                      [...state.mockAuthor.trim().replace(/^@+/, "")][0] || "我"
+                    ) : (
+                      "头"
+                    )}
+                  </div>
+                  <input
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleAvatarUpload(e.target.files?.[0])}
+                    ref={avatarInputRef}
+                    type="file"
+                  />
+                  <Button
+                    disabled={avatarBusy}
+                    onClick={() => avatarInputRef.current?.click()}
+                    size="compact"
+                    variant="secondary"
+                  >
+                    {avatarBusy ? "处理中…" : "上传头像"}
+                  </Button>
+                  <input
+                    aria-label="头像图片 URL"
+                    className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2 py-1 text-[11px] outline-none"
+                    onChange={(e) =>
+                      debouncedUpdate({ ...state, mockAvatarUrl: e.target.value })
+                    }
+                    placeholder="或粘贴头像 URL（可选）"
+                    value={state.mockAvatarUrl.startsWith("data:") ? "" : state.mockAvatarUrl}
+                  />
+                  {state.mockAvatarUrl && (
+                    <button
+                      className="text-text-tertiary hover:text-text-primary shrink-0 text-[10.5px]"
+                      onClick={() => void update({ ...state, mockAvatarUrl: "" })}
+                      type="button"
+                    >
+                      移除
+                    </button>
+                  )}
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-text-tertiary text-[10.5px]">昵称</span>
+                  <input
+                    className="border-divider bg-background text-text-primary w-full rounded-md border px-2 py-1 text-[11px] outline-none"
+                    maxLength={80}
+                    onChange={(e) =>
+                      debouncedUpdate({ ...state, mockAuthor: e.target.value })
+                    }
+                    placeholder="留空显示默认线框，如：@创作者名"
+                    value={state.mockAuthor}
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-text-tertiary text-[10.5px]">文案 / 标题</span>
+                  <textarea
+                    className="border-divider bg-background text-text-primary w-full resize-none rounded-md border px-2 py-1 text-[11px] leading-snug outline-none"
+                    maxLength={400}
+                    onChange={(e) =>
+                      debouncedUpdate({ ...state, mockCaption: e.target.value })
+                    }
+                    placeholder="留空显示默认占位文案；填写后实时预览遮挡与换行"
+                    rows={2}
+                    value={state.mockCaption}
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-text-tertiary text-[10.5px]">简介 / 话题 / 音乐</span>
+                  <input
+                    className="border-divider bg-background text-text-primary w-full rounded-md border px-2 py-1 text-[11px] outline-none"
+                    maxLength={200}
+                    onChange={(e) =>
+                      debouncedUpdate({ ...state, mockBio: e.target.value })
+                    }
+                    placeholder="留空不覆盖，如：#剪辑技巧 · 原声BGM"
+                    value={state.mockBio}
+                  />
+                </label>
+
+                <div className="text-text-tertiary text-[10px]">
+                  全部留空即恢复默认虚线线框；设置按当前工程自动保存。
+                </div>
+              </div>
+            </details>
 
             <div className="border-divider bg-surface-overlay space-y-2 rounded-xl border p-3 text-[11px]">
               <div className="flex min-w-0 items-center gap-1.5">

@@ -60,6 +60,14 @@ export type UiIconName =
   | "danmaku"
   | "thumbsUp";
 
+export type UiMockRole =
+  | "avatar"
+  | "author"
+  | "caption"
+  | "title"
+  | "author-caption"
+  | "expanded-caption";
+
 export type UiMockElement =
   | {
       id: string;
@@ -72,6 +80,7 @@ export type UiMockElement =
       size: number;
       label?: string;
       zoneId?: string;
+      role?: UiMockRole;
     }
   | {
       id: string;
@@ -84,6 +93,7 @@ export type UiMockElement =
       h: number;
       label: string;
       zoneId?: string;
+      role?: UiMockRole;
     };
 
 export type DataConfidence = "official-template" | "official-guideline" | "third-party" | "derived";
@@ -182,13 +192,13 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     uiElements: [
       { id: "dy-tabs", kind: "pill", x: 0.3, y: 0.055, w: 0.34, h: 0.032, label: "关注 · 推荐", zoneId: "top-status" },
       { id: "dy-search", kind: "icon", icon: "search", x: 0.91, y: 0.055, size: 0.06, zoneId: "top-status" },
-      { id: "dy-avatar", kind: "icon", icon: "avatar", x: 0.91, y: 0.5, size: 0.095, zoneId: "right-actions" },
+      { id: "dy-avatar", kind: "icon", icon: "avatar", x: 0.91, y: 0.5, size: 0.095, zoneId: "right-actions", role: "avatar" },
       { id: "dy-like", kind: "icon", icon: "heart", x: 0.91, y: 0.585, size: 0.078, label: "点赞", zoneId: "right-actions" },
       { id: "dy-comment", kind: "icon", icon: "comment", x: 0.91, y: 0.665, size: 0.078, label: "评论", zoneId: "right-actions" },
       { id: "dy-star", kind: "icon", icon: "star", x: 0.91, y: 0.74, size: 0.078, label: "收藏", zoneId: "right-actions" },
       { id: "dy-share", kind: "icon", icon: "share", x: 0.91, y: 0.81, size: 0.075, label: "分享", zoneId: "right-actions" },
-      { id: "dy-author", kind: "pill", x: 0.34, y: 0.835, w: 0.52, h: 0.036, label: "@创作者名", zoneId: "bottom-info" },
-      { id: "dy-caption", kind: "pill", x: 0.35, y: 0.882, w: 0.60, h: 0.04, label: "视频文案 / 话题标签…", zoneId: "bottom-info" },
+      { id: "dy-author", kind: "pill", x: 0.34, y: 0.835, w: 0.52, h: 0.036, label: "@创作者名", zoneId: "bottom-info", role: "author" },
+      { id: "dy-caption", kind: "pill", x: 0.35, y: 0.882, w: 0.60, h: 0.04, label: "视频文案 / 话题标签…", zoneId: "bottom-info", role: "caption" },
       { id: "dy-music", kind: "icon", icon: "music", x: 0.08, y: 0.905, size: 0.05, zoneId: "bottom-info" },
       { id: "dy-nav-home", kind: "icon", icon: "home", x: 0.14, y: 0.965, size: 0.058, zoneId: "bottom-nav" },
       { id: "dy-nav-search", kind: "icon", icon: "search", x: 0.38, y: 0.965, size: 0.055, zoneId: "bottom-nav" },
@@ -237,13 +247,13 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     uiElements: [
       { id: "xhs-tabs", kind: "pill", x: 0.26, y: 0.045, w: 0.28, h: 0.038, label: "关注 · 发现", zoneId: "top-bar" },
       { id: "xhs-search", kind: "icon", icon: "search", x: 0.92, y: 0.045, size: 0.06, zoneId: "top-bar" },
-      { id: "xhs-avatar", kind: "icon", icon: "avatar", x: 0.94, y: 0.47, size: 0.09, zoneId: "right-actions" },
+      { id: "xhs-avatar", kind: "icon", icon: "avatar", x: 0.94, y: 0.47, size: 0.09, zoneId: "right-actions", role: "avatar" },
       { id: "xhs-like", kind: "icon", icon: "heart", x: 0.94, y: 0.565, size: 0.075, label: "赞", zoneId: "right-actions" },
       { id: "xhs-star", kind: "icon", icon: "star", x: 0.94, y: 0.65, size: 0.075, label: "收藏", zoneId: "right-actions" },
       { id: "xhs-comment", kind: "icon", icon: "comment", x: 0.94, y: 0.735, size: 0.075, label: "评论", zoneId: "right-actions" },
       { id: "xhs-share", kind: "icon", icon: "share", x: 0.94, y: 0.815, size: 0.07, label: "分享", zoneId: "right-actions" },
-      { id: "xhs-title", kind: "pill", x: 0.36, y: 0.89, w: 0.56, h: 0.045, label: "笔记标题 / 正文摘要…", zoneId: "bottom-info" },
-      { id: "xhs-author", kind: "pill", x: 0.28, y: 0.94, w: 0.4, h: 0.038, label: "作者 · 关注", zoneId: "bottom-info" },
+      { id: "xhs-title", kind: "pill", x: 0.36, y: 0.89, w: 0.56, h: 0.045, label: "笔记标题 / 正文摘要…", zoneId: "bottom-info", role: "caption" },
+      { id: "xhs-author", kind: "pill", x: 0.28, y: 0.94, w: 0.4, h: 0.038, label: "作者 · 关注", zoneId: "bottom-info", role: "author" },
       { id: "xhs-commentbar", kind: "pill", x: 0.5, y: 0.98, w: 0.84, h: 0.032, label: "说点什么… / 评论入口", zoneId: "bottom-info" },
     ],
   },
@@ -282,8 +292,8 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
     uiElements: [
       { id: "wx-top-title", kind: "pill", x: 0.3, y: 0.045, w: 0.28, h: 0.032, label: "视频号", zoneId: "top-bar" },
       { id: "wx-follow", kind: "pill", x: 0.86, y: 0.055, w: 0.2, h: 0.035, label: "关注", zoneId: "top-bar" },
-      { id: "wx-author", kind: "pill", x: 0.3, y: 0.80, w: 0.44, h: 0.036, label: "@视频号作者", zoneId: "bottom-interactions" },
-      { id: "wx-caption", kind: "pill", x: 0.34, y: 0.85, w: 0.52, h: 0.038, label: "视频描述 / 话题…", zoneId: "bottom-interactions" },
+      { id: "wx-author", kind: "pill", x: 0.3, y: 0.80, w: 0.44, h: 0.036, label: "@视频号作者", zoneId: "bottom-interactions", role: "author" },
+      { id: "wx-caption", kind: "pill", x: 0.34, y: 0.85, w: 0.52, h: 0.038, label: "视频描述 / 话题…", zoneId: "bottom-interactions", role: "caption" },
       { id: "wx-like", kind: "icon", icon: "heart", x: 0.2, y: 0.915, size: 0.078, label: "赞", zoneId: "bottom-interactions" },
       { id: "wx-comment", kind: "icon", icon: "comment", x: 0.4, y: 0.915, size: 0.078, label: "评论", zoneId: "bottom-interactions" },
       { id: "wx-share", kind: "icon", icon: "share", x: 0.6, y: 0.915, size: 0.078, label: "转发", zoneId: "bottom-interactions" },
@@ -329,7 +339,7 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
       },
     ],
     uiElements: [
-      { id: "bl-title", kind: "pill", x: 0.24, y: 0.032, w: 0.34, h: 0.055, label: "视频标题 / 返回", zoneId: "top-bar" },
+      { id: "bl-title", kind: "pill", x: 0.24, y: 0.032, w: 0.34, h: 0.055, label: "视频标题 / 返回", zoneId: "top-bar", role: "title" },
       { id: "bl-danmaku-btn", kind: "icon", icon: "danmaku", x: 0.93, y: 0.032, size: 0.03, zoneId: "top-bar" },
       { id: "bl-dan1", kind: "pill", x: 0.26, y: 0.135, w: 0.24, h: 0.055, label: "弹幕：前方高能", zoneId: "danmaku" },
       { id: "bl-dan2", kind: "pill", x: 0.68, y: 0.215, w: 0.22, h: 0.055, label: "弹幕：哈哈哈", zoneId: "danmaku" },
@@ -379,7 +389,7 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
       },
     ],
     uiElements: [
-      { id: "yt-top", kind: "pill", x: 0.16, y: 0.045, w: 0.2, h: 0.065, label: "稍后观看 / 分享", zoneId: "top-cards" },
+      { id: "yt-top", kind: "pill", x: 0.16, y: 0.045, w: 0.2, h: 0.065, label: "稍后观看 / 分享", zoneId: "top-cards", role: "title" },
       { id: "yt-play", kind: "icon", icon: "play", x: 0.035, y: 0.935, size: 0.032, zoneId: "bottom-controls" },
       { id: "yt-progress", kind: "pill", x: 0.5, y: 0.95, w: 0.8, h: 0.028, label: "进度条", zoneId: "bottom-controls" },
       { id: "yt-settings", kind: "icon", icon: "settings", x: 0.91, y: 0.935, size: 0.028, zoneId: "bottom-controls" },
@@ -442,8 +452,8 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
       { id: "shorts-comment", kind: "icon", icon: "comment", x: 0.915, y: 0.63, size: 0.078, label: "评论", zoneId: "right-actions" },
       { id: "shorts-share", kind: "icon", icon: "share", x: 0.915, y: 0.71, size: 0.078, label: "分享", zoneId: "right-actions" },
       { id: "shorts-remix", kind: "icon", icon: "more", x: 0.915, y: 0.78, size: 0.065, label: "Remix", zoneId: "right-actions" },
-      { id: "shorts-channel", kind: "pill", x: 0.28, y: 0.825, w: 0.42, h: 0.035, label: "@频道名 / 订阅", zoneId: "bottom-info" },
-      { id: "shorts-caption", kind: "pill", x: 0.34, y: 0.875, w: 0.54, h: 0.042, label: "视频标题 / #标签", zoneId: "bottom-info" },
+      { id: "shorts-channel", kind: "pill", x: 0.28, y: 0.825, w: 0.42, h: 0.035, label: "@频道名 / 订阅", zoneId: "bottom-info", role: "author" },
+      { id: "shorts-caption", kind: "pill", x: 0.34, y: 0.875, w: 0.54, h: 0.042, label: "视频标题 / #标签", zoneId: "bottom-info", role: "caption" },
       { id: "shorts-progress", kind: "pill", x: 0.5, y: 0.975, w: 0.9, h: 0.018, label: "进度条", zoneId: "bottom-bar" },
     ],
   },
@@ -493,8 +503,8 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
       { id: "reels-share", kind: "icon", icon: "share", x: 0.92, y: 0.67, size: 0.078, label: "分享", zoneId: "right-actions" },
       { id: "reels-save", kind: "icon", icon: "star", x: 0.92, y: 0.745, size: 0.078, label: "收藏", zoneId: "right-actions" },
       { id: "reels-more", kind: "icon", icon: "more", x: 0.92, y: 0.815, size: 0.06, zoneId: "right-actions" },
-      { id: "reels-avatar", kind: "icon", icon: "avatar", x: 0.1, y: 0.805, size: 0.08, zoneId: "bottom-info" },
-      { id: "reels-caption", kind: "pill", x: 0.4, y: 0.855, w: 0.64, h: 0.042, label: "@用户名 · 文案 / 音频", zoneId: "bottom-info" },
+      { id: "reels-avatar", kind: "icon", icon: "avatar", x: 0.1, y: 0.805, size: 0.08, zoneId: "bottom-info", role: "avatar" },
+      { id: "reels-caption", kind: "pill", x: 0.4, y: 0.855, w: 0.64, h: 0.042, label: "@用户名 · 文案 / 音频", zoneId: "bottom-info", role: "author-caption" },
       { id: "reels-nav-home", kind: "icon", icon: "home", x: 0.14, y: 0.965, size: 0.058, zoneId: "bottom-info" },
       { id: "reels-nav-search", kind: "icon", icon: "search", x: 0.38, y: 0.965, size: 0.055, zoneId: "bottom-info" },
       { id: "reels-nav-plus", kind: "icon", icon: "plus", x: 0.62, y: 0.965, size: 0.058, zoneId: "bottom-info" },
@@ -542,7 +552,7 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
       { id: "univ-tabs", kind: "pill", x: 0.32, y: 0.055, w: 0.38, h: 0.032, label: "顶部多平台频道栏", zoneId: "univ-top" },
       { id: "univ-like", kind: "icon", icon: "heart", x: 0.9, y: 0.52, size: 0.08, label: "互动", zoneId: "univ-right" },
       { id: "univ-comment", kind: "icon", icon: "comment", x: 0.9, y: 0.61, size: 0.08, label: "评论", zoneId: "univ-right" },
-      { id: "univ-caption", kind: "pill", x: 0.38, y: 0.8, w: 0.64, h: 0.044, label: "多平台底部文案/按钮并集", zoneId: "univ-bottom" },
+      { id: "univ-caption", kind: "pill", x: 0.38, y: 0.8, w: 0.64, h: 0.044, label: "多平台底部文案/按钮并集", zoneId: "univ-bottom", role: "author-caption" },
     ],
   },
 ];
@@ -629,6 +639,7 @@ export function getAdjustedPlatformProfile(
       h: 0.09,
       label: "展开后的多行文案与 #话题标签 遮挡预览…",
       zoneId: "expanded-caption",
+      role: "expanded-caption",
     });
   }
 
@@ -642,6 +653,189 @@ export function getAdjustedPlatformProfile(
     zones: extraZones,
     uiElements: extraUi,
   };
+}
+
+export type MockPreviewContent = {
+  author: string;
+  caption: string;
+  bio: string;
+  avatarUrl: string;
+};
+
+export const EMPTY_MOCK_PREVIEW: MockPreviewContent = {
+  author: "",
+  caption: "",
+  bio: "",
+  avatarUrl: "",
+};
+
+function makePresetAvatarDataUrl(from: string, to: string, label: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></linearGradient></defs><rect width="96" height="96" rx="48" fill="url(#g)"/><text x="48" y="59" text-anchor="middle" font-family="-apple-system,PingFang SC,sans-serif" font-size="38" font-weight="700" fill="#fff">${label}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export const MOCK_PREVIEW_PRESETS: readonly {
+  id: string;
+  label: string;
+  content: MockPreviewContent;
+}[] = [
+  {
+    id: "talking-head",
+    label: "口播博主",
+    content: {
+      author: "阿哲聊剪辑",
+      caption: "3 分钟讲清楚为什么你的口播总没人看完，第 2 点 90% 的新手都踩坑！",
+      bio: "#剪辑技巧 #口播干货 · 原声 · 阿哲聊剪辑",
+      avatarUrl: makePresetAvatarDataUrl("#2563eb", "#0f172a", "哲"),
+    },
+  },
+  {
+    id: "commerce",
+    label: "带货种草",
+    content: {
+      author: "好物严选小周",
+      caption: "实测 30 天才敢推荐！这台桌面补光灯真的把废片救活了，今晚 8 点现货直发",
+      bio: "#数码好物 #直播间同款 · 轻快背景音乐",
+      avatarUrl: makePresetAvatarDataUrl("#ea580c", "#9a3412", "周"),
+    },
+  },
+  {
+    id: "vlog",
+    label: "探店 Vlog",
+    content: {
+      author: "周末去哪吃",
+      caption: "藏在老巷子里的手冲咖啡馆，窗边下午 4 点的光线太出片了，人均只要 38",
+      bio: "#城市探店 #周末Vlog · Sunday Morning",
+      avatarUrl: makePresetAvatarDataUrl("#059669", "#064e3b", "探"),
+    },
+  },
+];
+
+export function hasMockPreviewContent(mock?: Partial<MockPreviewContent>): boolean {
+  if (!mock) return false;
+  return Boolean(
+    (mock.author ?? "").trim() ||
+      (mock.caption ?? "").trim() ||
+      (mock.bio ?? "").trim() ||
+      (mock.avatarUrl ?? "").trim(),
+  );
+}
+
+export type ResolvedUiElementDisplay = {
+  text: string;
+  secondaryText?: string;
+  isCustom: boolean;
+  avatarUrl?: string;
+  avatarInitial?: string;
+  showInlineAvatar?: boolean;
+};
+
+export function resolveUiElementDisplay(
+  element: UiMockElement,
+  platformId: string,
+  mock?: Partial<MockPreviewContent>,
+): ResolvedUiElementDisplay {
+  const author = (mock?.author ?? "").trim();
+  const cleanAuthor = author.replace(/^@+/, "");
+  const caption = (mock?.caption ?? "").trim();
+  const bio = (mock?.bio ?? "").trim();
+  const avatarUrl = (mock?.avatarUrl ?? "").trim();
+  const initial = cleanAuthor ? ([...cleanAuthor][0] ?? "") : "";
+  const defaultText = element.label ?? "";
+
+  switch (element.role) {
+    case "avatar": {
+      if (avatarUrl || initial) {
+        return {
+          text: defaultText,
+          isCustom: true,
+          avatarUrl: avatarUrl || undefined,
+          avatarInitial: initial || undefined,
+        };
+      }
+      return { text: defaultText, isCustom: false };
+    }
+    case "author": {
+      const needsInlineAvatar =
+        platformId === "wechat-channels" || platformId === "youtube-shorts";
+      if (cleanAuthor) {
+        const formatted =
+          platformId === "xiaohongshu"
+            ? `${cleanAuthor} · 关注`
+            : platformId === "youtube-shorts"
+              ? `@${cleanAuthor} · 订阅`
+              : `@${cleanAuthor}`;
+        return {
+          text: formatted,
+          isCustom: true,
+          ...(needsInlineAvatar
+            ? {
+                showInlineAvatar: true,
+                avatarUrl: avatarUrl || undefined,
+                avatarInitial: initial || undefined,
+              }
+            : {}),
+        };
+      }
+      if (avatarUrl && needsInlineAvatar) {
+        return {
+          text: defaultText,
+          isCustom: true,
+          showInlineAvatar: true,
+          avatarUrl,
+        };
+      }
+      return { text: defaultText, isCustom: false };
+    }
+    case "caption": {
+      if (caption || bio) {
+        return {
+          text: caption || bio,
+          secondaryText: caption && bio ? bio : undefined,
+          isCustom: true,
+        };
+      }
+      return { text: defaultText, isCustom: false };
+    }
+    case "title": {
+      if (caption) {
+        return { text: caption, isCustom: true };
+      }
+      return { text: defaultText, isCustom: false };
+    }
+    case "author-caption": {
+      if (cleanAuthor || caption || bio) {
+        const primary =
+          [cleanAuthor ? `@${cleanAuthor}` : "", caption]
+            .filter(Boolean)
+            .join(" ") || bio;
+        const secondary = (cleanAuthor || caption) && bio ? bio : undefined;
+        return {
+          text: primary,
+          secondaryText: secondary,
+          isCustom: true,
+        };
+      }
+      return { text: defaultText, isCustom: false };
+    }
+    case "expanded-caption": {
+      if (caption || bio || cleanAuthor) {
+        const primary =
+          [cleanAuthor ? `@${cleanAuthor}` : "", caption]
+            .filter(Boolean)
+            .join(" · ") || bio;
+        const secondary = bio && (caption || cleanAuthor) ? bio : undefined;
+        return {
+          text: primary,
+          secondaryText: secondary,
+          isCustom: true,
+        };
+      }
+      return { text: defaultText, isCustom: false };
+    }
+    default:
+      return { text: defaultText, isCustom: false };
+  }
 }
 
 export type FeedMockupSpec = {
