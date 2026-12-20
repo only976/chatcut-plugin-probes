@@ -1,4 +1,8 @@
-# quick-actions（快捷命令台 v0.10.0）
+# quick-actions（快捷命令台 v0.10.2）
+
+- **0.10.2 修复旧配置下全局唤起快捷键失效**：
+  - 修复 `syncLauncherShortcut` 在历史持久化配置缺少 `launcherShortcut`（`undefined`）时将 `null` 排在候选首位、导致启动后约 50ms 误把 `⌘⇧P` 注销为空绑定的缺陷；抽取纯函数 `buildLauncherCandidates` 保证仅在所有具体候选（`preferred` → `⌘⇧P` → `⌘⌥K` → `⌘⌥P` → `⌥Space`）都注册失败后才回退为 `null`。
+  - Host `readStateObject` / `saveConfig` / `importBundle` 统一兜底规范化缺失的 `launcherShortcut` 为默认 `⌘⇧P`；启动完成即刻 `notifyClient()` 同步顶栏与面板显示的唤起键。
 
 - **0.10.0 5 语言国际化（跟随主程序）**：
   - 通过 `ctx.locale` 注册 `en` / `zh` / `zh-hant` / `ja` / `es` 五套完整词典（[i18n.ts](./i18n.ts)），覆盖顶栏按钮、时间线工具栏、右键菜单、面板工作台、热键冲突抽屉、全部 38 条原子动作标题/说明与浮动命令台（自动跟随宿主语言切换）。

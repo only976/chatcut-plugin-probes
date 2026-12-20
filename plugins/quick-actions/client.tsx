@@ -15,6 +15,7 @@ import { createRoot } from "react-dom/client";
 import { useSyncExternalStore } from "react";
 import {
   CANDIDATE_SAFE_SHORTCUTS,
+  buildLauncherCandidates,
   detectOsHotkeyRisk,
   normalizeSpecSignature,
   parseRegistrationConflictError,
@@ -716,7 +717,7 @@ export function apply(ctx: PluginClientContext) {
       id: launcherId,
       aliases: ["open-palette", "command-palette", "quick-actions-palette"],
       defaults: candidate ? buildDefaultsMap(candidate) : {},
-      label: () => `${t("标题")} · 打开浮动命令台`,
+      label: () => `${t("标题")} · ${t("打开浮动命令台")}`,
       modals: ["quick-actions-palette"],
       regions: ["page", "editable"],
       resolve(context) {
@@ -746,27 +747,7 @@ export function apply(ctx: PluginClientContext) {
   function syncLauncherShortcut(force = false) {
     const isMac = isMacPlatform();
     const preferred = state.config.launcherShortcut;
-    const rawCandidates: (ShortcutSpec | null)[] = [
-      preferred ?? null,
-      { code: "KeyP", modifiers: ["primary", "shift"] },
-      { code: "Space", modifiers: ["alt"] },
-      null,
-    ];
-    const seen = new Set<string>();
-    const candidates: (ShortcutSpec | null)[] = [];
-    for (const c of rawCandidates) {
-      if (c === null) {
-        if (candidates.length === 0 || candidates[candidates.length - 1] !== null) {
-          candidates.push(null);
-        }
-        continue;
-      }
-      const sig = specSignature(c);
-      if (!seen.has(sig)) {
-        seen.add(sig);
-        candidates.push(c);
-      }
-    }
+    const candidates = buildLauncherCandidates(preferred, isMac);
     const desiredFirst = candidates[0] ? specSignature(candidates[0]) : "none";
     if (!force && launcherDisposer && activeLauncherSig === desiredFirst) {
       return;
@@ -1100,6 +1081,7 @@ export function apply(ctx: PluginClientContext) {
 
   ctx.effect(() => {
     syncLauncherShortcut(true);
+    notifyClient();
     return () => {
       if (hudTimer) clearTimeout(hudTimer);
       clearDynamicShortcuts();

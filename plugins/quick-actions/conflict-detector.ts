@@ -205,6 +205,33 @@ export function detectOsHotkeyRisk(
   return null;
 }
 
+export function buildLauncherCandidates(
+  preferred: ShortcutSpec | null | undefined,
+  isMac: boolean,
+): (ShortcutSpec | null)[] {
+  const concrete: ShortcutSpec[] = [];
+  if (preferred != null && preferred.code) {
+    concrete.push(preferred);
+  }
+  concrete.push(
+    { code: "KeyP", modifiers: ["primary", "shift"] },
+    { code: "KeyK", modifiers: ["primary", "alt"] },
+    { code: "KeyP", modifiers: ["primary", "alt"] },
+    { code: "Space", modifiers: ["alt"] },
+  );
+  const seen = new Set<string>();
+  const result: (ShortcutSpec | null)[] = [];
+  for (const spec of concrete) {
+    const sig = normalizeSpecSignature(spec, isMac);
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      result.push(spec);
+    }
+  }
+  result.push(null);
+  return result;
+}
+
 export const CANDIDATE_SAFE_SHORTCUTS: readonly ShortcutSpec[] = [
   ...(["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"] as const).map(
     (code) => ({ code, modifiers: ["alt", "shift"] as ("alt" | "shift")[] }),

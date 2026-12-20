@@ -642,7 +642,15 @@ export class QuickActions extends TypertRemoteService {
       await this.ensureSeededUnlocked();
       const db = await this.host.storageDomain.open(spec);
       try {
-        const config = db.table("config").get("default") ?? DEFAULT_CONFIG;
+        const storedConfig = db.table("config").get("default");
+        const config = storedConfig
+          ? {
+              ...DEFAULT_CONFIG,
+              ...storedConfig,
+              launcherShortcut:
+                storedConfig.launcherShortcut ?? DEFAULT_CONFIG.launcherShortcut,
+            }
+          : DEFAULT_CONFIG;
         const macros = [...db.table("macros").entries()]
           .map(([, v]) => v)
           .sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name));
@@ -668,11 +676,16 @@ export class QuickActions extends TypertRemoteService {
     json: string;
   }): Promise<{ json: string }> {
     const parsed = quickActionsConfigSchema.parse(JSON.parse(input.json));
+    const normalized = {
+      ...parsed,
+      launcherShortcut:
+        parsed.launcherShortcut ?? DEFAULT_CONFIG.launcherShortcut,
+    };
     return this.withStorageLock(async () => {
       const db = await this.host.storageDomain.open(spec);
       try {
-        await db.table("config").put("default", parsed);
-        return { json: JSON.stringify(parsed) };
+        await db.table("config").put("default", normalized);
+        return { json: JSON.stringify(normalized) };
       } finally {
         await db.close();
       }
@@ -1121,7 +1134,15 @@ export class QuickActions extends TypertRemoteService {
     return this.withStorageLock(async () => {
       const db = await this.host.storageDomain.open(spec);
       try {
-        await db.table("config").put("default", bundle.config);
+        const existingConfig = db.table("config").get("default");
+        const normalizedConfig = {
+          ...bundle.config,
+          launcherShortcut:
+            bundle.config.launcherShortcut ??
+            existingConfig?.launcherShortcut ??
+            DEFAULT_CONFIG.launcherShortcut,
+        };
+        await db.table("config").put("default", normalizedConfig);
         for (const macro of bundle.macros) {
           await db.table("macros").put(macro.id, macro);
         }
