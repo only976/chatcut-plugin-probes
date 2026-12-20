@@ -376,16 +376,21 @@ const ASSET_REVIEW_CSS = `
 .ar-toast.is-error { border-color: color-mix(in oklab, #ef4444 35%, transparent); background: color-mix(in oklab, #ef4444 10%, var(--surface-overlay)); color: #dc2626; }
 .ar-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 212px minmax(0, 1fr) 322px; gap: 10px; overflow: hidden; }
 .ar-grid-two { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; overflow: hidden; }
-.ar-two, .ar-compact { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.ar-two { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.ar-compact { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
 .ar-center { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-.ar-compact .ar-center { flex: 0 0 auto; } .ar-compact .ar-comments { flex: 1 1 0; min-height: 150px; }
+.ar-compact .ar-center { flex: 0 0 auto; overflow: visible; }
+.ar-compact .ar-comments { flex: 0 0 auto; min-height: auto; overflow: visible; }
+.ar-compact .ar-comments-list { flex: 0 0 auto; min-height: 0; overflow: visible; }
+.ar-grid-wide .ar-comments-list, .ar-grid-two .ar-comments-list { min-height: 88px; }
 .ar-assets, .ar-comments, .ar-viewer { border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); overflow: hidden; }
 .ar-assets { min-height: 0; display: flex; flex-direction: column; }
 .ar-pane-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--divider); font-size: 11px; font-weight: 600; color: var(--text-secondary); }
 .ar-pane-count { font-weight: 500; font-size: 10.5px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .ar-assets-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
 .ar-strip { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 4px; }
-.ar-strip .ar-asset { flex: 0 0 124px; width: 124px; padding: 4px; }
+.ar-strip .ar-asset { flex: 0 0 112px; width: 112px; padding: 4px; gap: 3px; }
+.ar-strip .ar-asset-name { -webkit-line-clamp: 1; }
 .ar-asset { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; }
 .ar-asset:hover { background: var(--surface-overlay); }
 .ar-asset.is-active { background: color-mix(in oklab, var(--primary) 9%, var(--surface-overlay)); border-color: color-mix(in oklab, var(--primary) 46%, transparent); }
@@ -547,6 +552,10 @@ export function apply(ctx: PluginClientContext) {
     const [aiOpen, setAiOpen] = useState(false);
     const [aiChatId, setAiChatId] = useState("");
     const [aiBusy, setAiBusy] = useState(false);
+    const aiAbortRef = useRef<AbortController | null>(null);
+    useEffect(() => () => {
+      aiAbortRef.current?.abort(new Error("unmount"));
+    }, []);
     const [arrowMode, setArrowMode] = useState(false);
     const [pendingArrow, setPendingArrow] = useState<ReviewArrow | null>(null);
     const [arrowDraft, setArrowDraft] = useState<ReviewArrow | null>(null);
@@ -856,8 +865,8 @@ export function apply(ctx: PluginClientContext) {
     );
     const panelWidth = panelSize.width;
     const panelHeight = panelSize.height;
-    const wide = panelWidth >= 920 && panelHeight >= 460;
-    const twoCol = !wide && panelWidth >= 680 && panelHeight >= 420;
+    const wide = panelWidth >= 920 && panelHeight >= 480;
+    const twoCol = !wide && panelWidth >= 680 && panelHeight >= 480;
     const compact = !wide && !twoCol;
     const baseTimeline =
       (snap.timelines as Record<string, { compositionWidth?: number; compositionHeight?: number } | undefined>)[
@@ -874,10 +883,10 @@ export function apply(ctx: PluginClientContext) {
     const compRatio = compWidth / Math.max(1, compHeight);
     const compactStageHeight = Math.round(
       Math.max(
-        120,
+        112,
         Math.min(
           Math.max(160, panelWidth - 22) / compRatio,
-          Math.max(120, panelHeight * 0.32),
+          Math.max(112, panelHeight * 0.28),
         ),
       ),
     );
@@ -1369,6 +1378,18 @@ export function apply(ctx: PluginClientContext) {
     async function sendAssetReviewToAi() {
       if (aiBusy || !activeAssetId || !activeAsset || openItems.length === 0)
         return;
+      aiAbortRef.current?.abort(new Error("cancel"));
+      const ctrl = new AbortController();
+      aiAbortRef.current = ctrl;
+      const onHostAbort = () => ctrl.abort(ctx.signal.reason ?? new Error("cancel"));
+      if (ctx.signal.aborted) {
+        onHostAbort();
+      } else {
+        ctx.signal.addEventListener("abort", onHostAbort, { once: true });
+      }
+      const timeoutId = setTimeout(() => {
+        ctrl.abort(new Error("timeout"));
+      }, 12_000);
       setAiBusy(true);
       setError(null);
       setStatus(null);
@@ -1379,10 +1400,11 @@ export function apply(ctx: PluginClientContext) {
           targetId = await sessions!.create();
           setAiChatId(targetId);
         }
+        if (ctrl.signal.aborted) throw ctrl.signal.reason ?? new Error("cancel");
         const promptText = buildAssetReviewPrompt(openItems);
         const result = await sessions!.using(
           targetId,
-          { source: "chatcut.asset-review", signal: ctx.signal },
+          { source: "chatcut.asset-review", signal: ctrl.signal },
           async (reference) => {
             const binding = await reference.ready;
             return binding.session.prompt(
@@ -1397,9 +1419,34 @@ export function apply(ctx: PluginClientContext) {
           `已把 ${openItems.length} 条待处理标注发送给 AI，它修改后会回写「已处理」状态。`,
         );
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (ctrl.signal.aborted) {
+          const reason = ctrl.signal.reason;
+          if (reason instanceof Error && reason.message === "timeout") {
+            setError("发送超时：当前聊天窗口未连接到插件会话（可点右侧「复制指令」手动粘贴给 AI）");
+          } else if (!(reason instanceof Error && reason.message === "unmount")) {
+            setStatus(t("已取消发送"));
+          }
+        } else {
+          setError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
+        clearTimeout(timeoutId);
+        ctx.signal.removeEventListener("abort", onHostAbort);
+        if (aiAbortRef.current === ctrl) {
+          aiAbortRef.current = null;
+        }
         setAiBusy(false);
+      }
+    }
+
+    async function copyAssetReviewPrompt() {
+      if (!activeAssetId || !activeAsset || openItems.length === 0) return;
+      try {
+        await navigator.clipboard.writeText(buildAssetReviewPrompt(openItems));
+        setError(null);
+        setStatus(`已复制 ${openItems.length} 条待处理标注指令，可直接粘贴到左侧 AI 对话框`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
       }
     }
 
@@ -1428,7 +1475,12 @@ export function apply(ctx: PluginClientContext) {
       const total = allItems.filter((item) => item.assetId === asset.id).length;
       const active = asset.id === activeAssetId;
       const thumb = thumbs[asset.id];
-      const typeLabel = TYPE_LABEL[String(asset.type)] ?? asset.type ?? "";
+      const typeLabel =
+        asset.type === "video"
+          ? t("视频")
+          : asset.type === "audio"
+            ? t("音频")
+            : (TYPE_LABEL[String(asset.type)] ?? asset.type ?? "");
       const duration = asset.duration ? formatSeconds(Number(asset.duration)) : "";
       const status =
         open > 0
@@ -1468,7 +1520,11 @@ export function apply(ctx: PluginClientContext) {
     const renderViewer = () => {
       const assetMeta = activeAsset
         ? [
-            TYPE_LABEL[String(activeAsset.type)] ?? activeAsset.type,
+            activeAsset.type === "video"
+              ? t("视频")
+              : activeAsset.type === "audio"
+                ? t("音频")
+                : (TYPE_LABEL[String(activeAsset.type)] ?? activeAsset.type),
             activeAsset.duration
               ? formatSeconds(Number(activeAsset.duration))
               : null,
@@ -1484,7 +1540,7 @@ export function apply(ctx: PluginClientContext) {
           <div className="ar-viewer-head">
             <div className="ar-file">
               <div className="ar-file-name">
-                {activeAsset ? assetLabel(activeAsset) : "未选择素材"}
+                {activeAsset ? assetLabel(activeAsset) : t("未选择素材")}
               </div>
               {assetMeta || sourceLabel ? (
                 <div className="ar-file-meta">
@@ -1496,7 +1552,7 @@ export function apply(ctx: PluginClientContext) {
             </div>
             <div className="ar-file-right">
               {canPreview
-                ? `${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}/${Math.max(0, currentFrames - 1)} 帧`
+                ? `${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}/${Math.max(0, currentFrames - 1)} ${t("帧")}`
                 : ""}
             </div>
           </div>
@@ -2151,8 +2207,8 @@ export function apply(ctx: PluginClientContext) {
             type="button"
           >
             {pendingBox
-              ? "▭ 已画框 · 重画框"
-              : "▭ 在画面上画框"}
+              ? `▭ ${t("已画框 · 重画框")}`
+              : `▭ ${t("在画面上画框")}`}
           </button>
           <button
             className={`ar-btn ${arrowMode || pendingArrow ? "is-active" : ""}`}
@@ -2175,7 +2231,7 @@ export function apply(ctx: PluginClientContext) {
             }}
             type="button"
           >
-            {pendingArrow ? "↗ 已画箭头 · 重画" : "↗ 画箭头"}
+            {pendingArrow ? `↗ ${t("已画箭头 · 重画")}` : `↗ ${t("画箭头")}`}
           </button>
           {!general ? (
             <>
@@ -2185,7 +2241,7 @@ export function apply(ctx: PluginClientContext) {
                 title="把当前帧设为区间入点"
                 type="button"
               >
-                {rangeInFrame !== null ? `入 ${formatSourceTimecode(rangeInFrame, fps)}` : "设入点"}
+                {rangeInFrame !== null ? `${t("设入点")} ${formatSourceTimecode(rangeInFrame, fps)}` : t("设入点")}
               </button>
               <button
                 className={`ar-btn ${rangeOutFrame !== null ? "is-active" : ""}`}
@@ -2193,7 +2249,7 @@ export function apply(ctx: PluginClientContext) {
                 title="把当前帧设为区间出点"
                 type="button"
               >
-                {rangeOutFrame !== null ? `出 ${formatSourceTimecode(rangeOutFrame, fps)}` : "设出点"}
+                {rangeOutFrame !== null ? `${t("设出点")} ${formatSourceTimecode(rangeOutFrame, fps)}` : t("设出点")}
               </button>
               {(rangeInFrame !== null || rangeOutFrame !== null) ? (
                 <button
@@ -2215,7 +2271,7 @@ export function apply(ctx: PluginClientContext) {
             onChange={(event) => setCategory(event.target.value)}
             value={category}
           >
-            <option value="">分类…</option>
+            <option value="">{t("分类…")}</option>
             {REVIEW_TAGS.map((tag) => (
               <option key={tag} value={tag}>
                 {tag}
@@ -2247,7 +2303,7 @@ export function apply(ctx: PluginClientContext) {
               onChange={(e) => setAutoResumePlay(e.target.checked)}
               type="checkbox"
             />
-            提交续播
+            {t("提交续播")}
           </label>
           <button
             className="ar-btn is-primary"
@@ -2365,12 +2421,12 @@ export function apply(ctx: PluginClientContext) {
                         </span>
                       ) : null}
                       {item.arrow ? (
-                        <span className="ar-chip" title="已画箭头标记">
-                          ↗ 已画箭头
+                        <span className="ar-chip" title={t("已画箭头")}>
+                          ↗ {t("已画箭头")}
                         </span>
                       ) : item.box ? (
-                        <span className="ar-chip" title="已画框标记">
-                          ▭ 已画框
+                        <span className="ar-chip" title={t("已画框")}>
+                          ▭ {t("已画框")}
                         </span>
                       ) : item.pin ? (
                         <span className="ar-chip" title={t("已标位置")}>
@@ -2407,7 +2463,7 @@ export function apply(ctx: PluginClientContext) {
                             onChange={(e) => setEditCategory(e.target.value)}
                             value={editCategory}
                           >
-                            <option value="">分类…</option>
+                            <option value="">{t("分类…")}</option>
                             {REVIEW_TAGS.map((tag) => (
                               <option key={tag} value={tag}>{tag}</option>
                             ))}
@@ -2418,14 +2474,14 @@ export function apply(ctx: PluginClientContext) {
                             onClick={() => void handleSaveEdit(item)}
                             type="button"
                           >
-                            保存
+                            {t("保存")}
                           </button>
                           <button
                             className="ar-btn is-ghost"
                             onClick={() => setEditingId(null)}
                             type="button"
                           >
-                            取消
+                            {t("取消")}
                           </button>
                         </div>
                       </div>
@@ -2457,7 +2513,7 @@ export function apply(ctx: PluginClientContext) {
                         }}
                         type="button"
                       >
-                        编辑
+                        {t("编辑")}
                       </button>
                       <span className="ar-spacer" />
                       <button
@@ -2520,7 +2576,7 @@ export function apply(ctx: PluginClientContext) {
               title="粘贴时间码批注批量导入"
               type="button"
             >
-              导入意见
+              {t("导入意见")}
             </button>
             <button
               className={`ar-btn ${exportOpen ? "is-active" : ""}`}
@@ -2532,7 +2588,7 @@ export function apply(ctx: PluginClientContext) {
               title="导出 Markdown / CSV 审阅清单"
               type="button"
             >
-              导出
+              {t("导出")}
             </button>
             <button
               className={`ar-btn ${aiOpen ? "is-active" : ""}`}
@@ -2554,7 +2610,7 @@ export function apply(ctx: PluginClientContext) {
           <div className="ar-aibar" style={{ flexDirection: "column", alignItems: "stretch" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
               <strong style={{ fontSize: 11 }}>粘贴源素材时间码意见（支持 MM:SS / HH:MM:SS / 区间 00:12-00:18 [分类] 内容）</strong>
-              <button className="ar-btn is-ghost" onClick={() => setImportOpen(false)} type="button">关闭</button>
+              <button className="ar-btn is-ghost" onClick={() => setImportOpen(false)} type="button">{t("关闭")}</button>
             </div>
             <textarea
               className="ar-input"
@@ -2589,7 +2645,7 @@ export function apply(ctx: PluginClientContext) {
                 <button className="ar-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">{t("保存 .csv")}</button>
               </>
             ) : null}
-            <button className="ar-btn is-ghost" onClick={() => setExportOpen(false)} type="button">取消</button>
+            <button className="ar-btn is-ghost" onClick={() => setExportOpen(false)} type="button">{t("取消")}</button>
           </div>
         ) : null}
         {aiOpen && counts.open > 0 ? (
@@ -2614,6 +2670,13 @@ export function apply(ctx: PluginClientContext) {
               <option value="__new__">{t("新建对话")}</option>
             </select>
             <button
+              className="ar-btn"
+              onClick={() => void copyAssetReviewPrompt()}
+              type="button"
+            >
+              {t("复制指令")}
+            </button>
+            <button
               className="ar-btn is-primary"
               disabled={aiBusy}
               onClick={() => void sendAssetReviewToAi()}
@@ -2623,8 +2686,13 @@ export function apply(ctx: PluginClientContext) {
             </button>
             <button
               className="ar-btn is-ghost"
-              disabled={aiBusy}
-              onClick={() => setAiOpen(false)}
+              onClick={() => {
+                if (aiBusy) {
+                  aiAbortRef.current?.abort(new Error("cancel"));
+                } else {
+                  setAiOpen(false);
+                }
+              }}
               type="button"
             >
               {t("取消")}

@@ -214,11 +214,13 @@ const CUT_REVIEW_CSS = `
 .cr-map-note:hover { filter: brightness(0.95); }
 .cr-map-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 6; }
 .cr-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 10px; overflow: hidden; }
-.cr-stack { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.cr-grid-wide .cr-comments-list { min-height: 88px; }
+.cr-stack { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
 .cr-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .cr-side { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
 .cr-comments { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); }
-.cr-stack .cr-comments { flex: 1 1 0; min-height: 120px; }
+.cr-stack .cr-comments { flex: 0 0 auto; min-height: auto; overflow: visible; }
+.cr-stack .cr-comments-list { flex: 0 0 auto; min-height: 0; overflow: visible; }
 .cr-comments-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-bottom: 1px solid var(--divider); }
 .cr-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .cr-filter-row { display: flex; align-items: center; gap: 6px; }
@@ -335,6 +337,10 @@ export function apply(ctx: PluginClientContext) {
     const [aiOpen, setAiOpen] = useState(false);
     const [aiChatId, setAiChatId] = useState("");
     const [aiBusy, setAiBusy] = useState(false);
+    const aiAbortRef = useRef<AbortController | null>(null);
+    useEffect(() => () => {
+      aiAbortRef.current?.abort(new Error("unmount"));
+    }, []);
     const [rangeInFrame, setRangeInFrame] = useState<number | null>(null);
     const [rangeOutFrame, setRangeOutFrame] = useState<number | null>(null);
     const [autoResumePlay, setAutoResumePlay] = useState(true);
@@ -1011,6 +1017,18 @@ export function apply(ctx: PluginClientContext) {
 
     async function sendCutReviewToAi() {
       if (aiBusy || openItems.length === 0) return;
+      aiAbortRef.current?.abort(new Error("cancel"));
+      const ctrl = new AbortController();
+      aiAbortRef.current = ctrl;
+      const onHostAbort = () => ctrl.abort(ctx.signal.reason ?? new Error("cancel"));
+      if (ctx.signal.aborted) {
+        onHostAbort();
+      } else {
+        ctx.signal.addEventListener("abort", onHostAbort, { once: true });
+      }
+      const timeoutId = setTimeout(() => {
+        ctrl.abort(new Error("timeout"));
+      }, 12_000);
       setAiBusy(true);
       setError(null);
       setStatus(null);
@@ -1021,10 +1039,11 @@ export function apply(ctx: PluginClientContext) {
           targetId = await sessions!.create();
           setAiChatId(targetId);
         }
+        if (ctrl.signal.aborted) throw ctrl.signal.reason ?? new Error("cancel");
         const promptText = buildCutReviewPrompt(openItems);
         const result = await sessions!.using(
           targetId,
-          { source: "chatcut.cut-review", signal: ctx.signal },
+          { source: "chatcut.cut-review", signal: ctrl.signal },
           async (reference) => {
             const binding = await reference.ready;
             return binding.session.prompt(
@@ -1039,9 +1058,34 @@ export function apply(ctx: PluginClientContext) {
           `已把 ${openItems.length} 条待处理批注发送给 AI，它修改后会回写「已处理」状态。`,
         );
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (ctrl.signal.aborted) {
+          const reason = ctrl.signal.reason;
+          if (reason instanceof Error && reason.message === "timeout") {
+            setError("发送超时：当前聊天窗口未连接到插件会话（可点右侧「复制指令」手动粘贴给 AI）");
+          } else if (!(reason instanceof Error && reason.message === "unmount")) {
+            setStatus(t("已取消发送"));
+          }
+        } else {
+          setError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
+        clearTimeout(timeoutId);
+        ctx.signal.removeEventListener("abort", onHostAbort);
+        if (aiAbortRef.current === ctrl) {
+          aiAbortRef.current = null;
+        }
         setAiBusy(false);
+      }
+    }
+
+    async function copyCutReviewPrompt() {
+      if (openItems.length === 0) return;
+      try {
+        await navigator.clipboard.writeText(buildCutReviewPrompt(openItems));
+        setError(null);
+        setStatus(`已复制 ${openItems.length} 条待处理批注指令，可直接粘贴到左侧 AI 对话框`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
       }
     }
 
@@ -1143,6 +1187,13 @@ export function apply(ctx: PluginClientContext) {
             <option value="__new__">{t("新建对话")}</option>
           </select>
           <button
+            className="cr-btn"
+            onClick={() => void copyCutReviewPrompt()}
+            type="button"
+          >
+            {t("复制指令")}
+          </button>
+          <button
             className="cr-btn is-primary"
             disabled={aiBusy || counts.open === 0}
             onClick={() => void sendCutReviewToAi()}
@@ -1152,8 +1203,13 @@ export function apply(ctx: PluginClientContext) {
           </button>
           <button
             className="cr-btn is-ghost"
-            disabled={aiBusy}
-            onClick={() => setAiOpen(false)}
+            onClick={() => {
+              if (aiBusy) {
+                aiAbortRef.current?.abort(new Error("cancel"));
+              } else {
+                setAiOpen(false);
+              }
+            }}
             type="button"
           >
             {t("取消")}

@@ -119,6 +119,8 @@ const MESSAGES: Record<string, Entry> = {
   声音: { en: "Audio", "zh-hant": "聲音", ja: "音声", es: "Audio" },
   节奏: { en: "Pacing", "zh-hant": "節奏", ja: "テンポ", es: "Ritmo" },
   其他: { en: "Other", "zh-hant": "其他", ja: "その他", es: "Otro" },
+  复制指令: { en: "Copy prompt", "zh-hant": "複製指令", ja: "指示をコピー", es: "Copiar prompt" },
+  已取消发送: { en: "Send cancelled", "zh-hant": "已取消傳送", ja: "送信をキャンセルしました", es: "Envío cancelado" },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {
