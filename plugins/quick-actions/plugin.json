@@ -1,8 +1,8 @@
 {
   "id": "chatcut.quick-actions",
   "name": "快捷命令台",
-  "description": "对标 Excalibur + FX Console + Stream Deck：全局浮动命令台 (⌥Space) 模糊搜与带参直跑、智能作用域切换、快捷参数芯片与用量记忆、前后对比滑杆、多步原子宏与属性预设。",
-  "version": "0.6.0",
+  "description": "快捷命令台与键盘工作流中枢（默认 ⌘⇧P 唤起，支持改键与真实冲突校验）：推荐常用动作卡片一键直跑、卡片原位录键、选中视频自动联动伴随音频、模糊搜索与一键参数芯片、多步原子宏与样式预设。",
+  "version": "0.7.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

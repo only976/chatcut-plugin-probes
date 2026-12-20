@@ -9,6 +9,7 @@ import {
   DEFAULT_MACROS,
   attributePresetSchema,
   commandParamsSchema,
+  expandLinkedAudioItemIds,
   exportBundleSchema,
   makeId,
   presetApplyScopeSchema,
@@ -20,7 +21,6 @@ import {
   type ExportBundle,
   type MacroStep,
   type QuickActionsState,
-  type UserMacro,
 } from "./shared";
 
 export const inject = ["project", "storageDomain", "typert", "capture"];
@@ -121,6 +121,15 @@ function clearAudioVolumeKeyframes(item: DraftItem): void {
   }
 }
 
+export const AUDIO_LINK_COMMANDS = new Set<MacroStep["commandId"]>([
+  "duck-bg",
+  "volume-delta",
+  "reset-volume",
+  "audio-fades",
+  "pan-set",
+  "track-solo-toggle",
+]);
+
 export function applyStepToDraft(
   draft: MemoryProjectModel,
   timelineId: string,
@@ -138,11 +147,14 @@ export function applyStepToDraft(
     ...(step.params ?? {}),
   };
 
-  const items = itemIds
+  const cmd = step.commandId;
+  const effectiveIds = AUDIO_LINK_COMMANDS.has(cmd)
+    ? expandLinkedAudioItemIds(timeline, itemIds)
+    : itemIds;
+  const items = effectiveIds
     .map((id) => timeline.items[id])
     .filter((item): item is DraftItem => Boolean(item));
 
-  const cmd = step.commandId;
   let updated = 0;
 
   if (cmd === "add-marker") {
@@ -164,8 +176,11 @@ export function applyStepToDraft(
   if (cmd === "clear-markers") {
     const before = timeline.markers.length;
     timeline.markers = timeline.markers.filter((m) => {
+      const id = m.id ?? "";
       const note = m.note ?? "";
       return (
+        id.startsWith("resource-license:") ||
+        note.includes("【素材版权") ||
         note.includes("【成片审阅") ||
         note.includes("【素材审阅") ||
         note.includes("审阅v3")
@@ -547,6 +562,7 @@ export class QuickActions extends TypertRemoteService {
   static inject = ["project", "storageDomain", "typert", "capture"];
   private readonly project: NonNullable<PluginHostContext["project"]>;
   private readonly capture: PluginHostContext["capture"];
+  private storageTail: Promise<void> = Promise.resolve();
 
   constructor(private host: Context) {
     super(host, "quickActions");
@@ -558,7 +574,43 @@ export class QuickActions extends TypertRemoteService {
     this.capture = hostCtx.capture;
   }
 
-  private async ensureSeeded(): Promise<void> {
+  private withStorageLock<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.storageTail.then(operation);
+    this.storageTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async mutateProject(
+    recipe: (draft: MemoryProjectModel) => void,
+  ): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.project.read();
+      try {
+        await this.project.update(
+          { expectedRevision: snapshot.revision },
+          recipe,
+        );
+        return;
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        const name = (error as { name?: string } | null)?.name;
+        if (
+          (code === "project-conflict" ||
+            name === "PluginProjectConflictError") &&
+          attempt < 3
+        ) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error("工程正在被其他操作修改，请重试");
+  }
+
+  private async ensureSeededUnlocked(): Promise<void> {
     const meta = await this.host.storageDomain.open(seedSpec);
     let alreadySeeded = false;
     try {
@@ -585,25 +637,27 @@ export class QuickActions extends TypertRemoteService {
     }
   }
 
-  private async readStateObject(): Promise<QuickActionsState> {
-    await this.ensureSeeded();
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      const config = db.table("config").get("default") ?? DEFAULT_CONFIG;
-      const macros = [...db.table("macros").entries()]
-        .map(([, v]) => v)
-        .sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name));
-      const presets = [...db.table("presets").entries()]
-        .map(([, v]) => v)
-        .sort((a, b) => b.createdAt - a.createdAt);
-      const usage: Record<string, z.infer<typeof usageEntrySchema>> = {};
-      for (const [k, v] of db.table("usage").entries()) {
-        usage[k] = v;
+  private readStateObject(): Promise<QuickActionsState> {
+    return this.withStorageLock(async () => {
+      await this.ensureSeededUnlocked();
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        const config = db.table("config").get("default") ?? DEFAULT_CONFIG;
+        const macros = [...db.table("macros").entries()]
+          .map(([, v]) => v)
+          .sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name));
+        const presets = [...db.table("presets").entries()]
+          .map(([, v]) => v)
+          .sort((a, b) => b.createdAt - a.createdAt);
+        const usage: Record<string, z.infer<typeof usageEntrySchema>> = {};
+        for (const [k, v] of db.table("usage").entries()) {
+          usage[k] = v;
+        }
+        return { config, macros, presets, usage };
+      } finally {
+        await db.close();
       }
-      return { config, macros, presets, usage };
-    } finally {
-      await db.close();
-    }
+    });
   }
 
   @Remote async loadState(): Promise<{ json: string }> {
@@ -614,49 +668,57 @@ export class QuickActions extends TypertRemoteService {
     json: string;
   }): Promise<{ json: string }> {
     const parsed = quickActionsConfigSchema.parse(JSON.parse(input.json));
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      await db.table("config").put("default", parsed);
-      return { json: JSON.stringify(parsed) };
-    } finally {
-      await db.close();
-    }
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        await db.table("config").put("default", parsed);
+        return { json: JSON.stringify(parsed) };
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async saveMacro(input: { json: string }): Promise<{ json: string }> {
     const parsed = userMacroSchema.parse(JSON.parse(input.json));
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      await db.table("macros").put(parsed.id, parsed);
-      return { json: JSON.stringify(parsed) };
-    } finally {
-      await db.close();
-    }
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        await db.table("macros").put(parsed.id, parsed);
+        return { json: JSON.stringify(parsed) };
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async deleteMacro(input: { id: string }): Promise<{ ok: boolean }> {
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      await db.table("macros").delete(input.id);
-      return { ok: true };
-    } finally {
-      await db.close();
-    }
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        await db.table("macros").delete(input.id);
+        return { ok: true };
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async resetDefaultMacros(): Promise<{ json: string }> {
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      for (const macro of DEFAULT_MACROS) {
-        await db.table("macros").put(macro.id, macro);
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        for (const macro of DEFAULT_MACROS) {
+          await db.table("macros").put(macro.id, macro);
+        }
+        const rows = [...db.table("macros").entries()]
+          .map(([, v]) => v)
+          .sort((a, b) => a.createdAt - b.createdAt);
+        return { json: JSON.stringify(rows) };
+      } finally {
+        await db.close();
       }
-      const rows = [...db.table("macros").entries()]
-        .map(([, v]) => v)
-        .sort((a, b) => a.createdAt - b.createdAt);
-      return { json: JSON.stringify(rows) };
-    } finally {
-      await db.close();
-    }
+    });
   }
 
   @Remote async capturePreset(input: {
@@ -743,23 +805,27 @@ export class QuickActions extends TypertRemoteService {
       createdAt: Date.now(),
     };
 
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      await db.table("presets").put(preset.id, preset);
-      return { json: JSON.stringify(preset) };
-    } finally {
-      await db.close();
-    }
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        await db.table("presets").put(preset.id, preset);
+        return { json: JSON.stringify(preset) };
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async deletePreset(input: { id: string }): Promise<{ ok: boolean }> {
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      await db.table("presets").delete(input.id);
-      return { ok: true };
-    } finally {
-      await db.close();
-    }
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        await db.table("presets").delete(input.id);
+        return { ok: true };
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async applyPreset(input: {
@@ -777,27 +843,31 @@ export class QuickActions extends TypertRemoteService {
       return { ok: false, updatedCount: 0, message: "请先选中至少一个片段" };
     }
     const scope = presetApplyScopeSchema.parse(input.scope ?? "all");
-    const db = await this.host.storageDomain.open(spec);
-    let preset: AttributePreset | undefined;
-    try {
-      preset = db.table("presets").get(input.presetId);
-    } finally {
-      await db.close();
-    }
+    const preset = await this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        return db.table("presets").get(input.presetId);
+      } finally {
+        await db.close();
+      }
+    });
     if (!preset) {
       return { ok: false, updatedCount: 0, message: "找不到该属性预设" };
     }
 
     let updatedCount = 0;
-    const affectedItemIds: string[] = [];
-    const snapshot = await this.project.read();
-    await this.project.update(
-      { expectedRevision: snapshot.revision },
-      (draft: MemoryProjectModel) => {
-        const timeline = draft.timelines[input.timelineId];
-        if (!timeline) throw new Error("Timeline no longer exists");
-        const comp = resolveCompSize(timeline);
-        for (const id of input.itemIds) {
+    let affectedItemIds: string[] = [];
+    await this.mutateProject((draft: MemoryProjectModel) => {
+      updatedCount = 0;
+      affectedItemIds = [];
+      const timeline = draft.timelines[input.timelineId];
+      if (!timeline) throw new Error("Timeline no longer exists");
+      const comp = resolveCompSize(timeline);
+      const effectiveIds =
+        scope === "visual"
+          ? input.itemIds
+          : expandLinkedAudioItemIds(timeline, input.itemIds);
+      for (const id of effectiveIds) {
           const item = timeline.items[id];
           if (!item) continue;
           let changed = false;
@@ -897,8 +967,7 @@ export class QuickActions extends TypertRemoteService {
             affectedItemIds.push(id);
           }
         }
-      },
-    );
+    });
 
     await this.recordUsageInternal(`preset:${input.presetId}`);
     return {
@@ -936,19 +1005,15 @@ export class QuickActions extends TypertRemoteService {
     }
 
     let updatedCount = 0;
-    const snapshot = await this.project.read();
-    await this.project.update(
-      { expectedRevision: snapshot.revision },
-      (draft: MemoryProjectModel) => {
-        updatedCount = applyStepToDraft(
-          draft,
-          input.timelineId,
-          input.itemIds,
-          { commandId: parsedCmd.id, params: parsedParams },
-          playhead,
-        );
-      },
-    );
+    await this.mutateProject((draft: MemoryProjectModel) => {
+      updatedCount = applyStepToDraft(
+        draft,
+        input.timelineId,
+        input.itemIds,
+        { commandId: parsedCmd.id, params: parsedParams },
+        playhead,
+      );
+    });
 
     await this.recordUsageInternal(`cmd:${parsedCmd.id}`);
     if (updatedCount === 0) {
@@ -971,35 +1036,33 @@ export class QuickActions extends TypertRemoteService {
     itemIds: string[];
     playheadFrame?: number;
   }): Promise<{ ok: boolean; updatedCount: number; message: string }> {
-    const db = await this.host.storageDomain.open(spec);
-    let macro: UserMacro | undefined;
-    try {
-      macro = db.table("macros").get(input.macroId);
-    } finally {
-      await db.close();
-    }
+    const macro = await this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        return db.table("macros").get(input.macroId);
+      } finally {
+        await db.close();
+      }
+    });
     if (!macro) {
       return { ok: false, updatedCount: 0, message: "找不到该用户宏" };
     }
 
     const playhead = Math.max(0, Math.round(input.playheadFrame ?? 0));
     let totalUpdates = 0;
-    const snapshot = await this.project.read();
     // Execute all steps in a single project.update so Cmd+Z undoes the entire macro atomically
-    await this.project.update(
-      { expectedRevision: snapshot.revision },
-      (draft: MemoryProjectModel) => {
-        for (const step of macro!.steps) {
-          totalUpdates += applyStepToDraft(
-            draft,
-            input.timelineId,
-            input.itemIds,
-            step,
-            playhead,
-          );
-        }
-      },
-    );
+    await this.mutateProject((draft: MemoryProjectModel) => {
+      totalUpdates = 0;
+      for (const step of macro.steps) {
+        totalUpdates += applyStepToDraft(
+          draft,
+          input.timelineId,
+          input.itemIds,
+          step,
+          playhead,
+        );
+      }
+    });
 
     await this.recordUsageInternal(`macro:${macro.id}`);
     if (totalUpdates === 0) {
@@ -1016,18 +1079,20 @@ export class QuickActions extends TypertRemoteService {
     };
   }
 
-  private async recordUsageInternal(key: string): Promise<void> {
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      const prev = db.table("usage").get(key);
-      await db.table("usage").put(key, {
-        key,
-        count: (prev?.count ?? 0) + 1,
-        lastUsedAt: Date.now(),
-      });
-    } finally {
-      await db.close();
-    }
+  private recordUsageInternal(key: string): Promise<void> {
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        const prev = db.table("usage").get(key);
+        await db.table("usage").put(key, {
+          key,
+          count: (prev?.count ?? 0) + 1,
+          lastUsedAt: Date.now(),
+        });
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async recordUsage(input: { key: string }): Promise<{ ok: boolean }> {
@@ -1053,22 +1118,24 @@ export class QuickActions extends TypertRemoteService {
   }> {
     const raw = JSON.parse(input.json) as unknown;
     const bundle = exportBundleSchema.parse(raw);
-    const db = await this.host.storageDomain.open(spec);
-    try {
-      await db.table("config").put("default", bundle.config);
-      for (const macro of bundle.macros) {
-        await db.table("macros").put(macro.id, macro);
+    return this.withStorageLock(async () => {
+      const db = await this.host.storageDomain.open(spec);
+      try {
+        await db.table("config").put("default", bundle.config);
+        for (const macro of bundle.macros) {
+          await db.table("macros").put(macro.id, macro);
+        }
+        for (const preset of bundle.presets) {
+          await db.table("presets").put(preset.id, preset);
+        }
+        return {
+          macrosCount: bundle.macros.length,
+          presetsCount: bundle.presets.length,
+        };
+      } finally {
+        await db.close();
       }
-      for (const preset of bundle.presets) {
-        await db.table("presets").put(preset.id, preset);
-      }
-      return {
-        macrosCount: bundle.macros.length,
-        presetsCount: bundle.presets.length,
-      };
-    } finally {
-      await db.close();
-    }
+    });
   }
 
   @Remote async captureFrame(input: { frame: number }): Promise<{

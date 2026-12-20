@@ -22,6 +22,7 @@ import {
   ATOMIC_COMMAND_MAP,
   DEFAULT_CONFIG,
   attributePresetSchema,
+  expandLinkedAudioItemIds,
   formatShortcutSpec,
   formatTimecode,
   quickActionsConfigSchema,
@@ -131,7 +132,11 @@ export function apply(ctx: PluginClientContext) {
     usage: {},
   };
   let paletteOpen = false;
-  let launcherKeys = formatShortcutSpec({ code: "Space", modifiers: ["alt"] });
+  let launcherSpec: ShortcutSpec | null = DEFAULT_CONFIG.launcherShortcut ?? {
+    code: "KeyP",
+    modifiers: ["primary", "shift"],
+  };
+  let launcherKeys = formatShortcutSpec(launcherSpec);
   let shortcutStatuses: Record<string, { ok: boolean; error?: string }> = {};
   let clientVersion = 0;
 
@@ -171,6 +176,7 @@ export function apply(ctx: PluginClientContext) {
       ),
     ];
 
+    const expandedIds = expandLinkedAudioItemIds(timeline, itemIds);
     let visualCount = 0;
     let audioCount = 0;
     let speedCount = 0;
@@ -179,7 +185,6 @@ export function apply(ctx: PluginClientContext) {
     for (const id of itemIds) {
       const item = timeline?.items[id];
       if (!item) continue;
-      if (item.type === "audio") audioCount++;
       if (isVisualTimelineItem(item)) visualCount++;
       if (isSpeedTimelineItem(item)) speedCount++;
       const assetName =
@@ -188,6 +193,10 @@ export function apply(ctx: PluginClientContext) {
           : undefined;
       const textName = "text" in item && item.text ? item.text.slice(0, 18) : undefined;
       itemNames.push(assetName || textName || item.type);
+    }
+    for (const id of expandedIds) {
+      const item = timeline?.items[id];
+      if (item?.type === "audio") audioCount++;
     }
 
     const sameColorCount = itemIds.length
@@ -219,6 +228,7 @@ export function apply(ctx: PluginClientContext) {
     const res = await remote.quickActions.loadState();
     if (res.ok) {
       state = quickActionsStateSchema.parse(JSON.parse(res.value.json));
+      syncLauncherShortcut();
       syncDynamicShortcuts();
       notifyClient();
     }
@@ -446,9 +456,33 @@ export function apply(ctx: PluginClientContext) {
         ...state,
         config: quickActionsConfigSchema.parse(JSON.parse(res.value.json)),
       };
+      syncLauncherShortcut();
       syncDynamicShortcuts();
       notifyClient();
     }
+  }
+
+  function specSignature(spec: ShortcutSpec): string {
+    const isMac =
+      typeof navigator !== "undefined" &&
+      /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+    const mods = spec.modifiers
+      .map((m) => (m === "primary" ? (isMac ? "meta" : "control") : m))
+      .sort();
+    return `${mods.join("+")}+${spec.code}`;
+  }
+
+  function resolveUidLabel(uid: string): string {
+    if (uid.startsWith("cmd:")) {
+      return ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId]?.title ?? uid;
+    }
+    if (uid.startsWith("macro:")) {
+      return state.macros.find((m) => m.id === uid.slice(6))?.name ?? uid;
+    }
+    if (uid.startsWith("preset:")) {
+      return state.presets.find((p) => p.id === uid.slice(7))?.name ?? uid;
+    }
+    return uid;
   }
 
   // Dynamic shortcut management
@@ -463,35 +497,44 @@ export function apply(ctx: PluginClientContext) {
     }
   }
 
+  function createUidRunner(uid: string): { label: string; runner: () => void } | null {
+    if (uid.startsWith("cmd:")) {
+      const cmdId = uid.slice(4) as AtomicCommandId;
+      const def = ATOMIC_COMMAND_MAP[cmdId];
+      if (!def) return null;
+      return {
+        label: `${t("标题")} · ${def.title}`,
+        runner: () => void executeAtomicCommand(cmdId, def.defaultParams),
+      };
+    }
+    if (uid.startsWith("macro:")) {
+      const macroId = uid.slice(6);
+      const macro = state.macros.find((m) => m.id === macroId);
+      if (!macro) return null;
+      return {
+        label: `${t("标题")} · 宏：${macro.name}`,
+        runner: () => void executeMacro(macroId),
+      };
+    }
+    if (uid.startsWith("preset:")) {
+      const presetId = uid.slice(7);
+      const preset = state.presets.find((p) => p.id === presetId);
+      if (!preset) return null;
+      return {
+        label: `${t("标题")} · 预设：${preset.name}`,
+        runner: () => void executePreset(presetId, "all"),
+      };
+    }
+    return null;
+  }
+
   function syncDynamicShortcuts() {
     clearDynamicShortcuts();
     const nextStatuses: Record<string, { ok: boolean; error?: string }> = {};
     for (const [uid, spec] of Object.entries(state.config.shortcuts)) {
       if (!spec?.code) continue;
-      let labelText = uid;
-      let runner: () => void;
-
-      if (uid.startsWith("cmd:")) {
-        const cmdId = uid.slice(4) as AtomicCommandId;
-        const def = ATOMIC_COMMAND_MAP[cmdId];
-        if (!def) continue;
-        labelText = `${t("标题")} · ${def.title}`;
-        runner = () => void executeAtomicCommand(cmdId, def.defaultParams);
-      } else if (uid.startsWith("macro:")) {
-        const macroId = uid.slice(6);
-        const macro = state.macros.find((m) => m.id === macroId);
-        if (!macro) continue;
-        labelText = `${t("标题")} · 宏：${macro.name}`;
-        runner = () => void executeMacro(macroId);
-      } else if (uid.startsWith("preset:")) {
-        const presetId = uid.slice(7);
-        const preset = state.presets.find((p) => p.id === presetId);
-        if (!preset) continue;
-        labelText = `${t("标题")} · 预设：${preset.name}`;
-        runner = () => void executePreset(presetId, "all");
-      } else {
-        continue;
-      }
+      const info = createUidRunner(uid);
+      if (!info) continue;
 
       const commandId = `chatcut.quick-actions.dyn.${uid}` as ShortcutCommandId;
       try {
@@ -499,14 +542,14 @@ export function apply(ctx: PluginClientContext) {
           id: commandId,
           aliases: [uid],
           defaults: buildDefaultsMap(spec),
-          label: () => labelText,
+          label: () => info.label,
           modals: [],
           regions: ["page"],
           resolve(context) {
             if (context.region !== "page" || context.modal !== null) {
               return { status: "pass" };
             }
-            return { status: "handled", run: runner };
+            return { status: "handled", run: info.runner };
           },
         });
         dynamicDisposers.push(dispose);
@@ -521,53 +564,203 @@ export function apply(ctx: PluginClientContext) {
     shortcutStatuses = nextStatuses;
   }
 
-  ctx.effect(() => () => clearDynamicShortcuts());
-
-  // Register global Floating Palette Launcher (Alt+Space -> Mod+Shift+P -> unbound fallback)
+  // Configurable global Floating Palette Launcher (default Cmd+Shift+P -> Alt+Space fallback)
   const launcherId = "chatcut.quick-actions.open-palette" as ShortcutCommandId;
-  ctx.effect(() => {
-    const candidates: ShortcutSpec[] = [
-      { code: "Space", modifiers: ["alt"] },
-      { code: "KeyP", modifiers: ["primary", "shift"] },
-    ];
-    for (const candidate of [...candidates, null]) {
-      try {
-        const dispose = shortcuts.register({
-          id: launcherId,
-          aliases: ["open-palette", "command-palette", "quick-actions-palette"],
-          defaults: candidate ? buildDefaultsMap(candidate) : {},
-          label: () => `${t("标题")} · 打开浮动命令台`,
-          modals: ["quick-actions-palette"],
-          regions: ["page", "editable"],
-          resolve(context) {
-            if (paletteOpen) {
-              return {
-                status: "handled",
-                run() {
-                  paletteOpen = false;
-                  notifyClient();
-                },
-              };
-            }
-            if (context.modal !== null || context.region !== "page") {
-              return { status: "pass" };
-            }
-            return {
-              status: "handled",
-              run() {
-                paletteOpen = true;
-                notifyClient();
-              },
-            };
+  let launcherDisposer: (() => void) | null = null;
+  let activeLauncherSig: string | null = null;
+
+  function registerLauncherCandidate(candidate: ShortcutSpec | null): () => void {
+    return shortcuts!.register({
+      id: launcherId,
+      aliases: ["open-palette", "command-palette", "quick-actions-palette"],
+      defaults: candidate ? buildDefaultsMap(candidate) : {},
+      label: () => `${t("标题")} · 打开浮动命令台`,
+      modals: ["quick-actions-palette"],
+      regions: ["page", "editable"],
+      resolve(context) {
+        if (paletteOpen) {
+          return {
+            status: "handled",
+            run() {
+              paletteOpen = false;
+              notifyClient();
+            },
+          };
+        }
+        if (context.modal !== null) {
+          return { status: "pass" };
+        }
+        return {
+          status: "handled",
+          run() {
+            paletteOpen = true;
+            notifyClient();
           },
-        });
+        };
+      },
+    });
+  }
+
+  function syncLauncherShortcut(force = false) {
+    const preferred = state.config.launcherShortcut;
+    const rawCandidates: (ShortcutSpec | null)[] = [
+      preferred ?? null,
+      { code: "KeyP", modifiers: ["primary", "shift"] },
+      { code: "Space", modifiers: ["alt"] },
+      null,
+    ];
+    const seen = new Set<string>();
+    const candidates: (ShortcutSpec | null)[] = [];
+    for (const c of rawCandidates) {
+      if (c === null) {
+        if (candidates.length === 0 || candidates[candidates.length - 1] !== null) {
+          candidates.push(null);
+        }
+        continue;
+      }
+      const sig = specSignature(c);
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        candidates.push(c);
+      }
+    }
+    const desiredFirst = candidates[0] ? specSignature(candidates[0]) : "none";
+    if (!force && launcherDisposer && activeLauncherSig === desiredFirst) {
+      return;
+    }
+    if (launcherDisposer) {
+      try {
+        launcherDisposer();
+      } catch {
+        // Ignore teardown race
+      }
+      launcherDisposer = null;
+    }
+    for (const candidate of candidates) {
+      try {
+        launcherDisposer = registerLauncherCandidate(candidate);
+        launcherSpec = candidate;
         launcherKeys = candidate ? formatShortcutSpec(candidate) : "";
-        return dispose;
+        activeLauncherSig = candidate ? specSignature(candidate) : "none";
+        return;
       } catch {
         // Try next candidate if host shortcut preset claims this key
       }
     }
-    return () => {};
+  }
+
+  async function bindShortcut(
+    uid: string,
+    spec: ShortcutSpec | null,
+  ): Promise<{ ok: boolean; message: string }> {
+    if (!spec) {
+      const nextShortcuts = { ...state.config.shortcuts };
+      delete nextShortcuts[uid];
+      await saveConfig({ ...state.config, shortcuts: nextShortcuts });
+      return { ok: true, message: "已清除快捷键" };
+    }
+    const sig = specSignature(spec);
+    if (launcherSpec && specSignature(launcherSpec) === sig) {
+      return {
+        ok: false,
+        message: `该按键已被命令台唤起键（${launcherKeys}）占用，请换一个组合键`,
+      };
+    }
+    const dup = Object.entries(state.config.shortcuts).find(
+      ([otherUid, otherSpec]) =>
+        otherUid !== uid && otherSpec && specSignature(otherSpec) === sig,
+    );
+    if (dup) {
+      return {
+        ok: false,
+        message: `该按键已被「${resolveUidLabel(dup[0])}」占用，请先清除或换一个`,
+      };
+    }
+
+    const info = createUidRunner(uid);
+    const labelStr = info?.label ?? resolveUidLabel(uid);
+    clearDynamicShortcuts();
+    try {
+      const probe = shortcuts!.register({
+        id: `chatcut.quick-actions.dyn.${uid}` as ShortcutCommandId,
+        aliases: [uid],
+        defaults: buildDefaultsMap(spec),
+        label: () => labelStr,
+        modals: [],
+        regions: ["page"],
+        resolve: () => ({ status: "pass" }),
+      });
+      probe();
+    } catch {
+      syncDynamicShortcuts();
+      return {
+        ok: false,
+        message: `按键 ${formatShortcutSpec(spec)} 与 ChatCut 原生快捷键冲突，请换用其他组合键（推荐 ⌥⇧+数字/字母）`,
+      };
+    }
+
+    await saveConfig({
+      ...state.config,
+      shortcuts: { ...state.config.shortcuts, [uid]: spec },
+    });
+    return { ok: true, message: `已绑定并生效：${formatShortcutSpec(spec)}` };
+  }
+
+  async function bindLauncherShortcut(
+    spec: ShortcutSpec | null,
+  ): Promise<{ ok: boolean; message: string }> {
+    const targetSpec: ShortcutSpec = spec ?? {
+      code: "KeyP",
+      modifiers: ["primary", "shift"],
+    };
+    const sig = specSignature(targetSpec);
+    const dup = Object.entries(state.config.shortcuts).find(
+      ([, otherSpec]) => otherSpec && specSignature(otherSpec) === sig,
+    );
+    if (dup) {
+      return {
+        ok: false,
+        message: `该按键已被「${resolveUidLabel(dup[0])}」占用，请先清除或换一个`,
+      };
+    }
+
+    if (launcherDisposer) {
+      try {
+        launcherDisposer();
+      } catch {}
+      launcherDisposer = null;
+    }
+    try {
+      const probe = registerLauncherCandidate(targetSpec);
+      probe();
+    } catch {
+      syncLauncherShortcut(true);
+      return {
+        ok: false,
+        message: `按键 ${formatShortcutSpec(targetSpec)} 与 ChatCut 原生快捷键冲突，请换一个组合键`,
+      };
+    }
+
+    await saveConfig({ ...state.config, launcherShortcut: targetSpec });
+    syncLauncherShortcut(true);
+    notifyClient();
+    return {
+      ok: true,
+      message: `已更换命令台唤起键：${formatShortcutSpec(targetSpec)}`,
+    };
+  }
+
+  ctx.effect(() => {
+    syncLauncherShortcut(true);
+    return () => {
+      clearDynamicShortcuts();
+      if (launcherDisposer) {
+        try {
+          launcherDisposer();
+        } catch {}
+        launcherDisposer = null;
+      }
+    };
   });
 
   // Launcher key label is set directly from the winning registration candidate above.
@@ -917,11 +1110,6 @@ export function apply(ctx: PluginClientContext) {
         }}
         onExecuteCommand={(id, params) => executeAtomicCommand(id, params)}
         onExecuteMacro={(id) => executeMacro(id)}
-        onCaptureFrame={async (frame) => {
-          const res = await remote.quickActions.captureFrame({ frame });
-          if (!res.ok) throw res.error;
-          return res.value;
-        }}
         onExportBundle={async () => {
           const res = await remote.quickActions.exportBundle();
           if (!res.ok) throw res.error;
@@ -941,6 +1129,8 @@ export function apply(ctx: PluginClientContext) {
           await remote.quickActions.resetDefaultMacros();
           await refreshState();
         }}
+        onBindLauncherShortcut={bindLauncherShortcut}
+        onBindShortcut={bindShortcut}
         onSaveConfig={saveConfig}
         onSaveMacro={async (macro: UserMacro) => {
           await remote.quickActions.saveMacro({ json: JSON.stringify(macro) });

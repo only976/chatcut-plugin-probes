@@ -267,6 +267,7 @@ export type PinnedToolbarTarget = z.infer<typeof pinnedToolbarTargetSchema>;
 export const quickActionsConfigSchema = z.object({
   favorites: z.array(z.string()).max(60),
   shortcuts: z.record(z.string(), shortcutSpecSchema),
+  launcherShortcut: shortcutSpecSchema.optional(),
   toolbarPins: z.array(pinnedToolbarTargetSchema).max(2),
   defaultParams: commandParamsSchema.optional(),
 });
@@ -1149,11 +1150,21 @@ export const DEFAULT_MACROS: UserMacro[] = [
 ];
 
 export const DEFAULT_CONFIG: QuickActionsConfig = {
-  favorites: ["fill-frame", "duck-bg", "align-playhead-start", "mute-toggle"],
+  favorites: [
+    "fill-frame",
+    "fit-frame",
+    "pip-corner",
+    "scale-percent",
+    "duck-bg",
+    "mute-toggle",
+    "set-speed",
+    "align-playhead-start",
+  ],
+  launcherShortcut: { code: "KeyP", modifiers: ["primary", "shift"] },
   shortcuts: {
-    "cmd:fill-frame": { code: "KeyF", modifiers: ["alt", "shift"] },
-    "cmd:duck-bg": { code: "KeyD", modifiers: ["alt", "shift"] },
-    "cmd:align-playhead-start": { code: "KeyA", modifiers: ["alt", "shift"] },
+    "cmd:fill-frame": { code: "Digit1", modifiers: ["alt", "shift"] },
+    "cmd:duck-bg": { code: "Digit2", modifiers: ["alt", "shift"] },
+    "cmd:align-playhead-start": { code: "Digit3", modifiers: ["alt", "shift"] },
   },
   toolbarPins: [
     { kind: "command", id: "fill-frame" },
@@ -1553,4 +1564,106 @@ export function resolveTargetItemIds(
   return allEntries
     .filter(([, item]) => typeof item.type === "string" && types.has(item.type))
     .map(([id]) => id);
+}
+
+/**
+ * Expands selected timeline item IDs to include companion audio items
+ * (via timeline groups or matching assetId + startFrame + durationFrames of a selected video)
+ * so audio actions still apply naturally when the user only clicks a video clip.
+ */
+export function expandLinkedAudioItemIds(
+  timeline:
+    | {
+        items: Record<
+          string,
+          | {
+              type?: string;
+              assetId?: string;
+              startFrame?: number;
+              durationFrames?: number;
+            }
+          | undefined
+        >;
+        groups?: readonly {
+          id?: string;
+          members?: readonly { kind?: string; id?: string }[];
+        }[];
+      }
+    | undefined,
+  selectedIds: readonly string[],
+): string[] {
+  if (!timeline) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const addId = (id: string) => {
+    if (!seen.has(id) && timeline.items[id]) {
+      seen.add(id);
+      result.push(id);
+    }
+  };
+
+  for (const id of selectedIds) {
+    addId(id);
+  }
+  if (result.length === 0) return [];
+
+  // 1. Expand via timeline.groups (supporting nested group references)
+  const groups = timeline.groups ?? [];
+  if (groups.length > 0) {
+    const groupMap = new Map(
+      groups.filter((g) => g.id).map((g) => [g.id!, g] as const),
+    );
+    const collectGroupMemberItems = (
+      group: (typeof groups)[number],
+      visitedGroups: Set<string>,
+    ): string[] => {
+      if (group.id) {
+        if (visitedGroups.has(group.id)) return [];
+        visitedGroups.add(group.id);
+      }
+      const out: string[] = [];
+      for (const m of group.members ?? []) {
+        if (m.kind === "item" && m.id) {
+          out.push(m.id);
+        } else if (m.kind === "group" && m.id) {
+          const child = groupMap.get(m.id);
+          if (child) out.push(...collectGroupMemberItems(child, visitedGroups));
+        }
+      }
+      return out;
+    };
+
+    for (const group of groups) {
+      const members = collectGroupMemberItems(group, new Set());
+      if (members.some((id) => seen.has(id))) {
+        for (const id of members) {
+          if (timeline.items[id]?.type === "audio") {
+            addId(id);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Fallback: match companion audio sharing the exact video assetId + frame span
+  const allItems = Object.entries(timeline.items);
+  for (const id of [...result]) {
+    const item = timeline.items[id];
+    if (!item || item.type !== "video" || !item.assetId) continue;
+    const vStart = Number(item.startFrame ?? 0);
+    const vDur = Number(item.durationFrames ?? 0);
+    for (const [candId, cand] of allItems) {
+      if (
+        cand &&
+        cand.type === "audio" &&
+        cand.assetId === item.assetId &&
+        Number(cand.startFrame ?? 0) === vStart &&
+        Number(cand.durationFrames ?? 0) === vDur
+      ) {
+        addId(candId);
+      }
+    }
+  }
+
+  return result;
 }

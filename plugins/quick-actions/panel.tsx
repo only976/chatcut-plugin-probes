@@ -13,6 +13,7 @@ import {
   formatTimecode,
   isSupportedShortcutCode,
   makeId,
+  scoreFuzzyMatch,
   type AttributePreset,
   type AtomicCommandId,
   type CommandParams,
@@ -39,7 +40,34 @@ const ACCENT_CHOICES = [
   "#1B7D80",
 ];
 
-type PanelTab = "deck" | "macros" | "keys";
+const CURATED_COMMAND_IDS: readonly AtomicCommandId[] = [
+  "fill-frame",
+  "fit-frame",
+  "pip-corner",
+  "scale-percent",
+  "duck-bg",
+  "mute-toggle",
+  "set-speed",
+  "align-playhead-start",
+];
+
+type PanelTab = "quick" | "studio";
+type QuickFilter = "recommended" | "all" | "visual" | "audio" | "timeline" | "macros";
+
+type QuickActionCardItem = {
+  uid: string;
+  kind: "command" | "macro" | "preset";
+  title: string;
+  subtitle: string;
+  accent: string;
+  badge?: string;
+  applicable: boolean;
+  disabledReason: string | null;
+  favorite: boolean;
+  searchKeywords: string[];
+  pinyin?: string;
+  run: () => Promise<ExecutionResult>;
+};
 
 export type QuickActionsPanelProps = {
   state: QuickActionsState;
@@ -64,15 +92,17 @@ export type QuickActionsPanelProps = {
   onDeleteMacro: (id: string) => Promise<void>;
   onResetDefaultMacros: () => Promise<void>;
   onSaveConfig: (next: QuickActionsConfig) => Promise<void>;
+  onBindShortcut: (
+    uid: string,
+    spec: ShortcutSpec | null,
+  ) => Promise<{ ok: boolean; message: string }>;
+  onBindLauncherShortcut: (
+    spec: ShortcutSpec | null,
+  ) => Promise<{ ok: boolean; message: string }>;
   onExportBundle: () => Promise<string>;
   onImportBundle: (json: string) => Promise<{
     macrosCount: number;
     presetsCount: number;
-  }>;
-  onCaptureFrame?: (frame: number) => Promise<{
-    frame: number;
-    mimeType: string;
-    base64Png: string;
   }>;
 };
 
@@ -93,63 +123,32 @@ export function QuickActionsWorkspacePanel({
   onDeleteMacro,
   onResetDefaultMacros,
   onSaveConfig,
+  onBindShortcut,
+  onBindLauncherShortcut,
   onExportBundle,
   onImportBundle,
-  onCaptureFrame,
 }: QuickActionsPanelProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState(0);
-  const [tab, setTab] = useState<PanelTab>("deck");
+  const [tab, setTab] = useState<PanelTab>("quick");
+  const [filter, setFilter] = useState<QuickFilter>("recommended");
+  const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<{ ok: boolean; message: string } | null>(
     null,
   );
   const [busy, setBusy] = useState(false);
 
-  // Macro editor state
+  // Recording state: null | "launcher" | uid ("cmd:...", "macro:...", "preset:...")
+  const [recordingTarget, setRecordingTarget] = useState<string | null>(null);
+
+  // Macro & preset studio state
   const [selectedMacroId, setSelectedMacroId] = useState<string>(
     () => state.macros[0]?.id ?? "",
   );
   const [draftMacro, setDraftMacro] = useState<UserMacro | null>(
     () => state.macros[0] ?? null,
   );
-
-  // Keybinding filter & recorder state
-  const [keyFilter, setKeyFilter] = useState("");
-  const [recordingUid, setRecordingUid] = useState<string | null>(null);
-
-  // Capture preset inline input
   const [presetNameInput, setPresetNameInput] = useState("");
-
-  // Before / After wipe comparison state
-  const [beforeSnap, setBeforeSnap] = useState<{ frame: number; src: string } | null>(null);
-  const [afterSnap, setAfterSnap] = useState<{ frame: number; src: string } | null>(null);
-  const [wipePct, setWipePct] = useState(50);
-  const [captureBusy, setCaptureBusy] = useState(false);
-
-  async function captureSlot(which: "before" | "after") {
-    if (!onCaptureFrame || captureBusy) return;
-    setCaptureBusy(true);
-    try {
-      const res = await onCaptureFrame(selectionCtx.playheadFrame);
-      const dataUrl = `data:${res.mimeType};base64,${res.base64Png}`;
-      if (which === "before") {
-        setBeforeSnap({ frame: res.frame, src: dataUrl });
-        setToast({ ok: true, message: `已定格改前画面 (${res.frame}f)` });
-      } else {
-        setAfterSnap({ frame: res.frame, src: dataUrl });
-        setToast({ ok: true, message: `已捕获当前画面 (${res.frame}f)` });
-      }
-    } catch (err) {
-      setToast({
-        ok: false,
-        message: `画面捕获失败：${err instanceof Error ? err.message : String(err)}`,
-      });
-    } finally {
-      setCaptureBusy(false);
-    }
-  }
-
-  // Bundle modal
   const [bundleModal, setBundleModal] = useState<{
     mode: "export" | "import";
     text: string;
@@ -169,8 +168,8 @@ export function QuickActionsWorkspacePanel({
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
   }, [toast]);
 
   useEffect(() => {
@@ -188,6 +187,77 @@ export function QuickActionsWorkspacePanel({
     }
   }, [state.macros, selectedMacroId]);
 
+  // Capture-phase window keydown listener while recording a shortcut so ChatCut's
+  // own shortcuts never steal keys mid-recording.
+  useEffect(() => {
+    if (!recordingTarget) return;
+    const target = recordingTarget;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      if (e.key === "Escape") {
+        setRecordingTarget(null);
+        return;
+      }
+      if (["Meta", "Control", "Alt", "Shift", "Dead", "Process"].includes(e.key)) {
+        return;
+      }
+      if (
+        (e.code === "Backspace" || e.code === "Delete") &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        void (async () => {
+          const res =
+            target === "launcher"
+              ? await onBindLauncherShortcut(null)
+              : await onBindShortcut(target, null);
+          setToast(res);
+          if (res.ok) setRecordingTarget(null);
+        })();
+        return;
+      }
+      if (!isSupportedShortcutCode(e.code)) {
+        setToast({
+          ok: false,
+          message: `不支持绑定按键 ${e.code}，请使用字母 / 数字 / F键 / 方向键`,
+        });
+        return;
+      }
+      const mods: ShortcutMod[] = [];
+      if (e.ctrlKey) mods.push("control");
+      if (e.altKey) mods.push("alt");
+      if (e.shiftKey) mods.push("shift");
+      if (e.metaKey) mods.push("meta");
+
+      const isFnKey = /^F([1-9]|1[0-9]|2[0-4])$/u.test(e.code);
+      if (mods.length === 0 && !isFnKey) {
+        setToast({
+          ok: false,
+          message: "为避免与单键播放/剪辑冲突，请至少配合 ⌥ / ⇧ / ⌘ / ⌃ 一起按下",
+        });
+        return;
+      }
+
+      const spec: ShortcutSpec = { code: e.code, modifiers: mods };
+      void (async () => {
+        const res =
+          target === "launcher"
+            ? await onBindLauncherShortcut(spec)
+            : await onBindShortcut(target, spec);
+        setToast(res);
+        if (res.ok) setRecordingTarget(null);
+      })();
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [recordingTarget, onBindLauncherShortcut, onBindShortcut]);
+
   const wide = panelWidth >= 680;
   const favSet = useMemo(
     () => new Set(state.config.favorites),
@@ -198,8 +268,34 @@ export function QuickActionsWorkspacePanel({
     setToast({ ok: res.ok, message: res.message });
   }
 
-  async function runCmd(id: AtomicCommandId, params?: CommandParams) {
+  async function runWithGuard(
+    item: Pick<QuickActionCardItem, "title" | "applicable" | "disabledReason" | "run">,
+  ) {
     if (busy) return;
+    if (!item.applicable) {
+      setToast({
+        ok: false,
+        message: `请先在下方时间线点选片段（${item.disabledReason ?? "不满足条件"}），再执行「${item.title}」`,
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      showResult(await item.run());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runCmd(id: AtomicCommandId, params?: CommandParams, title?: string, disabledReason?: string | null, applicable = true) {
+    if (busy) return;
+    if (!applicable) {
+      setToast({
+        ok: false,
+        message: `请先在下方时间线点选片段（${disabledReason ?? "不满足条件"}），再执行「${title ?? id}」`,
+      });
+      return;
+    }
     setBusy(true);
     try {
       showResult(await onExecuteCommand(id, params));
@@ -208,33 +304,29 @@ export function QuickActionsWorkspacePanel({
     }
   }
 
-  async function runMacro(id: string) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      showResult(await onExecuteMacro(id));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function toggleFavorite(uid: string) {
-    const next = favSet.has(uid)
-      ? state.config.favorites.filter((x) => x !== uid && x !== uid.replace(/^cmd:/, ""))
+    const raw = uid.replace(/^cmd:/, "");
+    const isFav = favSet.has(uid) || favSet.has(raw);
+    const next = isFav
+      ? state.config.favorites.filter((x) => x !== uid && x !== raw)
       : [...state.config.favorites, uid];
     await onSaveConfig({ ...state.config, favorites: next });
   }
 
   async function handleCapturePreset() {
-    if (!firstSelectedItemId || busy) return;
+    if (busy) return;
+    if (!firstSelectedItemId) {
+      setToast({ ok: false, message: "请先在下方时间线点选一个片段，再吸取它的样式" });
+      return;
+    }
     setBusy(true);
     try {
       const created = await onCapturePreset(presetNameInput.trim() || undefined);
       if (created) {
         setPresetNameInput("");
-        setToast({ ok: true, message: `已捕获属性预设「${created.name}」` });
+        setToast({ ok: true, message: `已吸取样式预设「${created.name}」` });
       } else {
-        setToast({ ok: false, message: "请先在时间线选中一个片段" });
+        setToast({ ok: false, message: "吸取样式预设失败，请确认选中了有效片段" });
       }
     } finally {
       setBusy(false);
@@ -245,9 +337,9 @@ export function QuickActionsWorkspacePanel({
     const now = Date.now();
     const fresh: UserMacro = {
       id: makeId("macro"),
-      name: "自定义工作流宏",
+      name: "自定义组合宏",
       alias: "",
-      description: "多步原子执行，支持 Cmd+Z 一次撤销",
+      description: "多步动作一次完成，支持 ⌘Z 一次撤销",
       color: "#0ea5e9",
       steps: [
         { id: makeId("st"), commandId: "fill-frame" },
@@ -314,23 +406,6 @@ export function QuickActionsWorkspacePanel({
     });
   }
 
-  async function updateShortcut(uid: string, spec: ShortcutSpec | null) {
-    const nextShortcuts = { ...state.config.shortcuts };
-    if (spec) {
-      nextShortcuts[uid] = spec;
-    } else {
-      delete nextShortcuts[uid];
-    }
-    await onSaveConfig({ ...state.config, shortcuts: nextShortcuts });
-    setRecordingUid(null);
-    setToast({
-      ok: true,
-      message: spec
-        ? `已绑定快捷键 ${formatShortcutSpec(spec)}`
-        : "已清除快捷键",
-    });
-  }
-
   async function updateToolbarPin(slotIdx: number, encoded: string) {
     const pins = [...state.config.toolbarPins];
     if (!encoded) {
@@ -373,7 +448,7 @@ export function QuickActionsWorkspacePanel({
       setBundleModal(null);
       setToast({
         ok: true,
-        message: `已导入 ${res.macrosCount} 个宏、${res.presetsCount} 个属性预设`,
+        message: `已导入 ${res.macrosCount} 个宏、${res.presetsCount} 个样式预设`,
       });
     } catch (err) {
       setToast({
@@ -383,44 +458,124 @@ export function QuickActionsWorkspacePanel({
     }
   }
 
-  // Entries shown in Stream Deck grid
-  const deckMacros = state.macros.filter((m) => m.pinnedToDeck);
-  const deckPresets = state.presets.filter((p) => p.pinnedToDeck);
-  const deckCommands = ATOMIC_COMMANDS.filter(
-    (c) => favSet.has(c.id) || favSet.has(`cmd:${c.id}`),
-  );
+  // Build unified action cards for the Quick Workbench
+  const allActionCards = useMemo(() => {
+    const cards: QuickActionCardItem[] = [];
 
-  // All keybindable targets
-  const bindableRows = useMemo(() => {
-    const q = keyFilter.trim().toLowerCase();
-    const rows: { uid: string; title: string; kindLabel: string; accent: string }[] = [
-      ...state.macros.map((m) => ({
-        uid: `macro:${m.id}`,
-        title: m.name,
-        kindLabel: "用户宏",
-        accent: m.color,
-      })),
-      ...state.presets.map((p) => ({
-        uid: `preset:${p.id}`,
-        title: p.name,
-        kindLabel: "属性预设",
-        accent: p.color,
-      })),
-      ...ATOMIC_COMMANDS.map((c) => ({
-        uid: `cmd:${c.id}`,
-        title: c.title,
-        kindLabel: "原子命令",
-        accent: c.accent,
-      })),
-    ];
-    if (!q) return rows;
-    return rows.filter(
-      (r) =>
-        r.title.toLowerCase().includes(q) ||
-        r.kindLabel.toLowerCase().includes(q) ||
-        r.uid.toLowerCase().includes(q),
-    );
-  }, [state.macros, state.presets, keyFilter]);
+    for (const macro of state.macros) {
+      const uid = `macro:${macro.id}`;
+      const needsSel = !macro.steps.some(
+        (s) => s.commandId === "add-marker" || s.commandId === "clear-markers",
+      );
+      const applicable = !needsSel || selectionCtx.totalSelected > 0;
+      cards.push({
+        uid,
+        kind: "macro",
+        title: macro.name,
+        subtitle: macro.description || `${macro.steps.length} 步一键执行`,
+        accent: macro.color,
+        badge: `组合 · ${macro.steps.length}步`,
+        applicable,
+        disabledReason: applicable ? null : "需先选片段",
+        favorite: favSet.has(uid) || macro.pinnedToDeck,
+        searchKeywords: ["macro", "组合宏", macro.alias, ...macro.steps.map((s) => s.commandId)],
+        run: () => onExecuteMacro(macro.id),
+      });
+    }
+
+    for (const preset of state.presets) {
+      const uid = `preset:${preset.id}`;
+      const applicable = selectionCtx.totalSelected > 0;
+      cards.push({
+        uid,
+        kind: "preset",
+        title: preset.name,
+        subtitle: `套用自「${preset.sourceItemName}」的样式`,
+        accent: preset.color,
+        badge: "样式预设",
+        applicable,
+        disabledReason: applicable ? null : "需先选片段",
+        favorite: favSet.has(uid) || preset.pinnedToDeck,
+        searchKeywords: ["preset", "样式", preset.sourceItemName],
+        run: () => onApplyPreset(preset.id, "all"),
+      });
+    }
+
+    for (const cmd of ATOMIC_COMMANDS) {
+      const uid = `cmd:${cmd.id}`;
+      const req = checkRequirement(cmd.requirement, selectionCtx);
+      const isFav = favSet.has(cmd.id) || favSet.has(uid);
+      cards.push({
+        uid,
+        kind: "command",
+        title: cmd.title,
+        subtitle: cmd.subtitle,
+        accent: cmd.accent,
+        applicable: req.ok,
+        disabledReason: req.reason,
+        favorite: isFav,
+        searchKeywords: [...cmd.keywords],
+        pinyin: cmd.pinyin,
+        run: () => onExecuteCommand(cmd.id, cmd.defaultParams),
+      });
+    }
+
+    return cards;
+  }, [state.macros, state.presets, selectionCtx, favSet, onExecuteMacro, onApplyPreset, onExecuteCommand]);
+
+  const visibleCards = useMemo(() => {
+    const terms = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let scoped = allActionCards;
+
+    if (terms.length > 0) {
+      const scored = scoped
+        .map((card) => ({
+          card,
+          score: scoreFuzzyMatch(terms, {
+            title: card.title,
+            subtitle: card.subtitle,
+            pinyin: card.pinyin,
+            keywords: card.searchKeywords,
+          }),
+        }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score);
+      return scored.map((x) => x.card);
+    }
+
+    if (filter === "recommended") {
+      const picked: QuickActionCardItem[] = [];
+      const seen = new Set<string>();
+      const pushCard = (c: QuickActionCardItem | undefined) => {
+        if (!c || seen.has(c.uid)) return;
+        seen.add(c.uid);
+        picked.push(c);
+      };
+      for (const id of CURATED_COMMAND_IDS) {
+        pushCard(scoped.find((c) => c.uid === `cmd:${id}`));
+      }
+      for (const c of scoped) {
+        if (c.kind === "macro" || c.kind === "preset" || c.favorite) {
+          pushCard(c);
+        }
+      }
+      return picked.slice(0, 14);
+    }
+
+    if (filter === "macros") {
+      return scoped.filter((c) => c.kind === "macro" || c.kind === "preset");
+    }
+    if (filter === "visual" || filter === "audio" || filter === "timeline") {
+      return scoped.filter(
+        (c) =>
+          c.kind === "command" &&
+          ATOMIC_COMMAND_MAP[c.uid.slice(4) as AtomicCommandId]?.category === filter,
+      );
+    }
+    return scoped;
+  }, [allActionCards, filter, searchQuery]);
+
+  const keyDisplay = paletteLauncherKeys || "⌘⇧P";
 
   return (
     <div className="qa-root" ref={rootRef}>
@@ -432,7 +587,7 @@ export function QuickActionsWorkspacePanel({
             className={`qa-ctx-pill ${selectionCtx.totalSelected > 0 ? "has-sel" : ""}`}
           >
             {selectionCtx.totalSelected > 0
-              ? `已选 ${selectionCtx.totalSelected}（${selectionCtx.visualCount}视 / ${selectionCtx.audioCount}音）`
+              ? `已选 ${selectionCtx.totalSelected}（${selectionCtx.visualCount}画 / ${selectionCtx.audioCount}音）`
               : "未选中片段"}
             {" · "}
             {formatTimecode(selectionCtx.playheadFrame, selectionCtx.fps)}
@@ -442,169 +597,240 @@ export function QuickActionsWorkspacePanel({
           <button
             className="qa-btn is-primary"
             onClick={onOpenPalette}
+            title={`按 ${keyDisplay} 可在任意页面呼出浮动命令台`}
             type="button"
           >
-            ⚡ 命令台 {paletteLauncherKeys ? `(${paletteLauncherKeys})` : ""}
+            ⚡ 打开命令台 ({keyDisplay})
           </button>
-          <button
-            className="qa-btn"
-            disabled={!firstSelectedItemId || busy}
-            onClick={() => void handleCapturePreset()}
-            title="从第一个选中片段吸取画面变换、裁剪、音量、淡入淡出和倍速保存为可复用预设"
-            type="button"
-          >
-            ✦ 吸取属性预设
-          </button>
-          <button className="qa-btn" onClick={() => void openExportModal()} type="button">
-            导出
-          </button>
-          <button
-            className="qa-btn"
-            onClick={() => setBundleModal({ mode: "import", text: "" })}
-            type="button"
-          >
-            导入
-          </button>
+          {recordingTarget === "launcher" ? (
+            <>
+              <span className="qa-recorder is-active">
+                按下新唤起键（Esc取消 · 退格恢复默认）
+              </span>
+              <button
+                className="qa-btn is-sm"
+                onClick={() => setRecordingTarget(null)}
+                type="button"
+              >
+                取消
+              </button>
+            </>
+          ) : (
+            <button
+              className="qa-btn"
+              onClick={() => setRecordingTarget("launcher")}
+              title="直接按下新组合键替换命令台唤起快捷键"
+              type="button"
+            >
+              改唤起键
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Navigation Tabs */}
+      {/* Navigation Tabs (2 clear tabs) */}
       <div className="qa-nav-row">
         <div className="qa-seg">
           <button
-            className={tab === "deck" ? "is-active" : ""}
-            onClick={() => setTab("deck")}
+            className={tab === "quick" ? "is-active" : ""}
+            onClick={() => setTab("quick")}
             type="button"
           >
-            快捷按钮墙 (Deck)
+            常用快捷与绑键
           </button>
           <button
-            className={tab === "macros" ? "is-active" : ""}
-            onClick={() => setTab("macros")}
+            className={tab === "studio" ? "is-active" : ""}
+            onClick={() => setTab("studio")}
             type="button"
           >
-            宏与属性预设 ({state.macros.length + state.presets.length})
-          </button>
-          <button
-            className={tab === "keys" ? "is-active" : ""}
-            onClick={() => setTab("keys")}
-            type="button"
-          >
-            快捷键与工具栏 ({Object.keys(state.config.shortcuts).length})
+            宏与样式预设 ({state.macros.length + state.presets.length})
           </button>
         </div>
-        {firstSelectedItemId && (
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <input
-              className="qa-input"
-              onChange={(e) => setPresetNameInput(e.target.value)}
-              placeholder="输入预设名直接吸取…"
-              style={{ width: 150 }}
-              value={presetNameInput}
-            />
-          </div>
-        )}
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <button
+            className="qa-btn is-sm"
+            disabled={busy}
+            onClick={() => void handleCapturePreset()}
+            title="吸取当前选中片段的画面构图、音量和倍速保存为可复用样式"
+            type="button"
+          >
+            ✦ 吸取当前片段样式
+          </button>
+        </div>
       </div>
 
-      {/* TAB 1: DECK */}
-      {tab === "deck" && (
+      {/* TAB 1: QUICK WORKBENCH */}
+      {tab === "quick" && (
         <div className="qa-scroll">
-          {/* Stream Deck Grid */}
-          <div className="qa-section">
-            <div className="qa-section-head">
-              <span className="qa-section-title">
-                Stream Deck 动作台（宏 · 属性预设 · 收藏命令）
+          {/* Actionable Context Guide Banner */}
+          <div
+            className={`qa-guide-banner ${selectionCtx.totalSelected === 0 ? "is-warn" : ""}`}
+          >
+            {selectionCtx.totalSelected === 0 ? (
+              <span>
+                <strong>上手步骤：</strong>
+                ① 先在下方时间线点选一个片段 → ② 点下方动作卡片或按右侧快捷键立即生效（按{" "}
+                <strong>{keyDisplay}</strong> 可随时搜索全部动作）
               </span>
-              <span style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
-                按 {paletteLauncherKeys || "⌥Space"} 可在任意页面模糊搜索并带参数运行
+            ) : (
+              <span>
+                已选中 <strong>{selectionCtx.totalSelected}</strong> 个片段（
+                {selectionCtx.visualCount} 画面 · {selectionCtx.audioCount} 音频）·
+                点击卡片立即生效，点「绑键」直接录制快捷键
               </span>
-            </div>
-            <div className="qa-deck-grid">
-              {deckMacros.map((macro) => {
-                const uid = `macro:${macro.id}`;
-                const kbd = formatShortcutSpec(state.config.shortcuts[uid]);
-                const disabled =
-                  selectionCtx.totalSelected === 0 &&
-                  !macro.steps.some(
-                    (s) => s.commandId === "add-marker" || s.commandId === "clear-markers",
-                  );
-                return (
-                  <button
-                    className="qa-tile"
-                    disabled={busy || disabled}
-                    key={macro.id}
-                    onClick={() => void runMacro(macro.id)}
-                    type="button"
-                  >
-                    <span
-                      className="qa-tile-accent"
-                      style={{ backgroundColor: macro.color }}
-                    />
-                    <div className="qa-tile-top">
-                      <span className="qa-tile-title">{macro.name}</span>
-                      {kbd && <span className="qa-kbd">{kbd}</span>}
-                    </div>
-                    <div className="qa-tile-sub">
-                      宏 ({macro.steps.length}步) · {macro.description}
-                    </div>
-                  </button>
-                );
-              })}
+            )}
+          </div>
 
-              {deckPresets.map((preset) => {
-                const uid = `preset:${preset.id}`;
-                const kbd = formatShortcutSpec(state.config.shortcuts[uid]);
-                return (
-                  <button
-                    className="qa-tile"
-                    disabled={busy || selectionCtx.totalSelected === 0}
-                    key={preset.id}
-                    onClick={() => void onApplyPreset(preset.id, "all").then(showResult)}
-                    type="button"
-                  >
-                    <span
-                      className="qa-tile-accent"
-                      style={{ backgroundColor: preset.color }}
-                    />
-                    <div className="qa-tile-top">
-                      <span className="qa-tile-title">✦ {preset.name}</span>
-                      {kbd && <span className="qa-kbd">{kbd}</span>}
-                    </div>
-                    <div className="qa-tile-sub">
-                      属性预设 · 来自 {preset.sourceItemName}
-                    </div>
-                  </button>
-                );
-              })}
-
-              {deckCommands.map((cmd) => {
-                const uid = `cmd:${cmd.id}`;
-                const kbd = formatShortcutSpec(state.config.shortcuts[uid]);
-                const req = checkRequirement(cmd.requirement, selectionCtx);
-                return (
-                  <button
-                    className="qa-tile"
-                    disabled={busy || !req.ok}
-                    key={cmd.id}
-                    onClick={() => void runCmd(cmd.id, cmd.defaultParams)}
-                    type="button"
-                  >
-                    <span
-                      className="qa-tile-accent"
-                      style={{ backgroundColor: cmd.accent }}
-                    />
-                    <div className="qa-tile-top">
-                      <span className="qa-tile-title">{cmd.title}</span>
-                      {kbd && <span className="qa-kbd">{kbd}</span>}
-                    </div>
-                    <div className="qa-tile-sub">{cmd.subtitle}</div>
-                  </button>
-                );
-              })}
+          {/* Search & Category Filter */}
+          <div className="qa-filter-bar">
+            <input
+              className="qa-input"
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索动作（如：撑满、压低、画中画、倍速）…"
+              style={{ width: 200, flex: "1 1 160px" }}
+              value={searchQuery}
+            />
+            <div className="qa-filter-pills">
+              {(
+                [
+                  ["recommended", "推荐常用"],
+                  ["all", `全部 (${allActionCards.length})`],
+                  ["visual", "画面"],
+                  ["audio", "音频"],
+                  ["timeline", "时间线"],
+                  ["macros", "组合宏/预设"],
+                ] as const
+              ).map(([fid, flabel]) => (
+                <button
+                  className={`qa-pill-btn ${filter === fid && !searchQuery.trim() ? "is-active" : ""}`}
+                  key={fid}
+                  onClick={() => {
+                    setFilter(fid);
+                    setSearchQuery("");
+                  }}
+                  type="button"
+                >
+                  {flabel}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Quick Clip Color Strip */}
+          {/* Action Cards Grid */}
+          {visibleCards.length === 0 ? (
+            <div className="qa-pal-empty">
+              没有匹配「{searchQuery}」的动作，清空搜索试试。
+            </div>
+          ) : (
+            <div className="qa-action-grid">
+              {visibleCards.map((card) => {
+                const bound = state.config.shortcuts[card.uid];
+                const status = shortcutStatuses[card.uid];
+                const isRec = recordingTarget === card.uid;
+
+                return (
+                  <div
+                    className={`qa-action-card ${card.applicable ? "" : "is-dim"}`}
+                    key={card.uid}
+                    onClick={() => void runWithGuard(card)}
+                  >
+                    <span
+                      className="qa-tile-accent"
+                      style={{ backgroundColor: card.accent }}
+                    />
+                    <div className="qa-tile-top">
+                      <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                        <span className="qa-tile-title">{card.title}</span>
+                        {card.badge && (
+                          <span className="qa-pal-badge is-macro">{card.badge}</span>
+                        )}
+                      </div>
+                      {card.kind === "command" && (
+                        <button
+                          aria-label={card.favorite ? "取消收藏" : "收藏到推荐"}
+                          className={`qa-pal-star ${card.favorite ? "is-fav" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleFavorite(card.uid);
+                          }}
+                          title={card.favorite ? "从推荐移除" : "加入推荐常用"}
+                          type="button"
+                        >
+                          {card.favorite ? "★" : "☆"}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="qa-tile-sub">{card.subtitle}</div>
+
+                    <div className="qa-action-foot">
+                      {isRec ? (
+                        <span
+                          className="qa-recorder is-active"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          按下组合键…（Esc取消 / 退格清除）
+                        </span>
+                      ) : (
+                        <div
+                          style={{ display: "flex", alignItems: "center", gap: 4 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {bound ? (
+                            <>
+                              <button
+                                className="qa-btn is-sm"
+                                onClick={() => setRecordingTarget(card.uid)}
+                                title="点击修改快捷键"
+                                type="button"
+                              >
+                                <span className="qa-kbd" style={{ border: 0, padding: 0, height: "auto", background: "transparent" }}>
+                                  {formatShortcutSpec(bound)}
+                                </span>
+                              </button>
+                              {status && !status.ok && (
+                                <span className="qa-pal-badge is-warn" title={status.error}>
+                                  冲突
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <button
+                              className="qa-btn is-sm"
+                              onClick={() => setRecordingTarget(card.uid)}
+                              title="为该动作录制全局快捷键"
+                              type="button"
+                            >
+                              + 绑键
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        {!card.applicable && card.disabledReason && (
+                          <span className="qa-pal-badge is-warn">{card.disabledReason}</span>
+                        )}
+                        <button
+                          className={`qa-btn is-sm ${card.applicable ? "is-primary" : ""}`}
+                          disabled={busy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void runWithGuard(card);
+                          }}
+                          type="button"
+                        >
+                          运行
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Compact Quick Clip Color & Playhead Marker Strip */}
           <div className="qa-section">
             <div className="qa-section-head">
               <span className="qa-section-title">一键色标 & 播放头打标</span>
@@ -641,9 +867,17 @@ export function QuickActionsWorkspacePanel({
               {CLIP_COLORS.map((c) => (
                 <button
                   className="qa-btn is-sm"
-                  disabled={busy || selectionCtx.totalSelected === 0}
+                  disabled={busy}
                   key={c}
-                  onClick={() => void runCmd("set-clip-color", { clipColor: c })}
+                  onClick={() =>
+                    void runCmd(
+                      "set-clip-color",
+                      { clipColor: c },
+                      `设为${CLIP_COLOR_META[c].label}色标`,
+                      "需选中片段",
+                      selectionCtx.totalSelected > 0,
+                    )
+                  }
                   type="button"
                 >
                   <span
@@ -659,603 +893,530 @@ export function QuickActionsWorkspacePanel({
               ))}
               <button
                 className="qa-btn is-sm"
-                disabled={busy || selectionCtx.totalSelected === 0}
-                onClick={() => void runCmd("set-clip-color", { clipColor: "clear" })}
+                disabled={busy}
+                onClick={() =>
+                  void runCmd(
+                    "set-clip-color",
+                    { clipColor: "clear" },
+                    "清除色标",
+                    "需选中片段",
+                    selectionCtx.totalSelected > 0,
+                  )
+                }
                 type="button"
               >
                 清除色标
               </button>
             </div>
           </div>
-
-          {/* Before / After Split Wipe Comparison */}
-          {onCaptureFrame ? (
-            <div className="qa-section">
-              <div className="qa-section-head">
-                <span className="qa-section-title">前后对比 (Before / After)</span>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button
-                    className="qa-btn is-sm"
-                    disabled={captureBusy}
-                    onClick={() => void captureSlot("before")}
-                    type="button"
-                  >
-                    {beforeSnap ? `更新改前 (${beforeSnap.frame}f)` : "定格改前画面"}
-                  </button>
-                  <button
-                    className="qa-btn is-sm is-primary"
-                    disabled={captureBusy}
-                    onClick={() => void captureSlot("after")}
-                    type="button"
-                  >
-                    {afterSnap ? `更新改后 (${afterSnap.frame}f)` : "捕获当前画面"}
-                  </button>
-                  {(beforeSnap || afterSnap) ? (
-                    <button
-                      className="qa-btn is-sm"
-                      onClick={() => {
-                        setBeforeSnap(null);
-                        setAfterSnap(null);
-                      }}
-                      type="button"
-                    >
-                      清空
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              {beforeSnap && afterSnap ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div className="qa-compare-box">
-                    <img alt="After" className="qa-compare-img" src={afterSnap.src} />
-                    <img
-                      alt="Before"
-                      className="qa-compare-img"
-                      src={beforeSnap.src}
-                      style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}
-                    />
-                    <div className="qa-compare-divider" style={{ left: `${wipePct}%` }} />
-                    <span className="qa-compare-tag" style={{ left: 8 }}>改前 ({beforeSnap.frame}f)</span>
-                    <span className="qa-compare-tag" style={{ right: 8 }}>改后 ({afterSnap.frame}f)</span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11 }}>
-                    <span style={{ color: "var(--text-tertiary)" }}>分割滑杆</span>
-                    <input
-                      max={100}
-                      min={0}
-                      onChange={(e) => setWipePct(Number(e.target.value))}
-                      style={{ flex: 1 }}
-                      type="range"
-                      value={wipePct}
-                    />
-                    <span style={{ fontVariantNumeric: "tabular-nums", width: 34 }}>{wipePct}%</span>
-                  </div>
-                </div>
-              ) : (
-                <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
-                  操作前点「定格改前画面」，执行构图/变换/调色命令后点「捕获当前画面」，即可用滑杆直观对比前后差异。
-                </div>
-              )}
-            </div>
-          ) : null}
-
-          {/* Full Atomic Command Catalog (with star toggle) */}
-          <div className="qa-section">
-            <div className="qa-section-head">
-              <span className="qa-section-title">
-                全部原子命令 ({ATOMIC_COMMANDS.length}) — 点击 ★ 加入 Deck
-              </span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              {ATOMIC_COMMANDS.map((cmd) => {
-                const uid = `cmd:${cmd.id}`;
-                const isFav = favSet.has(cmd.id) || favSet.has(uid);
-                const req = checkRequirement(cmd.requirement, selectionCtx);
-                const kbd = formatShortcutSpec(state.config.shortcuts[uid]);
-                return (
-                  <div className="qa-key-row" key={cmd.id}>
-                    <div style={{ minWidth: 0, flex: "1 1 auto" }}>
-                      <div style={{ fontWeight: 600, fontSize: 12 }}>
-                        {cmd.title}{" "}
-                        {cmd.inlineHint && (
-                          <span
-                            style={{
-                              fontWeight: 400,
-                              fontSize: 10.5,
-                              color: "var(--text-tertiary)",
-                            }}
-                          >
-                            ({cmd.inlineHint})
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
-                        {cmd.subtitle}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      {kbd && <span className="qa-kbd">{kbd}</span>}
-                      <button
-                        className="qa-btn is-sm"
-                        onClick={() => void toggleFavorite(uid)}
-                        title={isFav ? "从 Deck 移除" : "收藏到 Deck"}
-                        type="button"
-                      >
-                        {isFav ? "★ 已收藏" : "☆ 收藏"}
-                      </button>
-                      <button
-                        className="qa-btn is-sm is-primary"
-                        disabled={busy || !req.ok}
-                        onClick={() => void runCmd(cmd.id, cmd.defaultParams)}
-                        type="button"
-                      >
-                        运行
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
         </div>
       )}
 
-      {/* TAB 2: MACROS & PRESETS */}
-      {tab === "macros" && (
-        <div className={wide ? "qa-two-col" : "qa-stack-col"}>
-          <div className="qa-list-pane">
+      {/* TAB 2: MACROS, STYLE PRESETS & SETTINGS */}
+      {tab === "studio" && (
+        <div className="qa-scroll">
+          {/* Style Presets + Toolbar Pins + Import/Export */}
+          <div className="qa-section">
             <div className="qa-section-head">
-              <span className="qa-section-title">用户宏 ({state.macros.length})</span>
-              <div style={{ display: "flex", gap: 4 }}>
-                <button className="qa-btn is-sm is-primary" onClick={createNewMacro} type="button">
-                  + 新建
-                </button>
+              <span className="qa-section-title">
+                样式预设（吸取片段外观与音量，跨工程复用）
+              </span>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  className="qa-input"
+                  onChange={(e) => setPresetNameInput(e.target.value)}
+                  placeholder="预设名称（可选）…"
+                  style={{ width: 140 }}
+                  value={presetNameInput}
+                />
                 <button
-                  className="qa-btn is-sm"
-                  onClick={() =>
-                    void onResetDefaultMacros().then(() =>
-                      setToast({ ok: true, message: "已恢复默认 5 个工作流宏" }),
-                    )
-                  }
+                  className="qa-btn is-sm is-primary"
+                  disabled={busy}
+                  onClick={() => void handleCapturePreset()}
                   type="button"
                 >
-                  恢复预设
+                  ✦ 吸取当前片段样式
                 </button>
               </div>
             </div>
-            {state.macros.map((m) => (
-              <div
-                className={`qa-macro-item ${selectedMacroId === m.id ? "is-active" : ""}`}
-                key={m.id}
-                onClick={() => setSelectedMacroId(m.id)}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 99,
-                      backgroundColor: m.color,
-                    }}
-                  />
-                  <strong style={{ fontSize: 12 }}>{m.name}</strong>
-                  {m.alias && (
-                    <span className="qa-pal-badge">{m.alias}</span>
-                  )}
-                </div>
-                <span style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
-                  {m.steps.length} 步 · {m.description}
-                </span>
-              </div>
-            ))}
-
-            <div className="qa-section-head" style={{ marginTop: 8 }}>
-              <span className="qa-section-title">
-                属性预设 ({state.presets.length})
-              </span>
-            </div>
             {state.presets.length === 0 ? (
-              <div style={{ fontSize: 11, color: "var(--text-tertiary)", padding: "6px 2px" }}>
-                在时间线选中片段后点右上角「✦ 吸取属性预设」，即可把位置/缩放/旋转/裁剪/音量存成一键复用预设。
+              <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
+                还没有样式预设：在时间线选中一个片段后点「✦ 吸取当前片段样式」，以后可一键把位置/缩放/裁剪/音量套用到其他片段。
               </div>
             ) : (
-              state.presets.map((preset) => (
-                <div className="qa-macro-item" key={preset.id}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
-                    <strong style={{ fontSize: 11.5 }}>{preset.name}</strong>
-                    <button
-                      className="qa-btn is-sm is-danger"
-                      onClick={() => void onDeletePreset(preset.id)}
-                      type="button"
-                    >
-                      删
-                    </button>
-                  </div>
-                  <div style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
-                    来自 {preset.sourceItemName}
-                  </div>
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 2 }}>
-                    <button
-                      className="qa-btn is-sm is-primary"
-                      disabled={busy || selectionCtx.totalSelected === 0}
-                      onClick={() =>
-                        void onApplyPreset(preset.id, "all").then(showResult)
-                      }
-                      type="button"
-                    >
-                      套用全部
-                    </button>
-                    {preset.visual && (
-                      <button
-                        className="qa-btn is-sm"
-                        disabled={busy || selectionCtx.visualCount === 0}
-                        onClick={() =>
-                          void onApplyPreset(preset.id, "visual").then(showResult)
-                        }
-                        type="button"
-                      >
-                        仅画面
-                      </button>
-                    )}
-                    {preset.audio && (
-                      <button
-                        className="qa-btn is-sm"
-                        disabled={busy || selectionCtx.audioCount === 0}
-                        onClick={() =>
-                          void onApplyPreset(preset.id, "audio").then(showResult)
-                        }
-                        type="button"
-                      >
-                        仅音频
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
+              <div className="qa-action-grid">
+                {state.presets.map((preset) => {
+                  const uid = `preset:${preset.id}`;
+                  const bound = state.config.shortcuts[uid];
+                  const isRec = recordingTarget === uid;
+                  return (
+                    <div className="qa-macro-item" key={preset.id}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "center" }}>
+                        <strong style={{ fontSize: 12 }}>{preset.name}</strong>
+                        <div style={{ display: "flex", gap: 4 }}>
+                          {isRec ? (
+                            <span className="qa-recorder is-active">按键…</span>
+                          ) : (
+                            <button
+                              className="qa-btn is-sm"
+                              onClick={() => setRecordingTarget(uid)}
+                              type="button"
+                            >
+                              {bound ? formatShortcutSpec(bound) : "+ 绑键"}
+                            </button>
+                          )}
+                          <button
+                            className="qa-btn is-sm is-danger"
+                            onClick={() => void onDeletePreset(preset.id)}
+                            type="button"
+                          >
+                            删
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
+                        来自 {preset.sourceItemName}
+                      </div>
+                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                        <button
+                          className="qa-btn is-sm is-primary"
+                          disabled={busy}
+                          onClick={() => {
+                            if (selectionCtx.totalSelected === 0) {
+                              setToast({ ok: false, message: "请先在时间线选中目标片段" });
+                              return;
+                            }
+                            void onApplyPreset(preset.id, "all").then(showResult);
+                          }}
+                          type="button"
+                        >
+                          套用全部
+                        </button>
+                        {preset.visual && (
+                          <button
+                            className="qa-btn is-sm"
+                            disabled={busy}
+                            onClick={() => {
+                              if (selectionCtx.visualCount === 0) {
+                                setToast({ ok: false, message: "请先选中视频或图片片段" });
+                                return;
+                              }
+                              void onApplyPreset(preset.id, "visual").then(showResult);
+                            }}
+                            type="button"
+                          >
+                            仅画面
+                          </button>
+                        )}
+                        {preset.audio && (
+                          <button
+                            className="qa-btn is-sm"
+                            disabled={busy}
+                            onClick={() => {
+                              if (selectionCtx.audioCount === 0) {
+                                setToast({ ok: false, message: "请先选中含音频的片段" });
+                                return;
+                              }
+                              void onApplyPreset(preset.id, "audio").then(showResult);
+                            }}
+                            type="button"
+                          >
+                            仅音频
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
 
-          {/* Macro Pipeline Editor */}
-          <div className="qa-editor-pane">
-            {!draftMacro ? (
-              <div className="qa-pal-empty">在左侧选择一个宏，或点击「+ 新建」。</div>
-            ) : (
-              <>
-                <div className="qa-section-head">
-                  <span className="qa-section-title">宏编排器（多步原子执行）</span>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button
-                      className="qa-btn is-sm"
-                      disabled={busy}
-                      onClick={async () => {
-                        const saved = await saveDraftMacro();
-                        if (saved) await runMacro(saved.id);
-                      }}
-                      type="button"
-                    >
-                      ▶ 测试运行
-                    </button>
-                    <button
-                      className="qa-btn is-sm is-primary"
-                      onClick={() => void saveDraftMacro()}
-                      type="button"
-                    >
-                      保存宏
-                    </button>
-                    <button
-                      className="qa-btn is-sm is-danger"
-                      onClick={() =>
-                        void onDeleteMacro(draftMacro.id).then(() =>
-                          setToast({ ok: true, message: "已删除宏" }),
-                        )
-                      }
-                      type="button"
-                    >
-                      删除
-                    </button>
-                  </div>
-                </div>
-
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 8 }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                    <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                      宏名称
-                    </span>
-                    <input
-                      className="qa-input"
-                      onChange={(e) =>
-                        setDraftMacro({ ...draftMacro, name: e.target.value })
-                      }
-                      value={draftMacro.name}
-                    />
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                    <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                      快速别名 (命令台)
-                    </span>
-                    <input
-                      className="qa-input"
-                      onChange={(e) =>
-                        setDraftMacro({ ...draftMacro, alias: e.target.value })
-                      }
-                      placeholder="如 pip"
-                      value={draftMacro.alias}
-                    />
-                  </label>
-                </div>
-
-                <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                  <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                    说明
-                  </span>
-                  <input
-                    className="qa-input"
-                    onChange={(e) =>
-                      setDraftMacro({ ...draftMacro, description: e.target.value })
+          {/* Multi-step Macro Studio */}
+          <div className={wide ? "qa-two-col" : "qa-stack-col"} style={{ minHeight: 360 }}>
+            <div className="qa-list-pane">
+              <div className="qa-section-head">
+                <span className="qa-section-title">多步组合宏 ({state.macros.length})</span>
+                <div style={{ display: "flex", gap: 4 }}>
+                  <button className="qa-btn is-sm is-primary" onClick={createNewMacro} type="button">
+                    + 新建
+                  </button>
+                  <button
+                    className="qa-btn is-sm"
+                    onClick={() =>
+                      void onResetDefaultMacros().then(() =>
+                        setToast({ ok: true, message: "已恢复默认 5 个工作流宏" }),
+                      )
                     }
-                    value={draftMacro.description}
-                  />
-                </label>
-
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 8,
-                  }}
-                >
-                  <div className="qa-color-dots">
-                    {ACCENT_CHOICES.map((c) => (
-                      <button
-                        className={`qa-color-dot ${draftMacro.color === c ? "is-active" : ""}`}
-                        key={c}
-                        onClick={() => setDraftMacro({ ...draftMacro, color: c })}
-                        style={{ backgroundColor: c }}
-                        type="button"
-                      />
-                    ))}
-                  </div>
-                  <div style={{ display: "flex", gap: 10, fontSize: 11 }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <input
-                        checked={draftMacro.pinnedToDeck}
-                        onChange={(e) =>
-                          setDraftMacro({
-                            ...draftMacro,
-                            pinnedToDeck: e.target.checked,
-                          })
-                        }
-                        type="checkbox"
-                      />
-                      显示在 Deck
-                    </label>
-                    <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <input
-                        checked={draftMacro.pinnedToContextMenu}
-                        onChange={(e) =>
-                          setDraftMacro({
-                            ...draftMacro,
-                            pinnedToContextMenu: e.target.checked,
-                          })
-                        }
-                        type="checkbox"
-                      />
-                      显示在右键菜单
-                    </label>
-                  </div>
-                </div>
-
-                <div className="qa-section-head" style={{ marginTop: 4 }}>
-                  <span className="qa-section-title">
-                    执行步骤 ({draftMacro.steps.length})
-                  </span>
-                  <button className="qa-btn is-sm" onClick={addStep} type="button">
-                    + 添加步骤
+                    type="button"
+                  >
+                    恢复预设
                   </button>
                 </div>
+              </div>
+              {state.macros.map((m) => (
+                <div
+                  className={`qa-macro-item ${selectedMacroId === m.id ? "is-active" : ""}`}
+                  key={m.id}
+                  onClick={() => setSelectedMacroId(m.id)}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 99,
+                        backgroundColor: m.color,
+                      }}
+                    />
+                    <strong style={{ fontSize: 12 }}>{m.name}</strong>
+                    {m.alias && <span className="qa-pal-badge">{m.alias}</span>}
+                  </div>
+                  <span style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
+                    {m.steps.length} 步 · {m.description}
+                  </span>
+                </div>
+              ))}
+            </div>
 
-                {draftMacro.steps.map((step, sIdx) => {
-                  const def = ATOMIC_COMMAND_MAP[step.commandId];
-                  const params: CommandParams = {
-                    ...(def?.defaultParams ?? {}),
-                    ...(step.params ?? {}),
-                  };
-                  return (
-                    <div className="qa-step-card" key={step.id}>
-                      <div className="qa-step-head">
-                        <span className="qa-num" style={{ fontWeight: 700 }}>
-                          #{sIdx + 1}
-                        </span>
-                        <select
-                          className="qa-select"
-                          onChange={(e) => {
-                            const nextId = e.target.value as AtomicCommandId;
-                            const nextDef = ATOMIC_COMMAND_MAP[nextId];
-                            updateStep(sIdx, {
-                              commandId: nextId,
-                              params: nextDef?.defaultParams
-                                ? { ...nextDef.defaultParams }
-                                : undefined,
-                            });
-                          }}
-                          style={{ flex: "1 1 200px" }}
-                          value={step.commandId}
-                        >
-                          {HOST_STEP_COMMANDS.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.title}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          className="qa-btn is-sm"
-                          disabled={sIdx === 0}
-                          onClick={() => moveStep(sIdx, -1)}
-                          type="button"
-                        >
-                          ↑
-                        </button>
-                        <button
-                          className="qa-btn is-sm"
-                          disabled={sIdx === draftMacro.steps.length - 1}
-                          onClick={() => moveStep(sIdx, 1)}
-                          type="button"
-                        >
-                          ↓
-                        </button>
-                        <button
-                          className="qa-btn is-sm is-danger"
-                          disabled={draftMacro.steps.length <= 1}
-                          onClick={() => removeStep(sIdx)}
-                          type="button"
-                        >
-                          ×
-                        </button>
-                      </div>
+            <div className="qa-editor-pane">
+              {!draftMacro ? (
+                <div className="qa-pal-empty">在左侧选择一个宏，或点击「+ 新建」。</div>
+              ) : (
+                <>
+                  <div className="qa-section-head">
+                    <span className="qa-section-title">宏编排器（单次 ⌘Z 完整撤销）</span>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        className="qa-btn is-sm"
+                        disabled={busy}
+                        onClick={async () => {
+                          const saved = await saveDraftMacro();
+                          if (saved) showResult(await onExecuteMacro(saved.id));
+                        }}
+                        type="button"
+                      >
+                        ▶ 测试运行
+                      </button>
+                      <button
+                        className="qa-btn is-sm is-primary"
+                        onClick={() => void saveDraftMacro()}
+                        type="button"
+                      >
+                        保存宏
+                      </button>
+                      <button
+                        className="qa-btn is-sm is-danger"
+                        onClick={() =>
+                          void onDeleteMacro(draftMacro.id).then(() =>
+                            setToast({ ok: true, message: "已删除宏" }),
+                          )
+                        }
+                        type="button"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
 
-                      {def?.paramFields && (
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                          {def.paramFields.map((field) => {
-                            const val = (params as Record<string, unknown>)[field.key];
-                            if (field.kind === "number") {
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 8 }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
+                        宏名称
+                      </span>
+                      <input
+                        className="qa-input"
+                        onChange={(e) =>
+                          setDraftMacro({ ...draftMacro, name: e.target.value })
+                        }
+                        value={draftMacro.name}
+                      />
+                    </label>
+                    <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
+                        快速别名
+                      </span>
+                      <input
+                        className="qa-input"
+                        onChange={(e) =>
+                          setDraftMacro({ ...draftMacro, alias: e.target.value })
+                        }
+                        placeholder="如 pip"
+                        value={draftMacro.alias}
+                      />
+                    </label>
+                  </div>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
+                      说明
+                    </span>
+                    <input
+                      className="qa-input"
+                      onChange={(e) =>
+                        setDraftMacro({ ...draftMacro, description: e.target.value })
+                      }
+                      value={draftMacro.description}
+                    />
+                  </label>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <div className="qa-color-dots">
+                      {ACCENT_CHOICES.map((c) => (
+                        <button
+                          className={`qa-color-dot ${draftMacro.color === c ? "is-active" : ""}`}
+                          key={c}
+                          onClick={() => setDraftMacro({ ...draftMacro, color: c })}
+                          style={{ backgroundColor: c }}
+                          type="button"
+                        />
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 10, fontSize: 11 }}>
+                      <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <input
+                          checked={draftMacro.pinnedToDeck}
+                          onChange={(e) =>
+                            setDraftMacro({
+                              ...draftMacro,
+                              pinnedToDeck: e.target.checked,
+                            })
+                          }
+                          type="checkbox"
+                        />
+                        推荐到常用
+                      </label>
+                      <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <input
+                          checked={draftMacro.pinnedToContextMenu}
+                          onChange={(e) =>
+                            setDraftMacro({
+                              ...draftMacro,
+                              pinnedToContextMenu: e.target.checked,
+                            })
+                          }
+                          type="checkbox"
+                        />
+                        显示在右键菜单
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="qa-section-head" style={{ marginTop: 4 }}>
+                    <span className="qa-section-title">
+                      执行步骤 ({draftMacro.steps.length})
+                    </span>
+                    <button className="qa-btn is-sm" onClick={addStep} type="button">
+                      + 添加步骤
+                    </button>
+                  </div>
+
+                  {draftMacro.steps.map((step, sIdx) => {
+                    const def = ATOMIC_COMMAND_MAP[step.commandId];
+                    const params: CommandParams = {
+                      ...(def?.defaultParams ?? {}),
+                      ...(step.params ?? {}),
+                    };
+                    return (
+                      <div className="qa-step-card" key={step.id}>
+                        <div className="qa-step-head">
+                          <span className="qa-num" style={{ fontWeight: 700 }}>
+                            #{sIdx + 1}
+                          </span>
+                          <select
+                            className="qa-select"
+                            onChange={(e) => {
+                              const nextId = e.target.value as AtomicCommandId;
+                              const nextDef = ATOMIC_COMMAND_MAP[nextId];
+                              updateStep(sIdx, {
+                                commandId: nextId,
+                                params: nextDef?.defaultParams
+                                  ? { ...nextDef.defaultParams }
+                                  : undefined,
+                              });
+                            }}
+                            style={{ flex: "1 1 200px" }}
+                            value={step.commandId}
+                          >
+                            {HOST_STEP_COMMANDS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.title}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            className="qa-btn is-sm"
+                            disabled={sIdx === 0}
+                            onClick={() => moveStep(sIdx, -1)}
+                            type="button"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            className="qa-btn is-sm"
+                            disabled={sIdx === draftMacro.steps.length - 1}
+                            onClick={() => moveStep(sIdx, 1)}
+                            type="button"
+                          >
+                            ↓
+                          </button>
+                          <button
+                            className="qa-btn is-sm is-danger"
+                            disabled={draftMacro.steps.length <= 1}
+                            onClick={() => removeStep(sIdx)}
+                            type="button"
+                          >
+                            ×
+                          </button>
+                        </div>
+
+                        {def?.paramFields && (
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                            {def.paramFields.map((field) => {
+                              const val = (params as Record<string, unknown>)[field.key];
+                              if (field.kind === "number") {
+                                return (
+                                  <label className="qa-pal-param-field" key={field.key}>
+                                    <span>{field.label}</span>
+                                    <input
+                                      className="qa-pal-param-input"
+                                      max={field.max}
+                                      min={field.min}
+                                      onChange={(e) =>
+                                        updateStep(sIdx, {
+                                          params: {
+                                            ...params,
+                                            [field.key]: Number(e.target.value),
+                                          },
+                                        })
+                                      }
+                                      step={field.step}
+                                      type="number"
+                                      value={Number(val ?? field.defaultValue)}
+                                    />
+                                    {field.unit && <span>{field.unit}</span>}
+                                  </label>
+                                );
+                              }
+                              if (field.kind === "corner") {
+                                return (
+                                  <label className="qa-pal-param-field" key={field.key}>
+                                    <span>{field.label}</span>
+                                    <select
+                                      className="qa-select"
+                                      onChange={(e) =>
+                                        updateStep(sIdx, {
+                                          params: {
+                                            ...params,
+                                            corner: e.target.value as CommandParams["corner"],
+                                          },
+                                        })
+                                      }
+                                      value={String(val ?? field.defaultValue)}
+                                    >
+                                      <option value="top-left">左上角</option>
+                                      <option value="top-right">右上角</option>
+                                      <option value="bottom-left">左下角</option>
+                                      <option value="bottom-right">右下角</option>
+                                    </select>
+                                  </label>
+                                );
+                              }
+                              if (field.kind === "clipColor") {
+                                return (
+                                  <div className="qa-pal-param-field" key={field.key}>
+                                    <span>{field.label}</span>
+                                    <div className="qa-color-dots">
+                                      {CLIP_COLORS.map((c) => (
+                                        <button
+                                          className={`qa-color-dot ${val === c ? "is-active" : ""}`}
+                                          key={c}
+                                          onClick={() =>
+                                            updateStep(sIdx, {
+                                              params: { ...params, clipColor: c },
+                                            })
+                                          }
+                                          style={{ backgroundColor: CLIP_COLOR_META[c].hex }}
+                                          title={CLIP_COLOR_META[c].label}
+                                          type="button"
+                                        />
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              }
+                              if (field.kind === "markerColor") {
+                                return (
+                                  <div className="qa-pal-param-field" key={field.key}>
+                                    <span>{field.label}</span>
+                                    <div className="qa-color-dots">
+                                      {MARKER_COLORS.map((c) => (
+                                        <button
+                                          className={`qa-color-dot ${val === c ? "is-active" : ""}`}
+                                          key={c}
+                                          onClick={() =>
+                                            updateStep(sIdx, {
+                                              params: { ...params, markerColor: c },
+                                            })
+                                          }
+                                          style={{ backgroundColor: MARKER_COLOR_META[c].hex }}
+                                          title={MARKER_COLOR_META[c].label}
+                                          type="button"
+                                        />
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              }
                               return (
                                 <label className="qa-pal-param-field" key={field.key}>
                                   <span>{field.label}</span>
                                   <input
-                                    className="qa-pal-param-input"
-                                    max={field.max}
-                                    min={field.min}
+                                    className="qa-input"
                                     onChange={(e) =>
                                       updateStep(sIdx, {
-                                        params: {
-                                          ...params,
-                                          [field.key]: Number(e.target.value),
-                                        },
-                                      })
-                                    }
-                                    step={field.step}
-                                    type="number"
-                                    value={Number(val ?? field.defaultValue)}
-                                  />
-                                  {field.unit && <span>{field.unit}</span>}
-                                </label>
-                              );
-                            }
-                            if (field.kind === "corner") {
-                              return (
-                                <label className="qa-pal-param-field" key={field.key}>
-                                  <span>{field.label}</span>
-                                  <select
-                                    className="qa-select"
-                                    onChange={(e) =>
-                                      updateStep(sIdx, {
-                                        params: {
-                                          ...params,
-                                          corner: e.target.value as CommandParams["corner"],
-                                        },
+                                        params: { ...params, [field.key]: e.target.value },
                                       })
                                     }
                                     value={String(val ?? field.defaultValue)}
-                                  >
-                                    <option value="top-left">左上角</option>
-                                    <option value="top-right">右上角</option>
-                                    <option value="bottom-left">左下角</option>
-                                    <option value="bottom-right">右下角</option>
-                                  </select>
+                                  />
                                 </label>
                               );
-                            }
-                            if (field.kind === "clipColor") {
-                              return (
-                                <div className="qa-pal-param-field" key={field.key}>
-                                  <span>{field.label}</span>
-                                  <div className="qa-color-dots">
-                                    {CLIP_COLORS.map((c) => (
-                                      <button
-                                        className={`qa-color-dot ${val === c ? "is-active" : ""}`}
-                                        key={c}
-                                        onClick={() =>
-                                          updateStep(sIdx, {
-                                            params: { ...params, clipColor: c },
-                                          })
-                                        }
-                                        style={{ backgroundColor: CLIP_COLOR_META[c].hex }}
-                                        title={CLIP_COLOR_META[c].label}
-                                        type="button"
-                                      />
-                                    ))}
-                                  </div>
-                                </div>
-                              );
-                            }
-                            if (field.kind === "markerColor") {
-                              return (
-                                <div className="qa-pal-param-field" key={field.key}>
-                                  <span>{field.label}</span>
-                                  <div className="qa-color-dots">
-                                    {MARKER_COLORS.map((c) => (
-                                      <button
-                                        className={`qa-color-dot ${val === c ? "is-active" : ""}`}
-                                        key={c}
-                                        onClick={() =>
-                                          updateStep(sIdx, {
-                                            params: { ...params, markerColor: c },
-                                          })
-                                        }
-                                        style={{ backgroundColor: MARKER_COLOR_META[c].hex }}
-                                        type="button"
-                                      />
-                                    ))}
-                                  </div>
-                                </div>
-                              );
-                            }
-                            return (
-                              <label className="qa-pal-param-field" key={field.key}>
-                                <span>{field.label}</span>
-                                <input
-                                  className="qa-input"
-                                  onChange={(e) =>
-                                    updateStep(sIdx, {
-                                      params: { ...params, [field.key]: e.target.value },
-                                    })
-                                  }
-                                  value={String(val ?? field.defaultValue)}
-                                />
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: KEYBINDINGS & TOOLBAR PINS */}
-      {tab === "keys" && (
-        <div className="qa-scroll">
-          <div className="qa-section">
-            <div className="qa-section-head">
-              <span className="qa-section-title">全局命令台唤起快捷键 & 原生设置联动</span>
-              {paletteLauncherKeys && (
-                <span className="qa-kbd">{paletteLauncherKeys}</span>
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
               )}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-              主命令台默认绑定 <strong>⌥ Space</strong>（与部分桌面输入法冲突时可在 ChatCut 原生快捷键设置 <code>⌘⌥K</code> 中搜索「快捷命令台」改键）。你在下方给任何宏、预设或命令录制的快捷键都会实时注册到 ChatCut 原生快捷键系统中，并支持与宿主预设冲突检测。
-            </div>
           </div>
 
+          {/* Timeline Toolbar Pins & Backup */}
           <div className="qa-section">
             <div className="qa-section-head">
-              <span className="qa-section-title">时间线工具栏固定动作（最多 2 个）</span>
+              <span className="qa-section-title">时间线工具栏固定按钮（最多 2 个） & 配置备份</span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button className="qa-btn is-sm" onClick={() => void openExportModal()} type="button">
+                  导出配置
+                </button>
+                <button
+                  className="qa-btn is-sm"
+                  onClick={() => setBundleModal({ mode: "import", text: "" })}
+                  type="button"
+                >
+                  导入配置
+                </button>
+              </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {[0, 1].map((slotIdx) => {
@@ -1269,21 +1430,21 @@ export function QuickActionsWorkspacePanel({
                     value={current}
                   >
                     <option value="">槽位 #{slotIdx + 1}：空（不显示）</option>
-                    <optgroup label="用户宏">
+                    <optgroup label="多步组合宏">
                       {state.macros.map((m) => (
                         <option key={m.id} value={`macro::${m.id}`}>
                           宏：{m.name}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="属性预设">
+                    <optgroup label="样式预设">
                       {state.presets.map((p) => (
                         <option key={p.id} value={`preset::${p.id}`}>
                           预设：{p.name}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="原子命令">
+                    <optgroup label="单个动作">
                       {ATOMIC_COMMANDS.map((c) => (
                         <option key={c.id} value={`command::${c.id}`}>
                           {c.title}
@@ -1294,112 +1455,6 @@ export function QuickActionsWorkspacePanel({
                 );
               })}
             </div>
-          </div>
-
-          <div className="qa-section">
-            <div className="qa-section-head">
-              <span className="qa-section-title">宏 / 预设 / 命令快捷键录制</span>
-              <input
-                className="qa-input"
-                onChange={(e) => setKeyFilter(e.target.value)}
-                placeholder="筛选命令或宏…"
-                style={{ width: 180 }}
-                value={keyFilter}
-              />
-            </div>
-
-            {bindableRows.map((row) => {
-              const bound = state.config.shortcuts[row.uid];
-              const status = shortcutStatuses[row.uid];
-              const isRec = recordingUid === row.uid;
-              return (
-                <div className="qa-key-row" key={row.uid}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: 99,
-                        backgroundColor: row.accent,
-                      }}
-                    />
-                    <span className="qa-pal-badge">{row.kindLabel}</span>
-                    <span style={{ fontWeight: 500, fontSize: 12 }}>{row.title}</span>
-                    {status && !status.ok && (
-                      <span
-                        className="qa-pal-badge is-warn"
-                        title={status.error}
-                      >
-                        冲突未生效
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    {isRec ? (
-                      <input
-                        autoFocus
-                        className="qa-recorder"
-                        onBlur={() => setRecordingUid(null)}
-                        onKeyDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (e.key === "Escape") {
-                            setRecordingUid(null);
-                            return;
-                          }
-                          if (
-                            ["Meta", "Control", "Alt", "Shift"].includes(e.key)
-                          ) {
-                            return;
-                          }
-                          if (!isSupportedShortcutCode(e.code)) {
-                            setToast({
-                              ok: false,
-                              message: `不支持绑定按键 ${e.code}，请使用字母/数字/F键/方向键/符号键`,
-                            });
-                            return;
-                          }
-                          const mods: ShortcutMod[] = [];
-                          if (e.ctrlKey) mods.push("control");
-                          if (e.altKey) mods.push("alt");
-                          if (e.shiftKey) mods.push("shift");
-                          if (e.metaKey) mods.push("meta");
-                          void updateShortcut(row.uid, {
-                            code: e.code,
-                            modifiers: mods,
-                          });
-                        }}
-                        placeholder="请按下组合键（Esc 取消）…"
-                        readOnly
-                        value=""
-                      />
-                    ) : (
-                      <>
-                        {bound && (
-                          <span className="qa-kbd">{formatShortcutSpec(bound)}</span>
-                        )}
-                        <button
-                          className="qa-btn is-sm"
-                          onClick={() => setRecordingUid(row.uid)}
-                          type="button"
-                        >
-                          {bound ? "改键" : "录制快捷键"}
-                        </button>
-                        {bound && (
-                          <button
-                            className="qa-btn is-sm is-danger"
-                            onClick={() => void updateShortcut(row.uid, null)}
-                            type="button"
-                          >
-                            清除
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
           </div>
         </div>
       )}
@@ -1419,8 +1474,8 @@ export function QuickActionsWorkspacePanel({
             <div className="qa-section-head">
               <strong style={{ fontSize: 13 }}>
                 {bundleModal.mode === "export"
-                  ? "导出全部宏、属性预设与快捷键配置"
-                  : "导入宏、属性预设与快捷键配置"}
+                  ? "导出全部宏、样式预设与快捷键配置"
+                  : "导入宏、样式预设与快捷键配置"}
               </strong>
               <button
                 className="qa-btn is-sm"

@@ -508,7 +508,7 @@ export function CommandPaletteModal({
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            placeholder="输入命令名 / 拼音首字母 / 别名 + 参数（如：duck -18 · pip · scale 115 · marker 高光）"
+            placeholder="搜索剪辑动作（如：撑满、压低 -18、画中画、倍速 1.5、对齐播放头）…"
             ref={inputRef}
             value={query}
           />
@@ -557,6 +557,35 @@ export function CommandPaletteModal({
             </button>
           ))}
         </div>
+
+        {query.trim() === "" && group === "all" && (
+          <div className="qa-scope-pills">
+            <span className="qa-pal-param-label">试试输入：</span>
+            {(
+              [
+                ["撑满画布", "撑满"],
+                ["压低背景音", "duck -12"],
+                ["画中画", "画中画"],
+                ["1.5 倍速", "speed 1.5"],
+                ["对齐播放头", "起点对齐"],
+                ["播放头打标", "marker 重点"],
+              ] as const
+            ).map(([label, q]) => (
+              <button
+                className="qa-btn is-sm"
+                key={label}
+                onClick={() => {
+                  setQuery(q);
+                  setSelectedIndex(0);
+                  inputRef.current?.focus();
+                }}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {selectionCtx.totalSelected > 0 ? (
           <div className="qa-scope-pills">
@@ -624,8 +653,26 @@ export function CommandPaletteModal({
                     entry.applicable ? "" : "is-disabled"
                   }`}
                   key={entry.uid}
-                  onClick={() => void runEntry(entry, false)}
-                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => {
+                    if (!entry.applicable) {
+                      setSelectedIndex(idx);
+                      setFeedback({
+                        ok: false,
+                        message: `请先在下方时间线点选片段（${entry.disabledReason ?? "不满足条件"}），再执行「${title}」`,
+                      });
+                      return;
+                    }
+                    if (
+                      entry.kind === "command" &&
+                      entry.def.paramFields &&
+                      !isSelected
+                    ) {
+                      setSelectedIndex(idx);
+                      setFeedback(null);
+                      return;
+                    }
+                    void runEntry(entry, false);
+                  }}
                   ref={(el) => {
                     rowRefs.current[idx] = el;
                   }}
@@ -693,10 +740,28 @@ export function CommandPaletteModal({
                   <button
                     className="qa-btn is-sm"
                     key={chip.label}
+                    disabled={busy}
                     onClick={() => {
                       updateOverride(activeEntry.def.id, chip.params);
+                      if (!activeEntry.applicable) {
+                        setFeedback({
+                          ok: false,
+                          message: `请先在下方时间线点选片段（${activeEntry.disabledReason ?? "不满足条件"}），已记住该参数`,
+                        });
+                        return;
+                      }
+                      void runEntry(
+                        {
+                          ...activeEntry,
+                          resolvedParams: {
+                            ...activeEntry.resolvedParams,
+                            ...chip.params,
+                          },
+                        },
+                        false,
+                      );
                     }}
-                    title="一键填入预设参数（并记住上次用量）"
+                    title="点选参数并立即执行"
                     type="button"
                   >
                     {chip.label}

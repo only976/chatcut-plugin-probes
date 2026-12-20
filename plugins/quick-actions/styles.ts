@@ -745,41 +745,98 @@ export const QUICK_ACTIONS_CSS = `
   font-size: 11px;
   flex-wrap: wrap;
 }
-.qa-compare-box {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 220px;
-  background: #0b0e14;
-  border: 1px solid var(--divider);
+.qa-guide-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
   border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.qa-guide-banner.is-warn {
+  border-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  background: color-mix(in oklab, var(--primary) 10%, var(--surface-raised));
+  color: var(--text-primary);
+}
+.qa-filter-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.qa-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.qa-pill-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--divider);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 100ms ease;
+}
+.qa-pill-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--divider-strong);
+}
+.qa-pill-btn.is-active {
+  background: color-mix(in oklab, var(--primary) 16%, var(--surface-overlay));
+  border-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.qa-action-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: 7px;
+}
+.qa-action-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 9px 10px 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--divider);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
   overflow: hidden;
-  user-select: none;
+  cursor: pointer;
+  transition: border-color 100ms ease, background-color 100ms ease;
 }
-.qa-compare-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+.qa-action-card:hover {
+  border-color: var(--divider-strong);
 }
-.qa-compare-divider {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: #38bdf8;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
-  pointer-events: none;
+.qa-action-card.is-dim {
+  opacity: 0.72;
 }
-.qa-compare-tag {
-  position: absolute;
-  top: 6px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.78);
-  color: #fff;
-  font-size: 10px;
-  pointer-events: none;
+.qa-action-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.qa-recorder.is-active {
+  border-style: solid;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 22%, transparent);
 }
 `;
