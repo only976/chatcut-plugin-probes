@@ -553,18 +553,42 @@ export const UNIVERSAL_VERTICAL_ID = "universal-vertical";
 
 export function getAdjustedPlatformProfile(
   profile: PlatformProfile,
-  options: { expandedCaption?: boolean; commerceCart?: boolean },
+  options: { expandedCaption?: boolean; commerceCart?: boolean; adMode?: boolean },
 ): PlatformProfile {
   if (profile.id === NO_OCCLUSION_ID || profile.ratio > 1) {
     return profile;
   }
   const expandedCaption = Boolean(options.expandedCaption);
   const commerceCart = Boolean(options.commerceCart);
-  if (!expandedCaption && !commerceCart) return profile;
+  const adMode = Boolean(options.adMode);
+  if (!expandedCaption && !commerceCart && !adMode) return profile;
 
   const extraZones: PlatformProfile["zones"][number][] = [...profile.zones];
   const extraUi: PlatformProfile["uiElements"][number][] = [...profile.uiElements];
+  let safeTop = profile.safeZone.y;
   let safeBottom = profile.safeZone.y + profile.safeZone.h;
+
+  if (adMode) {
+    safeTop = Math.max(safeTop, 0.14);
+    safeBottom = Math.min(safeBottom, 0.62);
+    extraZones.push({
+      id: "ad-cta",
+      label: "信息流广告转化条 / 推广标签",
+      description: "付费信息流广告顶部推广标识与底部「了解详情 / 立即下载」转化条叠加遮挡。",
+      severity: "blocking",
+      rect: { x: 0.03, y: 0.62, w: 0.78, h: 0.18 },
+    });
+    extraUi.push({
+      id: "ui-ad-cta",
+      kind: "pill",
+      x: 0.42,
+      y: 0.71,
+      w: 0.74,
+      h: 0.075,
+      label: "📢 了解详情 · 广告转化按钮",
+      zoneId: "ad-cta",
+    });
+  }
 
   if (commerceCart) {
     safeBottom = Math.min(safeBottom, 0.66);
@@ -612,7 +636,8 @@ export function getAdjustedPlatformProfile(
     ...profile,
     safeZone: {
       ...profile.safeZone,
-      h: Math.max(0.15, Number((safeBottom - profile.safeZone.y).toFixed(4))),
+      y: safeTop,
+      h: Math.max(0.15, Number((safeBottom - safeTop).toFixed(4))),
     },
     zones: extraZones,
     uiElements: extraUi,

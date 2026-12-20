@@ -1,4 +1,9 @@
-# composition-guides（平台安全区参考台 v0.3.0）
+# composition-guides（平台安全区参考台 v0.4.0）
+
+- **0.4.0 对标 Safe Zones / Filmit Studio 体验补齐**：
+  - **「推广/广告位」模式（`adMode`）**：在竖屏/3:4 平台一键模拟付费信息流广告的顶部推广标识与底部 CTA 转化条（`ad-cta` 阻挡区，安全区收紧至 14%–62%）。
+  - **「一键移入安全区 (N)」& 单条「移入」**：基于 `nudgeItemsIntoSafeZone` 将所有非全屏越界字幕/文字/MG/SVG 图层夹紧到当前平台安全区矩形内（支持单次 `⌘Z` 撤销），无需再手动逐个拖坐标或等 AI 改。
+  - **Host 存储串行锁 + 并发重试**：`loadPrefs`/`savePrefs` 增加 `withStorageLock` 队列锁，`nudgeItemsIntoSafeZone` 增加 4 次 `project-conflict` 重试。
 
 - **0.3.0 博采众长升级（多平台同屏对比 / 通用交集 / 动态遮挡 / 信息流封面预览）**：
   - **通用竖屏交集预设（`UNIVERSAL_VERTICAL_ID`）**：取抖音、小红书、微信视频号、Instagram Reels 四个竖屏平台的安全区最大交集，面板顶部一键切换，实现一稿多发不遮挡。

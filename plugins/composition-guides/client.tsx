@@ -40,6 +40,7 @@ type Prefs = {
   opacity: number;
   expandedCaption: boolean;
   commerceCart: boolean;
+  adMode: boolean;
 };
 
 type RiskWarning = {
@@ -552,6 +553,7 @@ export function apply(ctx: PluginClientContext) {
     opacity: 0.88,
     expandedCaption: false,
     commerceCart: false,
+    adMode: false,
   };
   const subscribePrefs = (fn: () => void) => {
     listeners.add(fn);
@@ -1130,6 +1132,7 @@ export function apply(ctx: PluginClientContext) {
     const profile = getAdjustedPlatformProfile(baseProfile, {
       expandedCaption: state.expandedCaption,
       commerceCart: state.commerceCart,
+      adMode: state.adMode,
     });
     const warnings = useMemo(
       () => computeWarnings(snap, profile),
@@ -1742,6 +1745,7 @@ export function apply(ctx: PluginClientContext) {
     const profile = getAdjustedPlatformProfile(baseProfile, {
       expandedCaption: state.expandedCaption,
       commerceCart: state.commerceCart,
+      adMode: state.adMode,
     });
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile);
@@ -1749,6 +1753,50 @@ export function apply(ctx: PluginClientContext) {
       () => computeWarnings(snap, profile),
       [snap, profile],
     );
+    const safeCompRect = mapViewportRectToComp(
+      profile.safeZone,
+      layout,
+      compW,
+      compH,
+    );
+    const nudgeableIds = useMemo(
+      () => [...new Set(warnings.map((w) => w.itemId).filter(Boolean))],
+      [warnings],
+    );
+    const [nudging, setNudging] = useState(false);
+    const [nudgeNote, setNudgeNote] = useState<string | null>(null);
+
+    async function handleNudgeToSafeZone(targetIds: string[]) {
+      if (nudging || !timeline || !safeCompRect || targetIds.length === 0) return;
+      setNudging(true);
+      setError(null);
+      setNudgeNote(null);
+      try {
+        const res = await remote.compositionGuides.nudgeItemsIntoSafeZone({
+          timelineId: timeline.id,
+          itemIds: targetIds,
+          safeRect: {
+            x: safeCompRect.x / compW,
+            y: safeCompRect.y / compH,
+            w: safeCompRect.w / compW,
+            h: safeCompRect.h / compH,
+          },
+        });
+        if (!res.ok) {
+          setError(`移入安全区失败：${res.error.message}`);
+        } else {
+          setNudgeNote(
+            res.value.updated > 0
+              ? `已将 ${res.value.updated} 个越界图层移入安全区（支持 ⌘Z 撤销）`
+              : "当前越界图层为全屏层或已在安全边界内",
+          );
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setNudging(false);
+      }
+    }
     const fullCanvasCount = useMemo(
       () => collectKeyItems(snap).filter((item) => item.fullCanvas).length,
       [snap],
@@ -2100,6 +2148,7 @@ export function apply(ctx: PluginClientContext) {
                 const p = getAdjustedPlatformProfile(rawP, {
                   expandedCaption: state.expandedCaption,
                   commerceCart: state.commerceCart,
+                  adMode: state.adMode,
                 });
                 const pWarnings = computeWarnings(snap, p);
                 const selected = state.platform === pid;
@@ -2293,49 +2342,79 @@ export function apply(ctx: PluginClientContext) {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium">{t("碰撞检查")}</span>
-                <span
-                  className={
-                    warnings.length > 0
-                      ? "text-destructive inline-flex items-center gap-1 text-[11px] font-medium tabular-nums"
-                      : "text-success inline-flex items-center gap-1 text-[11px] font-medium"
-                  }
-                >
+                <div className="flex items-center gap-1.5">
+                  {nudgeableIds.length > 0 && safeCompRect && profile.id !== NO_OCCLUSION_ID && (
+                    <button
+                      className="border-divider bg-background hover:bg-surface-elevated rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                      disabled={nudging}
+                      onClick={() => void handleNudgeToSafeZone(nudgeableIds)}
+                      title="将所有非全屏越界字幕/图层一键夹紧到平台安全区内（支持 ⌘Z 撤销）"
+                      type="button"
+                    >
+                      {nudging ? "调整中…" : `一键移入安全区 (${nudgeableIds.length})`}
+                    </button>
+                  )}
                   <span
-                    className="inline-block h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: "currentColor" }}
-                  />
-                  {warnings.length > 0
-                    ? `${warnings.length} ${t("处遮挡")}`
-                    : t("无碰撞短")}
-                </span>
+                    className={
+                      warnings.length > 0
+                        ? "text-destructive inline-flex items-center gap-1 text-[11px] font-medium tabular-nums"
+                        : "text-success inline-flex items-center gap-1 text-[11px] font-medium"
+                    }
+                  >
+                    <span
+                      className="inline-block h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: "currentColor" }}
+                    />
+                    {warnings.length > 0
+                      ? `${warnings.length} ${t("处遮挡")}`
+                      : t("无碰撞短")}
+                  </span>
+                </div>
               </div>
+              {nudgeNote && (
+                <div className="text-success text-[10.5px]">{nudgeNote}</div>
+              )}
               {warnings.length > 0 ? (
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
                   {warnings.slice(0, 12).map((warning, idx) => (
-                    <button
-                      className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors"
+                    <div
+                      className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors"
                       key={`${warning.itemId}-${warning.zoneId}-${idx}`}
-                      onClick={() => void playbackForFrame(warning.frame)}
-                      type="button"
                     >
-                      <span className="truncate">
-                        {warning.itemLabel}{" "}
-                        <span
-                          className={
-                            warning.severity === "blocking"
-                              ? "text-destructive"
-                              : "text-amber-500"
-                          }
-                        >
-                          {warning.kind === "safe-zone"
-                            ? "超出安全区"
-                            : `与「${warning.zoneLabel}」重叠`}
+                      <button
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                        onClick={() => void playbackForFrame(warning.frame)}
+                        type="button"
+                      >
+                        <span className="truncate">
+                          {warning.itemLabel}{" "}
+                          <span
+                            className={
+                              warning.severity === "blocking"
+                                ? "text-destructive"
+                                : "text-amber-500"
+                            }
+                          >
+                            {warning.kind === "safe-zone"
+                              ? "超出安全区"
+                              : `与「${warning.zoneLabel}」重叠`}
+                          </span>
                         </span>
-                      </span>
-                      <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
-                        {formatTime(warning.frame, fps)}
-                      </span>
-                    </button>
+                        <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
+                          {formatTime(warning.frame, fps)}
+                        </span>
+                      </button>
+                      {safeCompRect && profile.id !== NO_OCCLUSION_ID && (
+                        <button
+                          className="border-divider text-text-secondary hover:text-text-primary shrink-0 rounded border px-1.5 py-0.5 text-[10px]"
+                          disabled={nudging}
+                          onClick={() => void handleNudgeToSafeZone([warning.itemId])}
+                          type="button"
+                        >
+                          移入
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -2441,6 +2520,22 @@ export function apply(ctx: PluginClientContext) {
                         type="checkbox"
                       />
                       电商挂车
+                    </label>
+                    <label
+                      className="flex cursor-pointer items-center gap-1.5"
+                      title="模拟付费信息流广告顶部推广标识与底部 CTA 转化按钮遮挡"
+                    >
+                      <input
+                        checked={state.adMode}
+                        onChange={(event) =>
+                          void update({
+                            ...state,
+                            adMode: event.target.checked,
+                          })
+                        }
+                        type="checkbox"
+                      />
+                      推广/广告位
                     </label>
                   </>
                 ) : null}

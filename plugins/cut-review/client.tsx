@@ -412,6 +412,13 @@ export function apply(ctx: PluginClientContext) {
     const [rangeInFrame, setRangeInFrame] = useState<number | null>(null);
     const [rangeOutFrame, setRangeOutFrame] = useState<number | null>(null);
     const [autoResumePlay, setAutoResumePlay] = useState(true);
+    const [autoAdvanceResolved, setAutoAdvanceResolved] = useState<boolean>(() => {
+      try {
+        return localStorage.getItem("chatcut.cr.auto-advance.v1") !== "0";
+      } catch {
+        return true;
+      }
+    });
     const wasPlayingOnFocusRef = useRef(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editText, setEditText] = useState("");
@@ -583,6 +590,48 @@ export function apply(ctx: PluginClientContext) {
             items[items.length - 1])
           : (items.find((n) => n.frame > playFrame) ?? items[0]);
       if (target) selectItem(target);
+    }
+
+    function jumpNextOpen(excludeMarkerId?: string): boolean {
+      const openList = items
+        .filter((item) => !item.resolved && item.markerId !== excludeMarkerId)
+        .sort((a, b) => a.frame - b.frame);
+      if (openList.length === 0) return false;
+      const anchorFrame = (() => {
+        if (excludeMarkerId) {
+          const prev = items.find((i) => i.markerId === excludeMarkerId);
+          if (prev) return prev.frame;
+        }
+        const selected = items.find((i) => i.markerId === cut.selectedId);
+        return selected ? selected.frame : playFrame;
+      })();
+      const next =
+        openList.find((item) => item.frame > anchorFrame) ?? openList[0]!;
+      selectItem(next, true);
+      return true;
+    }
+
+    async function handleClearResolved() {
+      if (busy || counts.resolved === 0) return;
+      if (
+        !window.confirm(
+          `确认清理当前时间线上的 ${counts.resolved} 条已处理审阅批注？（待处理批注与其他标记不受影响）`,
+        )
+      ) {
+        return;
+      }
+      setBusy("clear-resolved");
+      setError(null);
+      setStatus(null);
+      try {
+        const res = await remote.cutReview.clearResolved({ timelineId });
+        if (!res.ok) setError(res.error.message);
+        else setStatus(`已清理 ${res.value.deleted} 条已处理批注`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(null);
+      }
     }
 
     // Keyboard shortcuts: ↑/↓ jump between comments, N focuses composer.
@@ -910,7 +959,14 @@ export function apply(ctx: PluginClientContext) {
           resolved: !item.resolved,
         });
         if (!res.ok) setError(res.error.message);
-        else setStatus(t("状态已更新"));
+        else {
+          if (!item.resolved && autoAdvanceResolved) {
+            const jumped = jumpNextOpen(item.markerId);
+            setStatus(jumped ? "已处理并跳转到下一条待处理" : "已处理全部待处理批注");
+          } else {
+            setStatus(t("状态已更新"));
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -1072,6 +1128,16 @@ export function apply(ctx: PluginClientContext) {
           <span className="cr-count is-done">
             {t("已处理")} {counts.resolved}/{counts.all}
           </span>
+          {counts.open > 0 && (
+            <button
+              className="cr-btn"
+              onClick={() => jumpNextOpen()}
+              title="按时间顺序跳转到下一条待处理批注"
+              type="button"
+            >
+              下一条待处理
+            </button>
+          )}
           <button
             className={`cr-btn ${importOpen ? "is-active" : ""}`}
             onClick={() => {
@@ -1457,6 +1523,33 @@ export function apply(ctx: PluginClientContext) {
               </option>
             ))}
           </select>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap", fontSize: 10.5, color: "var(--text-secondary)" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+            <input
+              checked={autoAdvanceResolved}
+              onChange={(event) => {
+                const next = event.target.checked;
+                setAutoAdvanceResolved(next);
+                try {
+                  localStorage.setItem("chatcut.cr.auto-advance.v1", next ? "1" : "0");
+                } catch {}
+              }}
+              type="checkbox"
+            />
+            处理后跳下一条
+          </label>
+          {counts.resolved > 0 && (
+            <button
+              className="cr-btn"
+              disabled={busy !== null}
+              onClick={() => void handleClearResolved()}
+              style={{ fontSize: 10.5, padding: "2px 7px" }}
+              type="button"
+            >
+              清理已处理 ({counts.resolved})
+            </button>
+          )}
         </div>
       </div>
     );

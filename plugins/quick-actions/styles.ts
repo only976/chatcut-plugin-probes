@@ -940,4 +940,42 @@ export const QUICK_ACTIONS_CSS = `
   border-color: color-mix(in oklab, #ef4444 55%, var(--divider-strong));
   color: #f87171;
 }
+.qa-compact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 6px;
+}
+.qa-compact-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 36px;
+  padding: 0 9px 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  text-align: left;
+  transition: border-color 100ms ease, transform 80ms ease;
+}
+.qa-compact-btn:hover {
+  border-color: var(--divider-strong);
+  transform: translateY(-1px);
+}
+.qa-compact-btn.is-dim {
+  opacity: 0.62;
+}
+.qa-compact-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 `;

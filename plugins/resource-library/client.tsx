@@ -760,7 +760,49 @@ export function apply(ctx: PluginClientContext) {
     const [audioPreviewKey, setAudioPreviewKey] = useState<string | null>(null);
     const [audioPlaying, setAudioPlaying] = useState(false);
     const [audioProgress, setAudioProgress] = useState(0);
+    const [audioDuration, setAudioDuration] = useState(0);
+    const [audioMeta, setAudioMeta] = useState<{
+      key: string;
+      title: string;
+      provider: string;
+      item: AssetView;
+    } | null>(null);
+    const [audioVolume, setAudioVolume] = useState<number>(() => {
+      try {
+        const raw = Number(localStorage.getItem("chatcut.rl.audition-vol.v1"));
+        return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.6;
+      } catch {
+        return 0.6;
+      }
+    });
+    const [syncTimelineAudio, setSyncTimelineAudio] = useState<boolean>(() => {
+      try {
+        return localStorage.getItem("chatcut.rl.audition-sync.v1") !== "0";
+      } catch {
+        return true;
+      }
+    });
+    const syncTimelineAudioRef = useRef(syncTimelineAudio);
+    syncTimelineAudioRef.current = syncTimelineAudio;
     const audioElRef = useRef<HTMLAudioElement | null>(null);
+
+    useEffect(() => {
+      if (audioElRef.current) {
+        audioElRef.current.volume = audioVolume;
+      }
+      try {
+        localStorage.setItem("chatcut.rl.audition-vol.v1", String(audioVolume));
+      } catch {}
+    }, [audioVolume]);
+
+    useEffect(() => {
+      try {
+        localStorage.setItem(
+          "chatcut.rl.audition-sync.v1",
+          syncTimelineAudio ? "1" : "0",
+        );
+      } catch {}
+    }, [syncTimelineAudio]);
     const [insertingKey, setInsertingKey] = useState<string | null>(null);
     const [recentSearches, setRecentSearches] = useState<string[]>(() => {
       try {
@@ -1075,6 +1117,33 @@ export function apply(ctx: PluginClientContext) {
       };
     }, []);
 
+    function safeTimelinePlay() {
+      if (!syncTimelineAudioRef.current || !playback?.editor) return;
+      try {
+        void Promise.resolve(playback.editor.play()).catch(() => {});
+      } catch {}
+    }
+
+    function safeTimelinePause() {
+      if (!syncTimelineAudioRef.current || !playback?.editor) return;
+      try {
+        void Promise.resolve(playback.editor.pause()).catch(() => {});
+      } catch {}
+    }
+
+    function closeAudioAuditionBar() {
+      const el = audioElRef.current;
+      if (el) {
+        el.pause();
+        el.currentTime = 0;
+      }
+      setAudioPlaying(false);
+      setAudioProgress(0);
+      setAudioPreviewKey(null);
+      setAudioMeta(null);
+      safeTimelinePause();
+    }
+
     function toggleAudioPreview(item: AssetView) {
       const key = `${item.provider}:${item.id}`;
       const src = item.previewUrl || item.variants[0]?.url || "";
@@ -1085,14 +1154,22 @@ export function apply(ctx: PluginClientContext) {
       if (!audioElRef.current) {
         const audio = new Audio();
         audio.preload = "none";
+        audio.volume = audioVolume;
+        audio.addEventListener("loadedmetadata", () => {
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            setAudioDuration(audio.duration);
+          }
+        });
         audio.addEventListener("timeupdate", () => {
           if (audio.duration > 0 && Number.isFinite(audio.duration)) {
+            setAudioDuration(audio.duration);
             setAudioProgress(Math.min(1, Math.max(0, audio.currentTime / audio.duration)));
           }
         });
         audio.addEventListener("ended", () => {
           setAudioPlaying(false);
           setAudioProgress(0);
+          safeTimelinePause();
         });
         audio.addEventListener("error", () => {
           setAudioPlaying(false);
@@ -1101,9 +1178,11 @@ export function apply(ctx: PluginClientContext) {
         audioElRef.current = audio;
       }
       const audio = audioElRef.current;
+      audio.volume = audioVolume;
       if (audioPreviewKey === key && !audio.paused) {
         audio.pause();
         setAudioPlaying(false);
+        safeTimelinePause();
         return;
       }
       if (audioPreviewKey !== key) {
@@ -1112,9 +1191,19 @@ export function apply(ctx: PluginClientContext) {
         audio.currentTime = 0;
         setAudioPreviewKey(key);
         setAudioProgress(0);
+        setAudioDuration(item.durationMs > 0 ? item.durationMs / 1000 : 0);
       }
+      setAudioMeta({
+        key,
+        title: item.title,
+        provider: item.provider,
+        item,
+      });
       void audio.play().then(
-        () => setAudioPlaying(true),
+        () => {
+          setAudioPlaying(true);
+          safeTimelinePlay();
+        },
         () => {
           setAudioPlaying(false);
           setToast("浏览器阻止了音频自动播放或链接不可用");
@@ -3880,6 +3969,83 @@ export function apply(ctx: PluginClientContext) {
             </div>
           </div>
         )}
+
+        {audioMeta ? (
+          <div className="border-divider bg-surface-overlay sticky bottom-0 z-30 flex flex-wrap items-center gap-2 border-t px-3 py-2 text-[11px] shadow-md">
+            <button
+              className="border-divider bg-background hover:bg-surface-elevated flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px]"
+              onClick={() => toggleAudioPreview(audioMeta.item)}
+              title={audioPlaying ? "暂停试听" : "继续试听"}
+              type="button"
+            >
+              {audioPlaying ? "❚❚" : "▶"}
+            </button>
+            <div className="min-w-0 max-w-[140px] flex-1">
+              <div className="truncate font-medium">{audioMeta.title}</div>
+              <div className="text-text-tertiary truncate text-[9.5px]">
+                {audioMeta.provider}
+                {audioDuration > 0
+                  ? ` · ${Math.floor(audioProgress * audioDuration)}s / ${Math.round(audioDuration)}s`
+                  : ""}
+              </div>
+            </div>
+            <div
+              className="bg-surface-elevated relative h-1.5 min-w-[72px] flex-1 cursor-pointer overflow-hidden rounded-full"
+              onClick={(e) => {
+                const el = audioElRef.current;
+                if (!el || !el.duration || !Number.isFinite(el.duration)) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                el.currentTime = ratio * el.duration;
+                setAudioProgress(ratio);
+              }}
+              title="点击跳转试听进度"
+            >
+              <div
+                className="bg-primary h-full transition-[width] duration-100"
+                style={{ width: `${Math.round(audioProgress * 100)}%` }}
+              />
+            </div>
+            <label className="text-text-tertiary flex shrink-0 items-center gap-1 text-[10px]" title="试听音量">
+              <span>音</span>
+              <input
+                max={100}
+                min={0}
+                onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
+                style={{ width: 48 }}
+                type="range"
+                value={Math.round(audioVolume * 100)}
+              />
+            </label>
+            <label
+              className="text-text-secondary flex shrink-0 cursor-pointer items-center gap-1 text-[10px]"
+              title="开启后试听音频时同步播放/暂停主时间线（Artlist 同款对画面试听）"
+            >
+              <input
+                checked={syncTimelineAudio}
+                onChange={(e) => setSyncTimelineAudio(e.target.checked)}
+                type="checkbox"
+              />
+              同步时间线
+            </label>
+            <Button
+              disabled={insertingKey === audioMeta.key}
+              onClick={() => void insertItemToPlayhead(audioMeta.item)}
+              size="compact"
+              variant="default"
+            >
+              {insertingKey === audioMeta.key ? "插入中…" : "⬇ 插到播放头"}
+            </Button>
+            <button
+              aria-label="关闭试听条"
+              className="text-text-tertiary hover:text-text-primary rounded px-1 py-0.5 text-xs"
+              onClick={closeAudioAuditionBar}
+              type="button"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
 
         {toast ? (
           <div

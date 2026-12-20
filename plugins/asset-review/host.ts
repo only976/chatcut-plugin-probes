@@ -403,6 +403,33 @@ export class AssetReviewService extends TypertRemoteService {
       return { markerId: input.markerId };
     });
   }
+
+  @Remote async clearResolved(input: {
+    assetId: string;
+  }): Promise<{ deleted: number }> {
+    const assetId = String(input.assetId ?? "").trim();
+    if (!assetId) throw new Error("缺少素材 ID");
+    return this.mutate((draft) => {
+      let deleted = 0;
+      const timelines = Object.values(draft.timelines ?? {}) as {
+        id: string;
+        markers?: ReviewMarkerLike[];
+      }[];
+      for (const timeline of timelines) {
+        const markers = cloneJson(timeline.markers ?? []);
+        const kept = markers.filter((marker) => {
+          const parsed = readAssetReviewMarker(marker);
+          return !(parsed && parsed.assetId === assetId && parsed.resolved === true);
+        });
+        const diff = markers.length - kept.length;
+        if (diff > 0) {
+          timeline.markers = kept;
+          deleted += diff;
+        }
+      }
+      return { deleted };
+    });
+  }
 }
 
 export function apply(ctx: PluginHostContext): void {

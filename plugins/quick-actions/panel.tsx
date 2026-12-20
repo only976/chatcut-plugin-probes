@@ -150,6 +150,22 @@ export function QuickActionsWorkspacePanel({
   const [tab, setTab] = useState<PanelTab>("quick");
   const [filter, setFilter] = useState<QuickFilter>("recommended");
   const [searchQuery, setSearchQuery] = useState("");
+  const [compactMode, setCompactMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("chatcut.quick-actions.compact-mode.v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleCompactMode = () => {
+    setCompactMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("chatcut.quick-actions.compact-mode.v1", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
   const [toast, setToast] = useState<{ ok: boolean; message: string } | null>(
     null,
   );
@@ -1031,12 +1047,48 @@ export function QuickActionsWorkspacePanel({
                 </button>
               ))}
             </div>
+            <button
+              className={`qa-btn is-sm ${compactMode ? "is-primary" : ""}`}
+              onClick={toggleCompactMode}
+              title="切换 KBar 风格紧凑一键触发按钮墙 / 完整编键视图"
+              type="button"
+            >
+              {compactMode ? "编键模式" : "紧凑模式"}
+            </button>
           </div>
 
           {/* Action Cards Grid */}
           {visibleCards.length === 0 ? (
             <div className="qa-pal-empty">
               没有匹配「{searchQuery}」的动作，清空搜索试试。
+            </div>
+          ) : compactMode ? (
+            <div className="qa-compact-grid">
+              {visibleCards.map((card) => {
+                const bound = state.config.shortcuts[card.uid];
+                return (
+                  <button
+                    className={`qa-compact-btn ${card.applicable ? "" : "is-dim"}`}
+                    key={card.uid}
+                    onClick={() => void runWithGuard(card)}
+                    title={
+                      card.applicable
+                        ? `${card.title}：${card.subtitle}`
+                        : `${card.title}（${card.disabledReason ?? "需先选片段"}）`
+                    }
+                    type="button"
+                  >
+                    <span
+                      className="qa-tile-accent"
+                      style={{ backgroundColor: card.accent }}
+                    />
+                    <span className="qa-compact-title">{card.title}</span>
+                    {bound ? (
+                      <span className="qa-kbd">{formatShortcutSpec(bound)}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <div className="qa-action-grid">

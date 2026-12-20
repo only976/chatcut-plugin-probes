@@ -616,6 +616,13 @@ export function apply(ctx: PluginClientContext) {
     const [rangeInFrame, setRangeInFrame] = useState<number | null>(null);
     const [rangeOutFrame, setRangeOutFrame] = useState<number | null>(null);
     const [autoResumePlay, setAutoResumePlay] = useState(true);
+    const [autoAdvanceResolved, setAutoAdvanceResolved] = useState<boolean>(() => {
+      try {
+        return localStorage.getItem("chatcut.ar.auto-advance.v1") !== "0";
+      } catch {
+        return true;
+      }
+    });
     const wasPlayingOnFocusRef = useRef(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editText, setEditText] = useState("");
@@ -973,6 +980,54 @@ export function apply(ctx: PluginClientContext) {
       selectNote(target);
     }
 
+    function jumpNextOpen(excludeMarkerId?: string): boolean {
+      const openList = [...frameNotes, ...displayItems.filter((i) => i.general)]
+        .filter((item) => !item.resolved && item.markerId !== excludeMarkerId);
+      if (openList.length === 0) return false;
+      const openFrames = openList
+        .filter((i) => !i.general)
+        .sort((a, b) => a.sourceFrame - b.sourceFrame);
+      if (openFrames.length > 0) {
+        const anchorFrame = (() => {
+          if (excludeMarkerId) {
+            const prev = displayItems.find((i) => i.markerId === excludeMarkerId);
+            if (prev && !prev.general) return prev.sourceFrame;
+          }
+          const sel = displayItems.find((i) => i.markerId === selectedNoteId);
+          return sel && !sel.general ? sel.sourceFrame : previewFrame;
+        })();
+        const next =
+          openFrames.find((i) => i.sourceFrame > anchorFrame) ?? openFrames[0]!;
+        selectNote(next, true);
+        return true;
+      }
+      selectNote(openList[0]!, false);
+      return true;
+    }
+
+    async function handleClearResolved() {
+      if (busy || !activeAssetId || counts.resolved === 0) return;
+      if (
+        !window.confirm(
+          `确认清理当前素材的 ${counts.resolved} 条已处理审阅意见？（待处理意见与其他标记不受影响）`,
+        )
+      ) {
+        return;
+      }
+      setBusy("clear-resolved");
+      setError(null);
+      setStatus(null);
+      try {
+        const res = await remote.assetReview.clearResolved({ assetId: activeAssetId });
+        if (!res.ok) setError(res.error.message);
+        else setStatus(`已清理 ${res.value.deleted} 条已处理意见`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(null);
+      }
+    }
+
     // Keyboard shortcuts: Space / ← → / ↑ ↓ / N.
     const liveRef = useRef({
       previewFrame: 0,
@@ -1244,7 +1299,14 @@ export function apply(ctx: PluginClientContext) {
           resolved: !item.resolved,
         });
         if (!res.ok) setError(res.error.message);
-        else setStatus(t("状态已更新"));
+        else {
+          if (!item.resolved && autoAdvanceResolved) {
+            const jumped = jumpNextOpen(item.markerId);
+            setStatus(jumped ? "已处理并跳转到下一条待处理" : "已处理全部待处理意见");
+          } else {
+            setStatus(t("状态已更新"));
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -2281,6 +2343,33 @@ export function apply(ctx: PluginClientContext) {
               placeholder={t("搜索")}
               value={search}
             />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap", fontSize: 10.5, color: "var(--text-secondary)" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                <input
+                  checked={autoAdvanceResolved}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setAutoAdvanceResolved(next);
+                    try {
+                      localStorage.setItem("chatcut.ar.auto-advance.v1", next ? "1" : "0");
+                    } catch {}
+                  }}
+                  type="checkbox"
+                />
+                处理后跳下一条
+              </label>
+              {counts.resolved > 0 && (
+                <button
+                  className="ar-btn"
+                  disabled={busy !== null}
+                  onClick={() => void handleClearResolved()}
+                  style={{ fontSize: 10.5, padding: "2px 7px" }}
+                  type="button"
+                >
+                  清理已处理 ({counts.resolved})
+                </button>
+              )}
+            </div>
           </div>
           <div className="ar-comments-list">
             {visibleItems.length === 0 ? (
@@ -2459,6 +2548,16 @@ export function apply(ctx: PluginClientContext) {
             <span className="ar-count is-done">
               ● {t("已处理")} {counts.resolved}
             </span>
+            {counts.open > 0 && (
+              <button
+                className="ar-btn"
+                onClick={() => jumpNextOpen()}
+                title="跳转到下一条待处理的素材意见"
+                type="button"
+              >
+                下一条待处理
+              </button>
+            )}
             <button
               className={`ar-btn ${importOpen ? "is-active" : ""}`}
               disabled={!activeAssetId}

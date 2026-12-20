@@ -468,6 +468,22 @@ export class CutReviewService extends TypertRemoteService {
       return { markerId: input.markerId };
     });
   }
+
+  @Remote async clearResolved(input: {
+    timelineId: string;
+  }): Promise<{ deleted: number }> {
+    return this.mutate((draft) => {
+      const timeline = timelineOf(draft, input.timelineId);
+      const markers = cloneJson(timeline.markers ?? []);
+      const kept = markers.filter((marker) => {
+        const parsed = readCutReviewMarker(marker);
+        return !(parsed && parsed.resolved === true);
+      });
+      const deleted = markers.length - kept.length;
+      if (deleted > 0) timeline.markers = kept;
+      return { deleted };
+    });
+  }
 }
 
 export function apply(ctx: PluginHostContext): void {

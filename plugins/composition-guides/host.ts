@@ -24,6 +24,7 @@ const prefsSchema = z.object({
   opacity: z.number().min(0.1).max(1),
   expandedCaption: z.boolean().optional().default(false),
   commerceCart: z.boolean().optional().default(false),
+  adMode: z.boolean().optional().default(false),
 });
 
 // Permissive stored schema keeps older records (from the 4-aspect version)
@@ -41,6 +42,7 @@ const storedPrefsSchema = z.object({
   opacity: z.number().min(0.1).max(1).optional(),
   expandedCaption: z.boolean().optional(),
   commerceCart: z.boolean().optional(),
+  adMode: z.boolean().optional(),
 });
 const stateSchema = z.object({ prefs: storedPrefsSchema });
 const spec = defineDomain({
@@ -60,6 +62,7 @@ type Prefs = {
   opacity: number;
   expandedCaption: boolean;
   commerceCart: boolean;
+  adMode: boolean;
 };
 
 const DEFAULT_PREFS: Prefs = {
@@ -73,6 +76,7 @@ const DEFAULT_PREFS: Prefs = {
   opacity: 0.88,
   expandedCaption: false,
   commerceCart: false,
+  adMode: false,
 };
 
 function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Prefs {
@@ -99,6 +103,7 @@ function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Pre
     opacity: raw.opacity ?? DEFAULT_PREFS.opacity,
     expandedCaption: raw.expandedCaption ?? false,
     commerceCart: raw.commerceCart ?? false,
+    adMode: raw.adMode ?? false,
   };
 }
 
@@ -107,6 +112,7 @@ export class CompositionGuidesService extends TypertRemoteService {
   private readonly host: Context;
   private readonly project: NonNullable<PluginHostContext["project"]>;
   private readonly capture: PluginHostContext["capture"];
+  private storageTail: Promise<void> = Promise.resolve();
 
   constructor(host: Context) {
     super(host, "compositionGuides");
@@ -117,6 +123,15 @@ export class CompositionGuidesService extends TypertRemoteService {
     }
     this.project = hostCtx.project;
     this.capture = hostCtx.capture;
+  }
+
+  private withStorageLock<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.storageTail.then(operation);
+    this.storageTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   private async key(): Promise<string> {
@@ -138,15 +153,18 @@ export class CompositionGuidesService extends TypertRemoteService {
       opacity: number;
       expandedCaption: boolean;
       commerceCart: boolean;
+      adMode: boolean;
     };
   }> {
-    const db = await (this.host as any).storageDomain.open(spec);
-    try {
-      const row = db.table("projects").get(await this.key());
-      return { prefs: normalizePrefs(row?.prefs) };
-    } finally {
-      await db.close();
-    }
+    return this.withStorageLock(async () => {
+      const db = await (this.host as any).storageDomain.open(spec);
+      try {
+        const row = db.table("projects").get(await this.key());
+        return { prefs: normalizePrefs(row?.prefs) };
+      } finally {
+        await db.close();
+      }
+    });
   }
 
   @Remote async savePrefs(input: {
@@ -161,6 +179,7 @@ export class CompositionGuidesService extends TypertRemoteService {
       opacity: number;
       expandedCaption?: boolean;
       commerceCart?: boolean;
+      adMode?: boolean;
     };
   }): Promise<{
     prefs: {
@@ -174,6 +193,7 @@ export class CompositionGuidesService extends TypertRemoteService {
       opacity: number;
       expandedCaption: boolean;
       commerceCart: boolean;
+      adMode: boolean;
     };
   }> {
     const parsed = prefsSchema.parse(input.prefs);
@@ -181,16 +201,89 @@ export class CompositionGuidesService extends TypertRemoteService {
       ...parsed,
       expandedCaption: Boolean(parsed.expandedCaption),
       commerceCart: Boolean(parsed.commerceCart),
+      adMode: Boolean(parsed.adMode),
     };
-    const db = await (this.host as any).storageDomain.open(spec);
-    try {
-      await db
-        .table("projects")
-        .put(await this.key(), { prefs });
-      return { prefs };
-    } finally {
-      await db.close();
+    return this.withStorageLock(async () => {
+      const db = await (this.host as any).storageDomain.open(spec);
+      try {
+        await db
+          .table("projects")
+          .put(await this.key(), { prefs });
+        return { prefs };
+      } finally {
+        await db.close();
+      }
+    });
+  }
+
+  @Remote async nudgeItemsIntoSafeZone(input: {
+    timelineId: string;
+    itemIds: string[];
+    safeRect: { x: number; y: number; w: number; h: number };
+  }): Promise<{ updated: number }> {
+    const ids = [...new Set(input.itemIds ?? [])].filter(Boolean);
+    if (ids.length === 0) return { updated: 0 };
+    const safeRect = input.safeRect;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.project.read();
+      let updated = 0;
+      try {
+        await this.project.update(
+          { expectedRevision: snapshot.revision },
+          (draft: any) => {
+            const timeline =
+              draft.timelines?.[input.timelineId] ??
+              Object.values(draft.timelines ?? {})[0];
+            if (!timeline) return;
+            const compW = Number(timeline.compositionWidth) || 1920;
+            const compH = Number(timeline.compositionHeight) || 1080;
+            const safeLeft = Math.max(0, safeRect.x) * compW;
+            const safeTop = Math.max(0, safeRect.y) * compH;
+            const safeRight = Math.min(1, safeRect.x + safeRect.w) * compW;
+            const safeBottom = Math.min(1, safeRect.y + safeRect.h) * compH;
+
+            for (const id of ids) {
+              const item = timeline.items?.[id];
+              const tr = item?.transform;
+              if (!tr || typeof tr !== "object") continue;
+              const width = Number(tr.width) || 0;
+              const height = Number(tr.height) || 0;
+              if (width <= 0 || height <= 0) continue;
+              if (width >= compW * 0.85 && height >= compH * 0.85) continue;
+
+              const minLeft = safeLeft;
+              const maxLeft = Math.max(safeLeft, safeRight - width);
+              const minTop = safeTop;
+              const maxTop = Math.max(safeTop, safeBottom - height);
+
+              const prevLeft = Number(tr.left) || 0;
+              const prevTop = Number(tr.top) || 0;
+              const nextLeft = Math.round(Math.min(maxLeft, Math.max(minLeft, prevLeft)));
+              const nextTop = Math.round(Math.min(maxTop, Math.max(minTop, prevTop)));
+              if (nextLeft !== prevLeft || nextTop !== prevTop) {
+                tr.enabled = true;
+                tr.left = nextLeft;
+                tr.top = nextTop;
+                updated += 1;
+              }
+            }
+          },
+        );
+        return { updated };
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        const name = (error as { name?: string } | null)?.name;
+        if (
+          (code === "project-conflict" ||
+            name === "PluginProjectConflictError") &&
+          attempt < 3
+        ) {
+          continue;
+        }
+        throw error;
+      }
     }
+    throw new Error("工程正在被其他操作修改，请重试");
   }
 
   @Remote async captureCoverFrame(input: { frame?: number }): Promise<{

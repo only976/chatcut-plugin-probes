@@ -327,6 +327,9 @@ export function CommandPaletteModal({
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<CommandGroupFilter>("all");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [showAllInEmpty, setShowAllInEmpty] = useState(false);
+  const [subMenuEntryUid, setSubMenuEntryUid] = useState<string | null>(null);
+  const [subIndex, setSubIndex] = useState(0);
   const [paramOverrides, setParamOverrides] = useState<
     Record<string, CommandParams>
   >(() => {
@@ -365,6 +368,9 @@ export function CommandPaletteModal({
     if (!open) return;
     setQuery("");
     setSelectedIndex(0);
+    setShowAllInEmpty(false);
+    setSubMenuEntryUid(null);
+    setSubIndex(0);
     setFeedback(null);
     const id = requestAnimationFrame(() => {
       inputRef.current?.focus();
@@ -373,11 +379,18 @@ export function CommandPaletteModal({
     return () => cancelAnimationFrame(id);
   }, [open]);
 
+  const isCompactEmptyMode =
+    query.trim() === "" && group === "all" && !showAllInEmpty && !subMenuEntryUid;
+  const visibleEntries = useMemo(
+    () => (isCompactEmptyMode ? entries.slice(0, 8) : entries),
+    [entries, isCompactEmptyMode],
+  );
+
   useEffect(() => {
     setSelectedIndex((prev) =>
-      entries.length === 0 ? 0 : Math.min(prev, entries.length - 1),
+      visibleEntries.length === 0 ? 0 : Math.min(prev, visibleEntries.length - 1),
     );
-  }, [entries.length]);
+  }, [visibleEntries.length]);
 
   useEffect(() => {
     const el = rowRefs.current[selectedIndex];
@@ -388,7 +401,27 @@ export function CommandPaletteModal({
 
   if (!open) return null;
 
-  const activeEntry = entries[selectedIndex] ?? null;
+  const getSubMenuChoices = (
+    entry: PaletteEntry | null,
+  ): { label: string; params: CommandParams }[] => {
+    if (!entry || entry.kind !== "command") return [];
+    if (entry.def.id === "set-clip-color") {
+      return [
+        ...CLIP_COLORS.map((c) => ({
+          label: `${CLIP_COLOR_META[c].label}色标`,
+          params: { clipColor: c } as CommandParams,
+        })),
+        { label: "清除色标", params: { clipColor: "clear" } as CommandParams },
+      ];
+    }
+    return [...(QUICK_PARAM_PRESETS[entry.def.id] ?? [])];
+  };
+
+  const activeEntry = visibleEntries[selectedIndex] ?? null;
+  const subMenuEntry = subMenuEntryUid
+    ? entries.find((e) => e.uid === subMenuEntryUid) ?? null
+    : null;
+  const subMenuChoices = getSubMenuChoices(subMenuEntry);
 
   async function runEntry(entry: PaletteEntry, keepOpen: boolean) {
     if (busy) return;
@@ -424,6 +457,55 @@ export function CommandPaletteModal({
   function handleKeyDown(e: React.KeyboardEvent) {
     const inParamBar =
       e.target instanceof Element && Boolean(e.target.closest(".qa-pal-param-bar"));
+
+    if (subMenuEntry && subMenuChoices.length > 0) {
+      if (e.key === "Escape" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSubMenuEntryUid(null);
+        setSubIndex(0);
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSubIndex((i) => (i + 1) % subMenuChoices.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSubIndex((i) => (i - 1 + subMenuChoices.length) % subMenuChoices.length);
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        const choice = subMenuChoices[subIndex];
+        if (!choice) return;
+        if (!subMenuEntry.applicable) {
+          setFeedback({
+            ok: false,
+            message: `请先在下方时间线点选片段（${subMenuEntry.disabledReason ?? "不满足条件"}）`,
+          });
+          return;
+        }
+        if (subMenuEntry.kind === "command") {
+          updateOverride(subMenuEntry.def.id, choice.params);
+          void runEntry(
+            {
+              ...subMenuEntry,
+              resolvedParams: { ...subMenuEntry.resolvedParams, ...choice.params },
+            },
+            e.shiftKey,
+          );
+          if (!e.shiftKey) setSubMenuEntryUid(null);
+        }
+        return;
+      }
+      return;
+    }
+
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -437,6 +519,16 @@ export function CommandPaletteModal({
       return;
     }
     if (inParamBar) return;
+    if (e.key === "ArrowRight" && activeEntry) {
+      const choices = getSubMenuChoices(activeEntry);
+      if (choices.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSubMenuEntryUid(activeEntry.uid);
+        setSubIndex(0);
+        return;
+      }
+    }
     if (e.key === "Tab") {
       e.preventDefault();
       e.stopPropagation();
@@ -446,16 +538,18 @@ export function CommandPaletteModal({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
-      if (entries.length > 0) {
-        setSelectedIndex((i) => (i + 1) % entries.length);
+      if (visibleEntries.length > 0) {
+        setSelectedIndex((i) => (i + 1) % visibleEntries.length);
       }
       return;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
       e.stopPropagation();
-      if (entries.length > 0) {
-        setSelectedIndex((i) => (i - 1 + entries.length) % entries.length);
+      if (visibleEntries.length > 0) {
+        setSelectedIndex(
+          (i) => (i - 1 + visibleEntries.length) % visibleEntries.length,
+        );
       }
       return;
     }
@@ -463,7 +557,7 @@ export function CommandPaletteModal({
       e.preventDefault();
       e.stopPropagation();
       const idx = Number(e.key) - 1;
-      const target = entries[idx];
+      const target = visibleEntries[idx];
       if (target) void runEntry(target, e.shiftKey);
       return;
     }
@@ -616,114 +710,224 @@ export function CommandPaletteModal({
         ) : null}
 
         <div className="qa-pal-list">
-          {entries.length === 0 ? (
-            <div className="qa-pal-empty">
-              没有匹配「{query}」的命令。尝试清空搜索或按 Tab 切换分类。
-            </div>
-          ) : (
-            entries.map((entry, idx) => {
-              const isSelected = idx === selectedIndex;
-              const shortcutText = formatShortcutSpec(entry.shortcut);
-              const quickNum = idx < 9 ? `⌘${idx + 1}` : null;
-              const color =
-                entry.kind === "command"
-                  ? entry.def.accent
-                  : entry.kind === "macro"
-                    ? entry.macro.color
-                    : entry.preset.color;
-              const title =
-                entry.kind === "command"
-                  ? entry.def.title
-                  : entry.kind === "macro"
-                    ? entry.macro.name
-                    : entry.preset.name;
-              const subtitle =
-                entry.kind === "command"
-                  ? entry.def.inlineHint
-                    ? `${entry.def.subtitle}（${entry.def.inlineHint}）`
-                    : entry.def.subtitle
-                  : entry.kind === "macro"
-                    ? `${entry.macro.steps.length} 步宏：${entry.macro.description}`
-                    : `属性预设（来自 ${entry.preset.sourceItemName}）`;
-              const argBadge = summarizeArg(entry);
-
-              return (
-                <div
-                  className={`qa-pal-row ${isSelected ? "is-selected" : ""} ${
-                    entry.applicable ? "" : "is-disabled"
-                  }`}
-                  key={entry.uid}
+          {subMenuEntry && subMenuChoices.length > 0 ? (
+            <>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "4px 8px 6px",
+                  fontSize: 11,
+                  color: "var(--text-secondary)",
+                  borderBottom: "1px solid var(--divider)",
+                  marginBottom: 4,
+                }}
+              >
+                <button
+                  className="qa-btn is-sm"
                   onClick={() => {
-                    if (!entry.applicable) {
-                      setSelectedIndex(idx);
+                    setSubMenuEntryUid(null);
+                    setSubIndex(0);
+                    inputRef.current?.focus();
+                  }}
+                  type="button"
+                >
+                  ← 返回
+                </button>
+                <strong>
+                  {subMenuEntry.kind === "command" ? subMenuEntry.def.title : ""} · 选择预设参数
+                </strong>
+                <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
+                  ↑↓ · ↵ 执行 · ←/Esc 返回
+                </span>
+              </div>
+              {subMenuChoices.map((choice, cIdx) => (
+                <div
+                  className={`qa-pal-row ${cIdx === subIndex ? "is-selected" : ""} ${
+                    subMenuEntry.applicable ? "" : "is-disabled"
+                  }`}
+                  key={choice.label}
+                  onClick={() => {
+                    if (!subMenuEntry.applicable) {
                       setFeedback({
                         ok: false,
-                        message: `请先在下方时间线点选片段（${entry.disabledReason ?? "不满足条件"}），再执行「${title}」`,
+                        message: `请先在下方时间线点选片段（${subMenuEntry.disabledReason ?? "不满足条件"}）`,
                       });
                       return;
                     }
-                    if (
-                      entry.kind === "command" &&
-                      entry.def.paramFields &&
-                      !isSelected
-                    ) {
-                      setSelectedIndex(idx);
-                      setFeedback(null);
-                      return;
+                    if (subMenuEntry.kind === "command") {
+                      updateOverride(subMenuEntry.def.id, choice.params);
+                      void runEntry(
+                        {
+                          ...subMenuEntry,
+                          resolvedParams: {
+                            ...subMenuEntry.resolvedParams,
+                            ...choice.params,
+                          },
+                        },
+                        false,
+                      );
+                      setSubMenuEntryUid(null);
                     }
-                    void runEntry(entry, false);
-                  }}
-                  ref={(el) => {
-                    rowRefs.current[idx] = el;
                   }}
                 >
                   <span
                     className="qa-pal-dot"
-                    style={{ backgroundColor: color }}
+                    style={{
+                      backgroundColor:
+                        subMenuEntry.kind === "command"
+                          ? subMenuEntry.def.accent
+                          : "#0ea5e9",
+                    }}
                   />
                   <div className="qa-pal-main">
                     <div className="qa-pal-title-line">
-                      <span className="qa-pal-title">{title}</span>
-                      {entry.kind === "macro" && (
-                        <span className="qa-pal-badge is-macro">
-                          宏 · {entry.macro.alias || `${entry.macro.steps.length}步`}
-                        </span>
-                      )}
-                      {entry.kind === "preset" && (
-                        <span className="qa-pal-badge is-preset">预设</span>
-                      )}
-                      {argBadge && (
-                        <span className="qa-pal-badge is-arg">{argBadge}</span>
-                      )}
-                      {!entry.applicable && entry.disabledReason && (
-                        <span className="qa-pal-badge is-warn">
-                          {entry.disabledReason}
-                        </span>
-                      )}
+                      <span className="qa-pal-title">{choice.label}</span>
                     </div>
-                    <div className="qa-pal-sub">{subtitle}</div>
                   </div>
                   <div className="qa-pal-right">
-                    <button
-                      aria-label={entry.favorite ? "取消收藏" : "收藏"}
-                      className={`qa-pal-star ${entry.favorite ? "is-fav" : ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onToggleFavorite(entry.uid);
-                      }}
-                      title="收藏到 Deck 顶栏（⌘D）"
-                      type="button"
-                    >
-                      {entry.favorite ? "★" : "☆"}
-                    </button>
-                    {shortcutText && (
-                      <span className="qa-kbd">{shortcutText}</span>
-                    )}
-                    {quickNum && <span className="qa-kbd is-idx">{quickNum}</span>}
+                    <span className="qa-kbd is-idx">↵</span>
                   </div>
                 </div>
-              );
-            })
+              ))}
+            </>
+          ) : visibleEntries.length === 0 ? (
+            <div className="qa-pal-empty">
+              没有匹配「{query}」的命令。尝试清空搜索或按 Tab 切换分类。
+            </div>
+          ) : (
+            <>
+              {visibleEntries.map((entry, idx) => {
+                const isSelected = idx === selectedIndex;
+                const shortcutText = formatShortcutSpec(entry.shortcut);
+                const quickNum = idx < 9 ? `⌘${idx + 1}` : null;
+                const hasSubMenu = getSubMenuChoices(entry).length > 0;
+                const color =
+                  entry.kind === "command"
+                    ? entry.def.accent
+                    : entry.kind === "macro"
+                      ? entry.macro.color
+                      : entry.preset.color;
+                const title =
+                  entry.kind === "command"
+                    ? entry.def.title
+                    : entry.kind === "macro"
+                      ? entry.macro.name
+                      : entry.preset.name;
+                const subtitle =
+                  entry.kind === "command"
+                    ? entry.def.inlineHint
+                      ? `${entry.def.subtitle}（${entry.def.inlineHint}）`
+                      : entry.def.subtitle
+                    : entry.kind === "macro"
+                      ? `${entry.macro.steps.length} 步宏：${entry.macro.description}`
+                      : `属性预设（来自 ${entry.preset.sourceItemName}）`;
+                const argBadge = summarizeArg(entry);
+
+                return (
+                  <div
+                    className={`qa-pal-row ${isSelected ? "is-selected" : ""} ${
+                      entry.applicable ? "" : "is-disabled"
+                    }`}
+                    key={entry.uid}
+                    onClick={() => {
+                      if (!entry.applicable) {
+                        setSelectedIndex(idx);
+                        setFeedback({
+                          ok: false,
+                          message: `请先在下方时间线点选片段（${entry.disabledReason ?? "不满足条件"}），再执行「${title}」`,
+                        });
+                        return;
+                      }
+                      if (
+                        entry.kind === "command" &&
+                        entry.def.paramFields &&
+                        !isSelected
+                      ) {
+                        setSelectedIndex(idx);
+                        setFeedback(null);
+                        return;
+                      }
+                      void runEntry(entry, false);
+                    }}
+                    ref={(el) => {
+                      rowRefs.current[idx] = el;
+                    }}
+                  >
+                    <span
+                      className="qa-pal-dot"
+                      style={{ backgroundColor: color }}
+                    />
+                    <div className="qa-pal-main">
+                      <div className="qa-pal-title-line">
+                        <span className="qa-pal-title">{title}</span>
+                        {entry.kind === "macro" && (
+                          <span className="qa-pal-badge is-macro">
+                            宏 · {entry.macro.alias || `${entry.macro.steps.length}步`}
+                          </span>
+                        )}
+                        {entry.kind === "preset" && (
+                          <span className="qa-pal-badge is-preset">预设</span>
+                        )}
+                        {argBadge && (
+                          <span className="qa-pal-badge is-arg">{argBadge}</span>
+                        )}
+                        {!entry.applicable && entry.disabledReason && (
+                          <span className="qa-pal-badge is-warn">
+                            {entry.disabledReason}
+                          </span>
+                        )}
+                      </div>
+                      <div className="qa-pal-sub">{subtitle}</div>
+                    </div>
+                    <div className="qa-pal-right">
+                      {hasSubMenu && (
+                        <button
+                          className="qa-kbd"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSubMenuEntryUid(entry.uid);
+                            setSubIndex(0);
+                            inputRef.current?.focus();
+                          }}
+                          title="按 → 打开预设参数菜单"
+                          type="button"
+                        >
+                          →
+                        </button>
+                      )}
+                      <button
+                        aria-label={entry.favorite ? "取消收藏" : "收藏"}
+                        className={`qa-pal-star ${entry.favorite ? "is-fav" : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void onToggleFavorite(entry.uid);
+                        }}
+                        title="收藏到 Deck 顶栏（⌘D）"
+                        type="button"
+                      >
+                        {entry.favorite ? "★" : "☆"}
+                      </button>
+                      {shortcutText && (
+                        <span className="qa-kbd">{shortcutText}</span>
+                      )}
+                      {quickNum && <span className="qa-kbd is-idx">{quickNum}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+              {isCompactEmptyMode && entries.length > 8 && (
+                <button
+                  className="qa-btn is-sm"
+                  onClick={() => setShowAllInEmpty(true)}
+                  style={{ margin: "4px auto 2px", width: "fit-content" }}
+                  type="button"
+                >
+                  展开全部 {entries.length} 项动作
+                </button>
+              )}
+            </>
           )}
         </div>
 
