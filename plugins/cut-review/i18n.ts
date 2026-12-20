@@ -147,6 +147,13 @@ const MESSAGES: Record<string, Entry> = {
     ja: "全画面で全機能を使う",
     es: "Pantalla completa",
   },
+  暂无精简: {
+    zh: "当前时间线暂无审阅意见。点击上方按钮进入全屏即可展开完整审片台并添加第一条批注。",
+    en: "No notes on this timeline yet. Enter fullscreen above to open the full workspace and add the first note.",
+    "zh-hant": "目前時間軸尚無審閱意見。點擊上方按鈕進入全螢幕即可展開完整審片台並新增第一則批註。",
+    ja: "このタイムラインにはまだレビューがありません。上のボタンから全画面で最初の注釈を追加できます。",
+    es: "Aún no hay notas en esta línea de tiempo. Abre pantalla completa arriba para añadir la primera nota.",
+  },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

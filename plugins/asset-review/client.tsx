@@ -356,9 +356,13 @@ function makeAssetPreviewModel(
 const ASSET_REVIEW_CSS = `
 .ar-root { box-sizing: border-box; width: 100%; position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
 .ar-root.is-fullscreen, .ar-root.is-fullscreen:popover-open { position: fixed; inset: 40px 0 0 0; width: 100vw; height: calc(100vh - 40px); max-width: none; max-height: none; margin: 0; border: 0; border-top: 1px solid var(--divider); padding: 10px 12px; background: var(--background); color: var(--text-primary); z-index: 99900; overflow: hidden; box-sizing: border-box; }
-.ar-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; flex-wrap: wrap; }
-.ar-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); }
-.ar-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ar-topbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
+.ar-topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.ar-topbar-row::-webkit-scrollbar { display: none; }
+.ar-topbar-sub { display: flex; align-items: center; gap: 6px; height: 26px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.ar-topbar-sub::-webkit-scrollbar { display: none; }
+.ar-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
+.ar-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; flex-shrink: 0; }
 .ar-count { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--divider); background: var(--surface-raised); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
 .ar-count.is-open { color: #b45309; background: color-mix(in oklab, #f59e0b 12%, var(--surface-raised)); border-color: color-mix(in oklab, #f59e0b 30%, transparent); }
 .ar-count.is-done { color: #047857; background: color-mix(in oklab, #10b981 11%, var(--surface-raised)); border-color: color-mix(in oklab, #10b981 26%, transparent); }
@@ -389,6 +393,7 @@ const ASSET_REVIEW_CSS = `
 .ar-fs-banner-title { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
 .ar-fs-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; background: color-mix(in oklab, var(--primary) 16%, transparent); color: var(--primary); margin-left: 6px; vertical-align: middle; }
 .ar-fs-banner-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
+.ar-fs-banner .ar-btn { flex-shrink: 0; }
 .ar-center { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ar-compact .ar-center { flex: 0 0 auto; overflow: visible; }
 .ar-compact .ar-comments { flex: 0 0 auto; min-height: auto; overflow: visible; }
@@ -401,7 +406,7 @@ const ASSET_REVIEW_CSS = `
 .ar-pane-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--divider); font-size: 11px; font-weight: 600; color: var(--text-secondary); }
 .ar-pane-count { font-weight: 500; font-size: 10.5px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .ar-assets-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
-.ar-strip { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 1px 1px 3px; }
+.ar-strip { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 46px; overflow-x: auto; padding: 1px 1px 3px; }
 .ar-strip .ar-asset { flex: 0 0 168px; width: 168px; flex-direction: row; align-items: center; padding: 4px 6px; gap: 6px; }
 .ar-strip .ar-asset-thumb { flex: 0 0 56px; width: 56px; height: 32px; aspect-ratio: auto; }
 .ar-strip .ar-asset-dur { display: none; }
@@ -457,9 +462,9 @@ const ASSET_REVIEW_CSS = `
 .ar-scrubber-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 6; }
 .ar-comments { min-height: 0; display: flex; flex-direction: column; }
 .ar-comments-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-bottom: 1px solid var(--divider); }
-.ar-comments-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ar-comments-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap; min-height: 24px; }
 .ar-comments-title { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
-.ar-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; background: var(--surface-base); }
+.ar-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; background: var(--surface-base); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .ar-seg button { border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: 10px; line-height: 1; padding: 4px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
 .ar-seg button:hover { color: var(--text-primary); }
 .ar-seg button.is-active { background: var(--surface-overlay); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); }
@@ -544,6 +549,8 @@ export function apply(ctx: PluginClientContext) {
     const [playerNode, setPlayerNode] = useState<PlaybackController | null>(null);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
+    const seekTokenRef = useRef(0);
+    const scrubResumeRef = useRef(false);
     const [panelSize, setPanelSize] = useState({ width: 0, height: 0 });
     const [fullscreen, setFullscreen] = useState(false);
     const [stageNode, setStageNode] = useState<HTMLDivElement | null>(null);
@@ -743,6 +750,8 @@ export function apply(ctx: PluginClientContext) {
               : "";
 
     useEffect(() => {
+      seekTokenRef.current += 1;
+      scrubResumeRef.current = false;
       setSelectedNoteId(null);
       setText("");
       setCategory("");
@@ -914,16 +923,35 @@ export function apply(ctx: PluginClientContext) {
         : 0;
     const canvasHeight = canvasWidth > 0 ? canvasWidth / compRatio : 0;
 
-    function seekPreview(frame: number) {
-      const safe = Math.max(0, Math.min(currentFrames - 1, frame));
+    function seekPreview(
+      frame: number,
+      options?: { preservePlaying?: boolean },
+    ) {
+      const safe = Math.max(0, Math.min(currentFrames - 1, Math.round(frame)));
       setPlayerState((prev) =>
         prev.frame === safe ? prev : { ...prev, frame: safe },
       );
-      void playerNode?.seek(safe);
+      if (!playerNode) return;
+      const shouldResume =
+        options?.preservePlaying !== false &&
+        Boolean(playerNode.getSnapshot().playing);
+      const token = ++seekTokenRef.current;
+      void (async () => {
+        try {
+          await playerNode.seek(safe);
+          if (shouldResume && seekTokenRef.current === token) {
+            await playerNode.play();
+          }
+        } catch {
+          // player may have unmounted or switched asset
+        }
+      })();
     }
 
     function togglePlay() {
       if (!canPreview || !playerNode) return;
+      seekTokenRef.current += 1;
+      scrubResumeRef.current = false;
       if (playerState.playing) void playerNode.pause();
       else void playerNode.play();
     }
@@ -995,6 +1023,8 @@ export function apply(ctx: PluginClientContext) {
 
     useEffect(() => {
       if (!fullscreen) {
+        seekTokenRef.current += 1;
+        scrubResumeRef.current = false;
         void playerNode?.pause();
       }
     }, [fullscreen, playerNode]);
@@ -1506,7 +1536,7 @@ export function apply(ctx: PluginClientContext) {
 
     const scrubPercent =
       (previewFrame / Math.max(1, currentFrames - 1)) * 100;
-    const showShortcuts = panelHeight >= 560;
+    const showShortcuts = fullscreen && panelHeight >= 560;
     const stageStyle = compact
       ? { flex: "0 0 auto", height: compactStageHeight }
       : undefined;
@@ -2051,28 +2081,23 @@ export function apply(ctx: PluginClientContext) {
             <div
               className="ar-scrubber"
               title={t("跳到该帧")}
-              onClick={(event) => {
-                if (!canPreview) return;
-                const rect = event.currentTarget.getBoundingClientRect();
-                if (rect.width <= 0) return;
-                const ratio = Math.max(
-                  0,
-                  Math.min(1, (event.clientX - rect.left) / rect.width),
-                );
-                seekPreview(Math.round(ratio * (currentFrames - 1)));
-              }}
               onPointerDown={(event) => {
                 if (!canPreview || event.button !== 0) return;
                 const target = event.target as HTMLElement;
                 if (target.closest("button")) return;
                 event.currentTarget.setPointerCapture(event.pointerId);
+                scrubResumeRef.current = Boolean(
+                  playerNode?.getSnapshot().playing,
+                );
                 const rect = event.currentTarget.getBoundingClientRect();
                 if (rect.width <= 0) return;
                 const ratio = Math.max(
                   0,
                   Math.min(1, (event.clientX - rect.left) / rect.width),
                 );
-                seekPreview(Math.round(ratio * (currentFrames - 1)));
+                seekPreview(Math.round(ratio * (currentFrames - 1)), {
+                  preservePlaying: false,
+                });
               }}
               onPointerMove={(event) => {
                 if (!canPreview) return;
@@ -2085,11 +2110,66 @@ export function apply(ctx: PluginClientContext) {
                   0,
                   Math.min(1, (event.clientX - rect.left) / rect.width),
                 );
-                seekPreview(Math.round(ratio * (currentFrames - 1)));
+                seekPreview(Math.round(ratio * (currentFrames - 1)), {
+                  preservePlaying: false,
+                });
               }}
               onPointerUp={(event) => {
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+                const resume = scrubResumeRef.current;
+                scrubResumeRef.current = false;
+                if (!canPreview || !playerNode) return;
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0) return;
+                const ratio = Math.max(
+                  0,
+                  Math.min(1, (event.clientX - rect.left) / rect.width),
+                );
+                const safe = Math.max(
+                  0,
+                  Math.min(
+                    currentFrames - 1,
+                    Math.round(ratio * (currentFrames - 1)),
+                  ),
+                );
+                if (resume) {
+                  setPlayerState((prev) =>
+                    prev.frame === safe ? prev : { ...prev, frame: safe },
+                  );
+                  const token = ++seekTokenRef.current;
+                  void (async () => {
+                    try {
+                      await playerNode.seek(safe);
+                      if (seekTokenRef.current === token) {
+                        await playerNode.play();
+                      }
+                    } catch {
+                      // player may have unmounted or switched asset
+                    }
+                  })();
+                } else {
+                  seekPreview(safe, { preservePlaying: false });
+                }
+              }}
+              onPointerCancel={(event) => {
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+                const resume = scrubResumeRef.current;
+                scrubResumeRef.current = false;
+                if (resume && playerNode) {
+                  const token = ++seekTokenRef.current;
+                  void (async () => {
+                    try {
+                      if (seekTokenRef.current === token) {
+                        await playerNode.play();
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  })();
                 }
               }}
             >
@@ -2161,6 +2241,8 @@ export function apply(ctx: PluginClientContext) {
           onChange={(event) => setText(event.target.value)}
           onFocus={() => {
             if (!general && playerState.playing) {
+              seekTokenRef.current += 1;
+              scrubResumeRef.current = false;
               wasPlayingOnFocusRef.current = true;
               void playerNode?.pause();
             }
@@ -2395,8 +2477,8 @@ export function apply(ctx: PluginClientContext) {
               placeholder={t("搜索")}
               value={search}
             />
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap", fontSize: 10.5, color: "var(--text-secondary)" }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "nowrap", height: 24, fontSize: 10.5, color: "var(--text-secondary)" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", whiteSpace: "nowrap" }}>
                 <input
                   checked={autoAdvanceResolved}
                   onChange={(event) => {
@@ -2410,23 +2492,25 @@ export function apply(ctx: PluginClientContext) {
                 />
                 {t("处理后跳下一条")}
               </label>
-              {counts.resolved > 0 && (
-                <button
-                  className="ar-btn"
-                  disabled={busy !== null}
-                  onClick={() => void handleClearResolved()}
-                  style={{ fontSize: 10.5, padding: "2px 7px" }}
-                  type="button"
-                >
-                  {t("清理已处理")} ({counts.resolved})
-                </button>
-              )}
+              <button
+                className="ar-btn"
+                disabled={counts.resolved === 0 || busy !== null}
+                onClick={() => void handleClearResolved()}
+                style={{ fontSize: 10.5, height: 22, padding: "0 7px", fontVariantNumeric: "tabular-nums" }}
+                type="button"
+              >
+                {t("清理已处理")} ({counts.resolved})
+              </button>
             </div>
           </div>
           <div className="ar-comments-list">
             {visibleItems.length === 0 ? (
               <div className="ar-empty-list">
-                {displayItems.length === 0 ? t("暂无") : t("无匹配")}
+                {displayItems.length === 0
+                  ? fullscreen
+                    ? t("暂无")
+                    : t("暂无精简")
+                  : t("无匹配")}
               </div>
             ) : (
               visibleItems.map((item) => {
@@ -2592,24 +2676,50 @@ export function apply(ctx: PluginClientContext) {
           </div>
         ) : null}
         <div className="ar-topbar">
-          <h2 className="ar-title">{t("标题")}</h2>
-          <div className="ar-topmeta">
-            <span className="ar-count is-open">
-              ● {t("待处理")} {counts.open}
-            </span>
-            <span className="ar-count is-done">
-              ● {t("已处理")} {counts.resolved}
-            </span>
-            {counts.open > 0 && (
+          <div className="ar-topbar-row">
+            <h2 className="ar-title">{t("标题")}</h2>
+            <div className="ar-topmeta">
+              <span className="ar-count is-open">
+                ● {t("待处理")} {counts.open}
+              </span>
+              <span className="ar-count is-done">
+                ● {t("已处理")} {counts.resolved}
+              </span>
               <button
-                className="ar-btn"
-                onClick={() => jumpNextOpen()}
-                title="跳转到下一条待处理的素材意见"
+                className={`ar-btn ${aiOpen ? "is-active" : ""}`}
+                disabled={counts.open === 0 || aiBusy}
+                onClick={() => setAiOpen((prev) => !prev)}
+                style={{ fontVariantNumeric: "tabular-nums" }}
+                title={
+                  counts.open === 0
+                    ? t("没有待处理标注")
+                    : "把当前素材的待处理标注发送给 AI 修改"
+                }
                 type="button"
               >
-                {t("下一条待处理")}
+                ✦ {t("交给AI修改")} ({counts.open})
               </button>
-            )}
+              <button
+                aria-pressed={fullscreen}
+                className={`ar-btn ${fullscreen ? "is-active" : ""}`}
+                onClick={() => setFullscreen((prev) => !prev)}
+                title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
+                type="button"
+              >
+                {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
+              </button>
+            </div>
+          </div>
+          <div className="ar-topbar-sub">
+            <button
+              className="ar-btn"
+              disabled={counts.open === 0}
+              onClick={() => jumpNextOpen()}
+              title="跳转到下一条待处理的素材意见"
+              type="button"
+            >
+              {t("下一条待处理")}
+            </button>
             <button
               className={`ar-btn ${importOpen ? "is-active" : ""}`}
               disabled={!activeAssetId}
@@ -2633,29 +2743,6 @@ export function apply(ctx: PluginClientContext) {
               type="button"
             >
               {t("导出")}
-            </button>
-            <button
-              className={`ar-btn ${aiOpen ? "is-active" : ""}`}
-              disabled={counts.open === 0 || aiBusy}
-              onClick={() => setAiOpen((prev) => !prev)}
-              title={
-                counts.open === 0
-                  ? t("没有待处理标注")
-                  : "把当前素材的待处理标注发送给 AI 修改"
-              }
-              type="button"
-            >
-              ✦ {t("交给AI修改")}
-              {counts.open > 0 ? ` (${counts.open})` : ""}
-            </button>
-            <button
-              aria-pressed={fullscreen}
-              className={`ar-btn ${fullscreen ? "is-active" : ""}`}
-              onClick={() => setFullscreen((prev) => !prev)}
-              title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
-              type="button"
-            >
-              {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
             </button>
           </div>
         </div>
@@ -2764,9 +2851,7 @@ export function apply(ctx: PluginClientContext) {
                   <span className="ar-fs-badge">{t("推荐全屏")}</span>
                 </div>
                 <div className="ar-fs-banner-desc">
-                  {t("非全屏仅展示意见列表；全屏后可逐帧预览「{name}」并打点/画框/画箭头", {
-                    name: assetLabel(activeAsset),
-                  })}
+                  {t("非全屏精简提示")}
                 </div>
               </div>
               <button

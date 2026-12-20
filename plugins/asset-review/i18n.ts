@@ -138,12 +138,19 @@ const MESSAGES: Record<string, Entry> = {
     ja: "全画面で全機能・快適な素材レビューを体験",
     es: "Usa pantalla completa para funciones completas y mejor experiencia",
   },
-  "非全屏仅展示意见列表；全屏后可逐帧预览「{name}」并打点/画框/画箭头": {
-    zh: "当前精简视图仅展示素材列与审阅意见；进入全屏解锁「{name}」逐帧播放、画面打点/画框/箭头标注与新增意见，获得更好审阅体验",
-    en: "Compact view shows assets & notes only. Go fullscreen to unlock frame-by-frame playback for \"{name}\", pin/box/arrow canvas markup, and adding notes for the full experience",
-    "zh-hant": "目前精簡檢視僅顯示素材列與審閱意見；進入全螢幕解鎖「{name}」逐格播放、畫面打點/畫框/箭頭標註與新增意見，獲得更佳審閱體驗",
-    ja: "簡易表示は素材一覧とメモのみ。全画面で「{name}」のフレーム再生・ピン/枠/矢印注釈・新規作成の全機能が使えます",
-    es: "La vista compacta solo muestra medios y notas. Abre pantalla completa para desbloquear la reproducción de «{name}», anotaciones visuales y creación de notas",
+  暂无精简: {
+    zh: "暂无审阅意见。点击上方按钮进入全屏即可播放画面并添加第一条标注。",
+    en: "No notes on this asset yet. Enter fullscreen above to preview frames and add the first note.",
+    "zh-hant": "此素材尚無審閱意見。點擊上方按鈕進入全螢幕即可播放畫面並新增第一則標註。",
+    ja: "この素材にはまだレビューがありません。上のボタンから全画面で再生し、最初のメモを追加できます。",
+    es: "Aún no hay notas para este medio. Abre pantalla completa arriba para previsualizar y añadir la primera nota.",
+  },
+  非全屏精简提示: {
+    zh: "当前精简视图仅展示素材列与审阅意见；进入全屏解锁逐帧播放、画面打点/画框/箭头标注与新增意见，获得更好审阅体验",
+    en: "Compact view shows assets & notes only. Go fullscreen to unlock frame-by-frame playback, pin/box/arrow canvas markup, and adding notes for the full experience",
+    "zh-hant": "目前精簡檢視僅顯示素材列與審閱意見；進入全螢幕解鎖逐格播放、畫面打點/畫框/箭頭標註與新增意見，獲得更佳審閱體驗",
+    ja: "簡易表示は素材一覧とメモのみ。全画面でフレーム再生・ピン/枠/矢印注釈・新規作成の全機能が使えます",
+    es: "La vista compacta solo muestra medios y notas. Abre pantalla completa para reproducción, anotaciones visuales y creación de notas",
   },
   进入全屏审阅: {
     zh: "全屏获得完整功能",

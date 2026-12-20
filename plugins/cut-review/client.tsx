@@ -185,9 +185,13 @@ function readCutItems(
 const CUT_REVIEW_CSS = `
 .cr-root { box-sizing: border-box; width: 100%; position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
 .cr-root.is-fullscreen, .cr-root.is-fullscreen:popover-open { position: fixed; inset: 40px 0 0 0; width: 100vw; height: calc(100vh - 40px); max-width: none; max-height: none; margin: 0; border: 0; border-top: 1px solid var(--divider); padding: 10px 12px; background: var(--background); color: var(--text-primary); z-index: 99900; overflow: hidden; box-sizing: border-box; }
-.cr-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 28px; }
-.cr-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); }
-.cr-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.cr-topbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
+.cr-topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.cr-topbar-row::-webkit-scrollbar { display: none; }
+.cr-topbar-sub { display: flex; align-items: center; gap: 6px; height: 26px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.cr-topbar-sub::-webkit-scrollbar { display: none; }
+.cr-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
+.cr-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; flex-shrink: 0; }
 .cr-count { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--divider); background: var(--surface-raised); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
 .cr-count.is-open { color: #b45309; background: color-mix(in oklab, #f59e0b 12%, var(--surface-raised)); border-color: color-mix(in oklab, #f59e0b 30%, transparent); }
 .cr-count.is-done { color: #047857; background: color-mix(in oklab, #10b981 11%, var(--surface-raised)); border-color: color-mix(in oklab, #10b981 26%, transparent); }
@@ -227,6 +231,7 @@ const CUT_REVIEW_CSS = `
 .cr-fs-banner-title { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
 .cr-fs-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; background: color-mix(in oklab, var(--primary) 16%, transparent); color: var(--primary); margin-left: 6px; vertical-align: middle; }
 .cr-fs-banner-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
+.cr-fs-banner .cr-btn { flex-shrink: 0; }
 .cr-fs-banner-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
 .cr-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .cr-side { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
@@ -234,10 +239,10 @@ const CUT_REVIEW_CSS = `
 .cr-stack .cr-comments { flex: 0 0 auto; min-height: auto; overflow: visible; }
 .cr-stack .cr-comments-list { flex: 0 0 auto; min-height: 0; overflow: visible; }
 .cr-comments-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-bottom: 1px solid var(--divider); }
-.cr-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.cr-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; min-height: 24px; flex-wrap: nowrap; }
 .cr-filter-row { display: flex; align-items: center; gap: 6px; }
 .cr-filter-row .cr-search { flex: 1 1 auto; min-width: 0; }
-.cr-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; background: var(--surface-base); }
+.cr-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; background: var(--surface-base); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .cr-seg button { border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: 10px; line-height: 1; padding: 4px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
 .cr-seg button:hover { color: var(--text-primary); }
 .cr-seg button.is-active { background: var(--surface-overlay); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); }
@@ -345,6 +350,7 @@ export function apply(ctx: PluginClientContext) {
     const [status, setStatus] = useState<string | null>(null);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
+    const seekTokenRef = useRef(0);
     const [panelWidth, setPanelWidth] = useState(0);
     const [panelHeight, setPanelHeight] = useState(0);
     const [fullscreen, setFullscreen] = useState(false);
@@ -526,10 +532,26 @@ export function apply(ctx: PluginClientContext) {
         })()
       : null;
 
+    function seekEditor(frame: number) {
+      const safe = Math.max(0, Math.round(frame));
+      const wasPlaying = Boolean(playback!.editor.getSnapshot().playing);
+      const token = ++seekTokenRef.current;
+      void (async () => {
+        try {
+          await playback!.editor.seek(safe as never);
+          if (wasPlaying && seekTokenRef.current === token) {
+            await playback!.editor.play();
+          }
+        } catch {
+          // ignore if editor playback unavailable
+        }
+      })();
+    }
+
     function selectItem(item: CutReviewItem, seek = true) {
       setStore({ selectedId: item.markerId, pinMode: false, boxMode: false });
       if (seek && !item.hidden) {
-        void playback!.editor.seek(item.frame as never);
+        seekEditor(item.frame);
       }
     }
 
@@ -713,6 +735,7 @@ export function apply(ctx: PluginClientContext) {
         setStore({ pinMode: false, pendingPin: null });
         return;
       }
+      seekTokenRef.current += 1;
       if (editorSnap.playing) void playback!.editor.pause();
       setStore({
         pinMode: true,
@@ -731,6 +754,7 @@ export function apply(ctx: PluginClientContext) {
         setStore({ boxMode: false, pendingBox: null });
         return;
       }
+      seekTokenRef.current += 1;
       if (editorSnap.playing) void playback!.editor.pause();
       setStore({
         boxMode: true,
@@ -749,6 +773,7 @@ export function apply(ctx: PluginClientContext) {
         setStore({ arrowMode: false, pendingArrow: null });
         return;
       }
+      seekTokenRef.current += 1;
       if (editorSnap.playing) void playback!.editor.pause();
       setStore({
         arrowMode: true,
@@ -1148,24 +1173,50 @@ export function apply(ctx: PluginClientContext) {
 
     const topbar = (
       <div className="cr-topbar">
-        <h2 className="cr-title">{t("标题")}</h2>
-        <div className="cr-topmeta">
-          <span className="cr-count is-open">
-            {t("待处理")} {counts.open}
-          </span>
-          <span className="cr-count is-done">
-            {t("已处理")} {counts.resolved}/{counts.all}
-          </span>
-          {counts.open > 0 && (
+        <div className="cr-topbar-row">
+          <h2 className="cr-title">{t("标题")}</h2>
+          <div className="cr-topmeta">
+            <span className="cr-count is-open">
+              {t("待处理")} {counts.open}
+            </span>
+            <span className="cr-count is-done">
+              {t("已处理")} {counts.resolved}/{counts.all}
+            </span>
             <button
-              className="cr-btn"
-              onClick={() => jumpNextOpen()}
-              title="按时间顺序跳转到下一条待处理批注"
+              className={`cr-btn ${aiOpen ? "is-active" : ""}`}
+              disabled={counts.open === 0 || aiBusy}
+              onClick={() => setAiOpen((prev) => !prev)}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+              title={
+                counts.open === 0
+                  ? t("没有待处理标注")
+                  : "把当前时间线的待处理批注发送给 AI 修改"
+              }
               type="button"
             >
-              {t("下一条待处理")}
+              ✦ {t("交给AI修改")} ({counts.open})
             </button>
-          )}
+            <button
+              aria-pressed={fullscreen}
+              className={`cr-btn ${fullscreen ? "is-active" : ""}`}
+              onClick={() => setFullscreen((prev) => !prev)}
+              title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
+              type="button"
+            >
+              {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
+            </button>
+          </div>
+        </div>
+        <div className="cr-topbar-sub">
+          <button
+            className="cr-btn"
+            disabled={counts.open === 0}
+            onClick={() => jumpNextOpen()}
+            title="按时间顺序跳转到下一条待处理批注"
+            type="button"
+          >
+            {t("下一条待处理")}
+          </button>
           <button
             className={`cr-btn ${importOpen ? "is-active" : ""}`}
             onClick={() => {
@@ -1188,29 +1239,6 @@ export function apply(ctx: PluginClientContext) {
             type="button"
           >
             {t("导出审片单")}
-          </button>
-          <button
-            className={`cr-btn ${aiOpen ? "is-active" : ""}`}
-            disabled={counts.open === 0 || aiBusy}
-            onClick={() => setAiOpen((prev) => !prev)}
-            title={
-              counts.open === 0
-                ? t("没有待处理标注")
-                : "把当前时间线的待处理批注发送给 AI 修改"
-            }
-            type="button"
-          >
-            ✦ {t("交给AI修改")}
-            {counts.open > 0 ? ` (${counts.open})` : ""}
-          </button>
-          <button
-            aria-pressed={fullscreen}
-            className={`cr-btn ${fullscreen ? "is-active" : ""}`}
-            onClick={() => setFullscreen((prev) => !prev)}
-            title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
-            type="button"
-          >
-            {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
           </button>
         </div>
       </div>
@@ -1298,9 +1326,7 @@ export function apply(ctx: PluginClientContext) {
               0,
               Math.min(1, (event.clientX - rect.left) / rect.width),
             );
-            void playback!.editor.seek(
-              Math.round(ratio * (durationFrames - 1)) as never,
-            );
+            seekEditor(Math.round(ratio * (durationFrames - 1)));
           }}
           title={t("点击时间线跳转")}
         >
@@ -1394,6 +1420,7 @@ export function apply(ctx: PluginClientContext) {
         <textarea
           className="cr-input"
           onFocus={() => {
+            seekTokenRef.current += 1;
             if (editorSnap.playing) {
               wasPlayingOnFocusRef.current = true;
               void playback!.editor.pause();
@@ -1573,8 +1600,8 @@ export function apply(ctx: PluginClientContext) {
             ))}
           </select>
         </div>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap", fontSize: 10.5, color: "var(--text-secondary)" }}>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "nowrap", height: 24, fontSize: 10.5, color: "var(--text-secondary)" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", whiteSpace: "nowrap" }}>
             <input
               checked={autoAdvanceResolved}
               onChange={(event) => {
@@ -1588,17 +1615,15 @@ export function apply(ctx: PluginClientContext) {
             />
             {t("处理后跳下一条")}
           </label>
-          {counts.resolved > 0 && (
-            <button
-              className="cr-btn"
-              disabled={busy !== null}
-              onClick={() => void handleClearResolved()}
-              style={{ fontSize: 10.5, padding: "2px 7px" }}
-              type="button"
-            >
-              {t("清理已处理")} ({counts.resolved})
-            </button>
-          )}
+          <button
+            className="cr-btn"
+            disabled={counts.resolved === 0 || busy !== null}
+            onClick={() => void handleClearResolved()}
+            style={{ fontSize: 10.5, height: 22, padding: "0 7px", fontVariantNumeric: "tabular-nums" }}
+            type="button"
+          >
+            {t("清理已处理")} ({counts.resolved})
+          </button>
         </div>
       </div>
     );
@@ -1607,7 +1632,11 @@ export function apply(ctx: PluginClientContext) {
       <>
         {visibleItems.length === 0 ? (
           <div className="cr-empty-list">
-            {items.length === 0 ? t("暂无") : t("无匹配")}
+            {items.length === 0
+              ? fullscreen
+                ? t("暂无")
+                : t("暂无精简")
+              : t("无匹配")}
           </div>
         ) : (
           visibleItems.map((item) => {
