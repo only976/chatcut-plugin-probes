@@ -23,6 +23,7 @@ import {
   NO_OCCLUSION_ID,
   PLATFORM_PROFILES,
   resolveDeviceProfile,
+  resolveFeedMockupForPlatform,
   resolvePlatformProfile,
   resolveUiElementDisplay,
   UNIVERSAL_VERTICAL_ID,
@@ -2512,9 +2513,11 @@ export function apply(ctx: PluginClientContext) {
     const [capturedImg, setCapturedImg] = useState<{ frame: number; src: string } | null>(null);
     const [capturing, setCapturing] = useState(false);
     const [coverTitleOverride, setCoverTitleOverride] = useState<string | null>(null);
+    const [feedSlotOffset, setFeedSlotOffset] = useState(0);
     const [showAllWarnings, setShowAllWarnings] = useState(false);
     const [avatarBusy, setAvatarBusy] = useState(false);
     const [fullscreen, setFullscreen] = useState(false);
+    const autoCapturedRef = useRef(false);
     const avatarInputRef = useRef<HTMLInputElement | null>(null);
     const saveTimerRef = useRef<number | undefined>(undefined);
     const rootRef = useRef<HTMLDivElement | null>(null);
@@ -2776,10 +2779,10 @@ export function apply(ctx: PluginClientContext) {
         const chats = sessionsSnap.chats;
         const chatId = chats[0]?.chatId ?? (await sessions!.create());
         const promptText = [
-          `请针对以下各平台信息流推荐卡片（小红书双列 3:4、B站首页 16:9、抖音主页 3 列 3:4、YouTube 推荐流 16:9），优化我当前视频的标题与封面构图建议：`,
+          `请针对当前选择的平台信息流卡片（${activeFeedSpec.name} ${activeFeedSpec.aspectLabel}，标题最多 ${activeFeedSpec.titleLines} 行截断），优化我当前视频的标题与封面构图建议：`,
           `- 当前拟定封面/信息流标题：${JSON.stringify(effectiveCoverTitle)}`,
           `- 工程画幅：${compW}×${compH}（时间线：${timeline?.name || "未命名"}）`,
-          `- 关注重点：小红书与B站 2 行截断前 18 字的核心钩子、抖音主页 3:4 裁切中心人物构图、封面大字避开角标区域。`,
+          `- 关注重点：${activeFeedSpec.titleLines === 1 ? "单行截断前 12 字核心钩子" : "前 2 行核心钩子与信息密度"}、${activeFeedSpec.aspectLabel} 裁切下主体构图、封面大字避开角标/时长区域。`,
           "请给出 3 组可直接使用的爆款标题变体，以及封面主体/花字的调整建议。",
         ].join("\n");
         const result = await sessions!.using(
@@ -3037,6 +3040,18 @@ export function apply(ctx: PluginClientContext) {
         compareDevices: [...DEFAULT_COMPARE_DEVICES],
       });
     };
+
+    const activeFeedSpec = resolveFeedMockupForPlatform(state.platform);
+    const activeFeedSlot =
+      (activeFeedSpec.defaultSlotIndex + feedSlotOffset) %
+      activeFeedSpec.totalSlots;
+
+    useEffect(() => {
+      if (panelTab !== "feed" && panelTab !== "compare") return;
+      if (capturedImg || capturing || autoCapturedRef.current) return;
+      autoCapturedRef.current = true;
+      void captureFrameNow();
+    }, [panelTab, capturedImg, capturing]);
 
     const visibleWarnings = showAllWarnings
       ? warnings.slice(0, 24)
@@ -3736,130 +3751,1099 @@ export function apply(ctx: PluginClientContext) {
             </div>
           </div>
         ) : panelTab === "feed" ? (
-          <div className="space-y-3">
-            <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-2 rounded-xl border p-2.5">
-              <span className="text-text-secondary shrink-0 text-xs">{t("封面/信息流标题：")}</span>
-              <input
-                className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2.5 py-1 text-xs outline-none"
-                onChange={(e) => setCoverTitleOverride(e.target.value)}
-                placeholder={t("输入拟定发布标题以预览 1–2 行截断效果…")}
-                value={effectiveCoverTitle}
-              />
-              {coverTitleOverride !== null && state.mockCaption.trim() && (
-                <button
-                  className="border-divider text-text-secondary hover:text-text-primary shrink-0 rounded-md border px-2 py-1 text-[10.5px]"
-                  onClick={() => setCoverTitleOverride(null)}
-                  type="button"
-                >
-                  {t("同步模拟文案")}
-                </button>
-              )}
-              <Button
-                disabled={aiBusy}
-                onClick={() => void askAiFeedOptimization()}
-                size="compact"
-                variant="secondary"
+          (() => {
+            const feedAuthorName =
+              state.mockAuthor.trim().replace(/^@+/, "") || t("创作者示例");
+            const feedAuthorInitial =
+              [...feedAuthorName][0] || t("avatar.me");
+            const feedTitleText = effectiveCoverTitle || t("请输入标题…");
+            const hasRealAvatar = Boolean(state.mockAvatarUrl.trim());
+            const renderFeedAvatar = (size: number) => (
+              <span
+                style={{
+                  width: size,
+                  height: size,
+                  borderRadius: "50%",
+                  overflow: "hidden",
+                  background: "linear-gradient(135deg, #334155, #0f172a)",
+                  color: "#fff",
+                  fontSize: Math.max(7, Math.round(size * 0.48)),
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
               >
-                {aiBusy ? t("发送中") : t("✦ 让 AI 优化封面/标题")}
-              </Button>
-            </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
-                gap: 10,
-              }}
-            >
-              {FEED_MOCKUPS.map((mock) => (
-                <div
-                  className="border-divider bg-surface-overlay flex flex-col overflow-hidden rounded-xl border"
-                  key={mock.id}
-                >
+                {hasRealAvatar ? (
+                  <img
+                    alt=""
+                    src={state.mockAvatarUrl.trim()}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block",
+                    }}
+                  />
+                ) : (
+                  feedAuthorInitial
+                )}
+              </span>
+            );
+            const renderRealCover = (aspectRatio: number) => (
+              <div
+                style={{
+                  position: "relative",
+                  width: "100%",
+                  aspectRatio: `${aspectRatio}`,
+                  overflow: "hidden",
+                  backgroundColor: "#0f172a",
+                }}
+              >
+                {capturedImg ? (
+                  <img
+                    alt=""
+                    src={capturedImg.src}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block",
+                    }}
+                  />
+                ) : (
                   <div
-                    className="relative w-full overflow-hidden bg-slate-900"
-                    style={{ aspectRatio: `${mock.aspectRatio}` }}
+                    className="flex h-full w-full items-center justify-center px-2 text-center text-[10px]"
+                    style={{ color: "#cbd5e1" }}
                   >
-                    {capturedImg ? (
-                      <img
-                        alt=""
-                        className="h-full w-full object-cover"
-                        src={capturedImg.src}
-                      />
-                    ) : (
-                      <div className="text-text-tertiary flex h-full w-full items-center justify-center text-[10px]">
-                        {t("点上方「捕获当前帧」预览裁切效果")}
-                      </div>
-                    )}
-                    <span
-                      className="absolute right-1.5 bottom-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-white"
-                      style={{ backgroundColor: "rgba(0,0,0,0.68)" }}
-                    >
-                      {mock.badgeText}
-                    </span>
-                    <span
-                      className="absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] text-white"
-                      style={{ backgroundColor: "rgba(0,0,0,0.58)" }}
-                    >
-                      {t(`feed.${mock.id}.name`)} · {t(`feed.${mock.id}.aspect`)}
+                    {capturing
+                      ? t("抓帧中…")
+                      : t("点上方「捕获当前帧」预览裁切效果")}
+                  </div>
+                )}
+                {activeFeedSpec.overlayStyle === "xhs" && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      top: 6,
+                      padding: "1px 5px",
+                      borderRadius: 999,
+                      backgroundColor: "rgba(0,0,0,0.48)",
+                      color: "#fff",
+                      fontSize: 9,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {activeFeedSpec.badgeText}
+                  </span>
+                )}
+                {activeFeedSpec.overlayStyle === "wx" && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      bottom: 6,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      backgroundColor: "rgba(0,0,0,0.58)",
+                      color: "#fff",
+                      fontSize: 9,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {activeFeedSpec.badgeText}
+                  </span>
+                )}
+                {activeFeedSpec.overlayStyle === "youtube" && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      bottom: 6,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      backgroundColor: "rgba(0,0,0,0.8)",
+                      color: "#fff",
+                      fontSize: 10,
+                      fontWeight: 600,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {activeFeedSpec.badgeText}
+                  </span>
+                )}
+                {activeFeedSpec.overlayStyle === "bili" && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      padding: "12px 7px 5px",
+                      background:
+                        "linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.72) 100%)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      color: "#fff",
+                      fontSize: 10,
+                      fontWeight: 500,
+                    }}
+                  >
+                    <span>▷ 12.4万 · 382</span>
+                    <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                      {activeFeedSpec.badgeText}
                     </span>
                   </div>
-                  <div className="space-y-1 p-2.5">
-                    <div
-                      className="text-text-primary text-xs font-medium leading-snug"
+                )}
+                {(activeFeedSpec.overlayStyle === "douyin-grid" ||
+                  activeFeedSpec.overlayStyle === "ig-reels") && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      padding: "16px 5px 5px",
+                      background:
+                        "linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.68) 100%)",
+                      color: "#fff",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 1,
+                    }}
+                  >
+                    {activeFeedSpec.overlayStyle === "douyin-grid" &&
+                      coverTitleOverride !== null && (
+                        <span
+                          style={{
+                            fontSize: 8.5,
+                            lineHeight: 1.2,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {feedTitleText}
+                        </span>
+                      )}
+                    <span style={{ fontSize: 9.5, fontWeight: 600 }}>
+                      {activeFeedSpec.badgeText}
+                    </span>
+                  </div>
+                )}
+                {activeFeedSpec.overlayStyle === "yt-shorts" && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      padding: "20px 6px 6px",
+                      background:
+                        "linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.78) 100%)",
+                      color: "#fff",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                    }}
+                  >
+                    <span
                       style={{
+                        fontSize: 9.5,
+                        fontWeight: 600,
+                        lineHeight: 1.22,
                         display: "-webkit-box",
-                        WebkitLineClamp: mock.titleLines,
+                        WebkitLineClamp: 2,
                         WebkitBoxOrient: "vertical",
                         overflow: "hidden",
                       }}
                     >
-                      {effectiveCoverTitle || t("请输入标题…")}
+                      {feedTitleText}
+                    </span>
+                    <span style={{ fontSize: 8.5, opacity: 0.88 }}>
+                      {t("feed.shortsViews")}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+            const isTightGrid =
+              activeFeedSpec.overlayStyle === "douyin-grid" ||
+              activeFeedSpec.overlayStyle === "ig-reels";
+            const isShorts = activeFeedSpec.overlayStyle === "yt-shorts";
+            const xhsAltRatios = [4 / 5, 3 / 4, 1, 3 / 4, 4 / 5, 1];
+            const mobileSlots = Array.from(
+              { length: activeFeedSpec.totalSlots },
+              (_, i) => i,
+            );
+
+            return (
+              <div className="space-y-3">
+                {/* Top Feed controls */}
+                <div className="border-divider bg-surface-overlay space-y-2.5 rounded-xl border p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {FEED_MOCKUPS.map((spec) => {
+                        const active = spec.id === activeFeedSpec.id;
+                        return (
+                          <button
+                            className={
+                              active
+                                ? "bg-surface-elevated text-text-primary border-divider rounded-md border px-2 py-1 text-[11px] font-medium shadow-sm"
+                                : "text-text-tertiary hover:text-text-primary hover:bg-surface-elevated/60 rounded-md border border-transparent px-2 py-1 text-[11px]"
+                            }
+                            key={spec.id}
+                            onClick={() => {
+                              setFeedSlotOffset(0);
+                              void update({
+                                ...state,
+                                platform: spec.platformId,
+                              });
+                            }}
+                            title={`${t(`feed.${spec.id}.name`)} · ${t(`feed.${spec.id}.aspect`)}`}
+                            type="button"
+                          >
+                            {t(`platform.${spec.platformId}.name`)}
+                          </button>
+                        );
+                      })}
                     </div>
-                    <div className="text-text-tertiary flex items-center justify-between gap-2 text-[10px]">
-                      {state.mockAuthor.trim() || state.mockAvatarUrl.trim() ? (
-                        <span className="flex min-w-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="bg-surface-elevated text-text-secondary rounded px-1.5 py-0.5 text-[10px]">
+                        {t(`feed.${activeFeedSpec.id}.aspect`)}
+                      </span>
+                      <button
+                        className="border-divider text-text-secondary hover:bg-surface-elevated hover:text-text-primary rounded-md border px-2 py-0.5 text-[10.5px]"
+                        onClick={() => setFeedSlotOffset((n) => n + 1)}
+                        type="button"
+                      >
+                        {t("feed.shuffleSlot")}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-text-secondary shrink-0 text-xs">
+                      {t("封面/信息流标题：")}
+                    </span>
+                    <input
+                      className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2.5 py-1 text-xs outline-none"
+                      onChange={(e) => setCoverTitleOverride(e.target.value)}
+                      placeholder={t("输入拟定发布标题以预览 1–2 行截断效果…")}
+                      value={effectiveCoverTitle}
+                    />
+                    {coverTitleOverride !== null && state.mockCaption.trim() && (
+                      <button
+                        className="border-divider text-text-secondary hover:text-text-primary shrink-0 rounded-md border px-2 py-1 text-[10.5px]"
+                        onClick={() => setCoverTitleOverride(null)}
+                        type="button"
+                      >
+                        {t("同步模拟文案")}
+                      </button>
+                    )}
+                    <Button
+                      disabled={aiBusy}
+                      onClick={() => void askAiFeedOptimization()}
+                      size="compact"
+                      variant="secondary"
+                    >
+                      {aiBusy ? t("发送中") : t("✦ 让 AI 优化封面/标题")}
+                    </Button>
+                  </div>
+                  <div className="text-text-tertiary text-[10.5px]">
+                    {t("feed.hint")}
+                  </div>
+                </div>
+
+                {/* Real in-context Feed showcase */}
+                <div
+                  className="flex w-full justify-center rounded-xl border border-slate-200/80 px-3 py-4"
+                  style={{ backgroundColor: "#f1f5f9" }}
+                >
+                  {activeFeedSpec.viewportKind === "mobile" ? (
+                    <div
+                      style={{
+                        width: "100%",
+                        maxWidth: 380,
+                        borderRadius: 24,
+                        border: "2px solid rgba(15,23,42,0.82)",
+                        backgroundColor: isTightGrid ? "#ffffff" : "#f3f4f6",
+                        overflow: "hidden",
+                        boxShadow: "0 10px 28px rgba(15,23,42,0.14)",
+                        color: "#0f172a",
+                      }}
+                    >
+                      {/* Mobile status bar */}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "7px 14px 5px",
+                          backgroundColor: "#ffffff",
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: "#0f172a",
+                        }}
+                      >
+                        <span>9:41</span>
+                        <span
+                          style={{
+                            width: 68,
+                            height: 15,
+                            borderRadius: 999,
+                            backgroundColor: "#0f172a",
+                          }}
+                        />
+                        <span
+                          style={{
+                            width: 16,
+                            height: 8,
+                            borderRadius: 2,
+                            border: "1px solid #0f172a",
+                            backgroundColor: "#0f172a",
+                          }}
+                        />
+                      </div>
+
+                      {/* Platform-specific mobile top chrome */}
+                      {activeFeedSpec.overlayStyle === "xhs" && (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "6px 14px 8px",
+                            backgroundColor: "#ffffff",
+                            borderBottom: "1px solid #e5e7eb",
+                            fontSize: 12,
+                          }}
+                        >
+                          <span style={{ color: "#94a3b8", fontSize: 12 }}>☰</span>
+                          <div style={{ display: "flex", gap: 18 }}>
+                            <span style={{ color: "#64748b" }}>
+                              {t("feed.tabFollow")}
+                            </span>
+                            <span
+                              style={{
+                                fontWeight: 700,
+                                color: "#0f172a",
+                                borderBottom: "2px solid #ff2442",
+                                paddingBottom: 2,
+                              }}
+                            >
+                              {t("feed.tabDiscover")}
+                            </span>
+                            <span style={{ color: "#64748b" }}>
+                              {t("feed.tabNearby")}
+                            </span>
+                          </div>
+                          <span style={{ color: "#64748b", fontSize: 12 }}>⌕</span>
+                        </div>
+                      )}
+                      {activeFeedSpec.overlayStyle === "wx" && (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "6px 14px 8px",
+                            backgroundColor: "#ffffff",
+                            borderBottom: "1px solid #e5e7eb",
+                            fontSize: 12,
+                            fontWeight: 600,
+                          }}
+                        >
+                          <span style={{ color: "#475569" }}>←</span>
+                          <span>{t("platform.wechat-channels.name")}</span>
+                          <span style={{ color: "#475569" }}>⌕</span>
+                        </div>
+                      )}
+                      {(activeFeedSpec.overlayStyle === "douyin-grid" ||
+                        activeFeedSpec.overlayStyle === "ig-reels") && (
+                        <div
+                          style={{
+                            backgroundColor: "#ffffff",
+                            borderBottom: "1px solid #e5e7eb",
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 10,
+                              padding: "8px 14px",
+                            }}
+                          >
+                            {renderFeedAvatar(36)}
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                }}
+                              >
+                                @{feedAuthorName}
+                              </div>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  gap: 8,
+                                  marginTop: 5,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: 44,
+                                    height: 6,
+                                    borderRadius: 99,
+                                    backgroundColor: "#e2e8f0",
+                                  }}
+                                />
+                                <span
+                                  style={{
+                                    width: 34,
+                                    height: 6,
+                                    borderRadius: 99,
+                                    backgroundColor: "#e2e8f0",
+                                  }}
+                                />
+                                <span
+                                  style={{
+                                    width: 38,
+                                    height: 6,
+                                    borderRadius: 99,
+                                    backgroundColor: "#e2e8f0",
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns:
+                                activeFeedSpec.overlayStyle === "ig-reels"
+                                  ? "repeat(3, 1fr)"
+                                  : "repeat(2, 1fr)",
+                              textAlign: "center",
+                              fontSize: 11,
+                              color: "#64748b",
+                            }}
+                          >
+                            {activeFeedSpec.overlayStyle === "ig-reels" ? (
+                              <>
+                                <span style={{ padding: "6px 0" }}>⊞</span>
+                                <span
+                                  style={{
+                                    padding: "6px 0",
+                                    fontWeight: 700,
+                                    color: "#0f172a",
+                                    borderBottom: "2px solid #0f172a",
+                                  }}
+                                >
+                                  Reels
+                                </span>
+                                <span style={{ padding: "6px 0" }}>◎</span>
+                              </>
+                            ) : (
+                              <>
+                                <span
+                                  style={{
+                                    padding: "6px 0",
+                                    fontWeight: 700,
+                                    color: "#0f172a",
+                                    borderBottom: "2px solid #0f172a",
+                                  }}
+                                >
+                                  {t("feed.tabWorks")}
+                                </span>
+                                <span style={{ padding: "6px 0" }}>
+                                  {t("feed.tabLikes")}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {activeFeedSpec.overlayStyle === "yt-shorts" && (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "6px 14px 8px",
+                            backgroundColor: "#ffffff",
+                            borderBottom: "1px solid #e5e7eb",
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              fontSize: 13,
+                              fontWeight: 700,
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: 4,
+                                backgroundColor: "#ef4444",
+                                color: "#fff",
+                                fontSize: 8,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              ▶
+                            </span>
+                            <span>Shorts</span>
+                          </div>
+                          <span style={{ color: "#64748b", fontSize: 12 }}>⌕</span>
+                        </div>
+                      )}
+
+                      {/* Mobile feed grid */}
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: `repeat(${activeFeedSpec.columns}, minmax(0, 1fr))`,
+                          gap: isTightGrid ? 2 : 8,
+                          padding: isTightGrid ? 2 : 8,
+                          alignItems: "start",
+                        }}
+                      >
+                        {mobileSlots.map((idx) => {
+                          const isUser = idx === activeFeedSlot;
+                          if (isTightGrid) {
+                            return isUser ? (
+                              <div
+                                key={idx}
+                                style={{
+                                  position: "relative",
+                                  overflow: "hidden",
+                                  outline: "2px solid #2563eb",
+                                  outlineOffset: -2,
+                                }}
+                              >
+                                {renderRealCover(activeFeedSpec.aspectRatio)}
+                              </div>
+                            ) : (
+                              <div
+                                key={idx}
+                                style={{
+                                  aspectRatio: `${activeFeedSpec.aspectRatio}`,
+                                  backgroundColor: "#ffffff",
+                                  border: "1px solid #e2e8f0",
+                                  boxSizing: "border-box",
+                                }}
+                              />
+                            );
+                          }
+                          if (isShorts) {
+                            return isUser ? (
+                              <div
+                                key={idx}
+                                style={{
+                                  borderRadius: 8,
+                                  overflow: "hidden",
+                                  boxShadow: "0 0 0 2px #2563eb",
+                                }}
+                              >
+                                {renderRealCover(activeFeedSpec.aspectRatio)}
+                              </div>
+                            ) : (
+                              <div
+                                key={idx}
+                                style={{
+                                  aspectRatio: `${activeFeedSpec.aspectRatio}`,
+                                  borderRadius: 8,
+                                  backgroundColor: "#ffffff",
+                                  border: "1px solid #e2e8f0",
+                                  boxSizing: "border-box",
+                                }}
+                              />
+                            );
+                          }
+                          // Card-based mobile feeds: Xiaohongshu / WeChat Channels
+                          const cardRatio =
+                            activeFeedSpec.overlayStyle === "xhs"
+                              ? (xhsAltRatios[idx % xhsAltRatios.length] ?? 3 / 4)
+                              : activeFeedSpec.aspectRatio;
+                          return isUser ? (
+                            <div
+                              key={idx}
+                              style={{
+                                borderRadius: 8,
+                                overflow: "hidden",
+                                backgroundColor: "#ffffff",
+                                border: "1px solid #cbd5e1",
+                                boxShadow: "0 0 0 2px #2563eb",
+                              }}
+                            >
+                              {renderRealCover(activeFeedSpec.aspectRatio)}
+                              <div style={{ padding: "6px 7px 7px" }}>
+                                <div
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 600,
+                                    lineHeight: 1.32,
+                                    color: "#0f172a",
+                                    display: "-webkit-box",
+                                    WebkitLineClamp: activeFeedSpec.titleLines,
+                                    WebkitBoxOrient: "vertical",
+                                    overflow: "hidden",
+                                    minHeight: 27,
+                                  }}
+                                >
+                                  {feedTitleText}
+                                </div>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: 4,
+                                    marginTop: 5,
+                                    fontSize: 9,
+                                    color: "#64748b",
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      minWidth: 0,
+                                    }}
+                                  >
+                                    {renderFeedAvatar(15)}
+                                    <span
+                                      style={{
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      {feedAuthorName}
+                                    </span>
+                                  </span>
+                                  <span style={{ flexShrink: 0 }}>♡ 1.2k</span>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              key={idx}
+                              style={{
+                                borderRadius: 8,
+                                overflow: "hidden",
+                                backgroundColor: "#ffffff",
+                                border: "1px solid #e2e8f0",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: "100%",
+                                  aspectRatio: `${cardRatio}`,
+                                  backgroundColor: "#ffffff",
+                                  borderBottom: "1px solid #f1f5f9",
+                                }}
+                              />
+                              <div style={{ padding: "7px 7px 8px" }}>
+                                <div
+                                  style={{
+                                    width: "86%",
+                                    height: 8,
+                                    borderRadius: 4,
+                                    backgroundColor: "#f1f5f9",
+                                  }}
+                                />
+                                <div
+                                  style={{
+                                    width: "58%",
+                                    height: 8,
+                                    borderRadius: 4,
+                                    backgroundColor: "#f1f5f9",
+                                    marginTop: 5,
+                                  }}
+                                />
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    marginTop: 7,
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: 14,
+                                      height: 14,
+                                      borderRadius: "50%",
+                                      backgroundColor: "#f1f5f9",
+                                    }}
+                                  />
+                                  <span
+                                    style={{
+                                      width: 28,
+                                      height: 6,
+                                      borderRadius: 4,
+                                      backgroundColor: "#f1f5f9",
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Mobile bottom nav bar */}
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "7px 0 6px",
+                          backgroundColor: "#ffffff",
+                          borderTop: "1px solid #e5e7eb",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "78%",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                          }}
+                        >
+                          {[0, 1, 2, 3].map((dot) => (
+                            <span
+                              key={dot}
+                              style={{
+                                width: dot === 2 ? 22 : 14,
+                                height: dot === 2 ? 14 : 10,
+                                borderRadius: dot === 2 ? 4 : 3,
+                                backgroundColor:
+                                  dot === 0 ? "#cbd5e1" : "#f1f5f9",
+                                border: "1px solid #e2e8f0",
+                              }}
+                            />
+                          ))}
+                        </div>
+                        <span
+                          style={{
+                            width: 96,
+                            height: 3.5,
+                            borderRadius: 999,
+                            backgroundColor: "#0f172a",
+                            opacity: 0.25,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    /* Desktop feed frame: Bilibili / YouTube */
+                    <div
+                      style={{
+                        width: "100%",
+                        maxWidth: 860,
+                        borderRadius: 14,
+                        border: "1px solid rgba(148,163,184,0.38)",
+                        backgroundColor: "#f6f7f9",
+                        overflow: "hidden",
+                        boxShadow: "0 8px 24px rgba(15,23,42,0.08)",
+                        color: "#0f172a",
+                      }}
+                    >
+                      {/* Desktop top bar */}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          padding: "10px 14px",
+                          backgroundColor: "#ffffff",
+                          borderBottom: "1px solid #e5e7eb",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                            fontSize: 13,
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
                           <span
                             style={{
-                              width: 16,
-                              height: 16,
-                              borderRadius: "50%",
-                              overflow: "hidden",
-                              background: "linear-gradient(135deg, #334155, #0f172a)",
-                              color: "#fff",
-                              fontSize: 8.5,
-                              fontWeight: 700,
+                              width: 18,
+                              height: 12,
+                              borderRadius: 3,
+                              backgroundColor:
+                                activeFeedSpec.overlayStyle === "bili"
+                                  ? "#00a1d6"
+                                  : "#ff0033",
                               display: "inline-flex",
                               alignItems: "center",
                               justifyContent: "center",
-                              flexShrink: 0,
+                              color: "#fff",
+                              fontSize: 7,
                             }}
                           >
-                            {state.mockAvatarUrl.trim() ? (
-                              <img
-                                alt=""
-                                src={state.mockAvatarUrl.trim()}
-                                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                              />
-                            ) : (
-                              [...state.mockAuthor.trim().replace(/^@+/, "")][0] || t("avatar.me")
-                            )}
+                            ▶
                           </span>
-                          <span className="truncate">
-                            {t("{author} · 刚刚", {
-                              author: state.mockAuthor.trim().replace(/^@+/, "") || t("创作者示例"),
-                            })}
-                          </span>
+                          <span>{t(`platform.${activeFeedSpec.platformId}.name`)}</span>
+                        </div>
+                        <div
+                          style={{
+                            flex: "1 1 180px",
+                            maxWidth: 340,
+                            height: 26,
+                            borderRadius: 999,
+                            backgroundColor: "#f1f5f9",
+                            border: "1px solid #e2e8f0",
+                            display: "flex",
+                            alignItems: "center",
+                            padding: "0 12px",
+                            fontSize: 10.5,
+                            color: "#94a3b8",
+                          }}
+                        >
+                          {t("feed.searchPlaceholder")}
+                        </div>
+                        {renderFeedAvatar(24)}
+                      </div>
+
+                      {/* Category chips */}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "8px 14px 0",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <span
+                          style={{
+                            padding: "3px 10px",
+                            borderRadius: 6,
+                            backgroundColor: "#0f172a",
+                            color: "#ffffff",
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {t("feed.allChip")}
                         </span>
-                      ) : (
-                        <span>{t("{author} · 刚刚", { author: t("创作者示例") })}</span>
-                      )}
-                      <span className="shrink-0">{t("最多 {n} 行", { n: mock.titleLines })}</span>
+                        {[48, 56, 44, 60].map((w, i) => (
+                          <span
+                            key={i}
+                            style={{
+                              width: w,
+                              height: 20,
+                              borderRadius: 6,
+                              backgroundColor: "#ffffff",
+                              border: "1px solid #e2e8f0",
+                              flexShrink: 0,
+                            }}
+                          />
+                        ))}
+                      </div>
+
+                      {/* Desktop card grid */}
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns:
+                            "repeat(auto-fill, minmax(210px, 1fr))",
+                          gap: 12,
+                          padding: 14,
+                        }}
+                      >
+                        {mobileSlots.map((idx) => {
+                          const isUser = idx === activeFeedSlot;
+                          if (!isUser) {
+                            return (
+                              <div
+                                key={idx}
+                                style={{
+                                  borderRadius: 10,
+                                  overflow: "hidden",
+                                  backgroundColor: "#ffffff",
+                                  border: "1px solid #e2e8f0",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: "100%",
+                                    aspectRatio: "16 / 9",
+                                    backgroundColor: "#ffffff",
+                                    borderBottom: "1px solid #f1f5f9",
+                                  }}
+                                />
+                                <div style={{ padding: "9px 10px 10px" }}>
+                                  <div
+                                    style={{
+                                      width: "90%",
+                                      height: 9,
+                                      borderRadius: 4,
+                                      backgroundColor: "#f1f5f9",
+                                    }}
+                                  />
+                                  <div
+                                    style={{
+                                      width: "62%",
+                                      height: 9,
+                                      borderRadius: 4,
+                                      backgroundColor: "#f1f5f9",
+                                      marginTop: 6,
+                                    }}
+                                  />
+                                  <div
+                                    style={{
+                                      width: "44%",
+                                      height: 7,
+                                      borderRadius: 4,
+                                      backgroundColor: "#f1f5f9",
+                                      marginTop: 8,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div
+                              key={idx}
+                              style={{
+                                borderRadius: 10,
+                                overflow: "hidden",
+                                backgroundColor: "#ffffff",
+                                border: "1px solid #cbd5e1",
+                                boxShadow: "0 0 0 2px #2563eb",
+                              }}
+                            >
+                              {renderRealCover(16 / 9)}
+                              {activeFeedSpec.overlayStyle === "bili" ? (
+                                <div style={{ padding: "8px 10px 9px" }}>
+                                  <div
+                                    style={{
+                                      fontSize: 11.5,
+                                      fontWeight: 600,
+                                      lineHeight: 1.35,
+                                      color: "#0f172a",
+                                      display: "-webkit-box",
+                                      WebkitLineClamp: 2,
+                                      WebkitBoxOrient: "vertical",
+                                      overflow: "hidden",
+                                      minHeight: 31,
+                                    }}
+                                  >
+                                    {feedTitleText}
+                                  </div>
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 5,
+                                      marginTop: 6,
+                                      fontSize: 10,
+                                      color: "#64748b",
+                                    }}
+                                  >
+                                    <span
+                                      style={{
+                                        border: "1px solid #cbd5e1",
+                                        borderRadius: 3,
+                                        padding: "0 3px",
+                                        fontSize: 8.5,
+                                        lineHeight: 1.3,
+                                      }}
+                                    >
+                                      UP
+                                    </span>
+                                    <span
+                                      style={{
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      {t("{author} · 刚刚", {
+                                        author: feedAuthorName,
+                                      })}
+                                    </span>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "flex-start",
+                                    gap: 8,
+                                    padding: "9px 10px 10px",
+                                  }}
+                                >
+                                  {renderFeedAvatar(26)}
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div
+                                      style={{
+                                        fontSize: 11.5,
+                                        fontWeight: 600,
+                                        lineHeight: 1.32,
+                                        color: "#0f172a",
+                                        display: "-webkit-box",
+                                        WebkitLineClamp: 2,
+                                        WebkitBoxOrient: "vertical",
+                                        overflow: "hidden",
+                                      }}
+                                    >
+                                      {feedTitleText}
+                                    </div>
+                                    <div
+                                      style={{
+                                        marginTop: 4,
+                                        fontSize: 10,
+                                        color: "#64748b",
+                                        whiteSpace: "nowrap",
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                      }}
+                                    >
+                                      {t("feed.viewsMeta", {
+                                        author: feedAuthorName,
+                                      })}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          </div>
+              </div>
+            );
+          })()
         ) : (
         <div
           style={{

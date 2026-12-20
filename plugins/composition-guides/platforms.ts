@@ -1341,52 +1341,135 @@ export function resolveUiElementDisplay(
 
 export type FeedMockupSpec = {
   id: string;
+  platformId: string;
   name: string;
   aspectRatio: number;
   aspectLabel: string;
   titleLines: 1 | 2;
-  overlayStyle: "xhs" | "bili" | "douyin-grid" | "youtube";
+  viewportKind: "mobile" | "desktop";
+  columns: 2 | 3;
+  totalSlots: number;
+  defaultSlotIndex: number;
+  overlayStyle:
+    | "xhs"
+    | "bili"
+    | "douyin-grid"
+    | "youtube"
+    | "wx"
+    | "ig-reels"
+    | "yt-shorts";
   badgeText: string;
 };
 
 export const FEED_MOCKUPS: readonly FeedMockupSpec[] = [
   {
     id: "xhs-dual",
+    platformId: "xiaohongshu",
     name: "小红书双列",
     aspectRatio: 3 / 4,
     aspectLabel: "3:4 竖图",
     titleLines: 2,
+    viewportKind: "mobile",
+    columns: 2,
+    totalSlots: 6,
+    defaultSlotIndex: 1,
     overlayStyle: "xhs",
     badgeText: "▶ 01:24",
   },
   {
-    id: "bili-home",
-    name: "B站首页推荐",
-    aspectRatio: 16 / 9,
-    aspectLabel: "16:9 横版",
-    titleLines: 2,
-    overlayStyle: "bili",
-    badgeText: "04:18",
-  },
-  {
     id: "douyin-grid",
+    platformId: "douyin",
     name: "抖音主页 3 列",
     aspectRatio: 3 / 4,
     aspectLabel: "3:4 主页裁切",
     titleLines: 1,
+    viewportKind: "mobile",
+    columns: 3,
+    totalSlots: 9,
+    defaultSlotIndex: 1,
     overlayStyle: "douyin-grid",
-    badgeText: "▶ 12.4万",
+    badgeText: "▷ 12.4w",
+  },
+  {
+    id: "wx-feed",
+    platformId: "wechat-channels",
+    name: "视频号双列",
+    aspectRatio: 6 / 7,
+    aspectLabel: "6:7 封面",
+    titleLines: 2,
+    viewportKind: "mobile",
+    columns: 2,
+    totalSlots: 6,
+    defaultSlotIndex: 0,
+    overlayStyle: "wx",
+    badgeText: "▶ 01:15",
+  },
+  {
+    id: "bili-home",
+    platformId: "bilibili",
+    name: "B站首页推荐",
+    aspectRatio: 16 / 9,
+    aspectLabel: "16:9 横版",
+    titleLines: 2,
+    viewportKind: "desktop",
+    columns: 3,
+    totalSlots: 6,
+    defaultSlotIndex: 1,
+    overlayStyle: "bili",
+    badgeText: "04:18",
   },
   {
     id: "yt-feed",
+    platformId: "youtube",
     name: "YouTube 推荐流",
     aspectRatio: 16 / 9,
     aspectLabel: "16:9 横版",
     titleLines: 2,
+    viewportKind: "desktop",
+    columns: 3,
+    totalSlots: 6,
+    defaultSlotIndex: 1,
     overlayStyle: "youtube",
     badgeText: "8:42",
   },
+  {
+    id: "yt-shorts-grid",
+    platformId: "youtube-shorts",
+    name: "Shorts 推荐栏",
+    aspectRatio: 9 / 16,
+    aspectLabel: "9:16 竖版",
+    titleLines: 2,
+    viewportKind: "mobile",
+    columns: 3,
+    totalSlots: 6,
+    defaultSlotIndex: 1,
+    overlayStyle: "yt-shorts",
+    badgeText: "18K",
+  },
+  {
+    id: "ig-reels-grid",
+    platformId: "instagram-reels",
+    name: "Reels 主页 3 列",
+    aspectRatio: 3 / 4,
+    aspectLabel: "3:4 主页裁切",
+    titleLines: 1,
+    viewportKind: "mobile",
+    columns: 3,
+    totalSlots: 9,
+    defaultSlotIndex: 1,
+    overlayStyle: "ig-reels",
+    badgeText: "▷ 24.8K",
+  },
 ];
+
+export function resolveFeedMockupForPlatform(
+  platformId: string,
+): FeedMockupSpec {
+  return (
+    FEED_MOCKUPS.find((item) => item.platformId === platformId) ??
+    FEED_MOCKUPS[0]!
+  );
+}
 
 export function getPlatform(id: string): PlatformProfile {
   return (
