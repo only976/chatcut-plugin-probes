@@ -128,6 +128,8 @@ const MESSAGES: Record<string, Entry> = {
   声音: { en: "Audio", "zh-hant": "聲音", ja: "音声", es: "Audio" },
   节奏: { en: "Pacing", "zh-hant": "節奏", ja: "テンポ", es: "Ritmo" },
   其他: { en: "Other", "zh-hant": "其他", ja: "その他", es: "Otro" },
+  全屏: { en: "Fullscreen", "zh-hant": "全螢幕", ja: "全画面", es: "Pantalla completa" },
+  取消全屏: { en: "Exit fullscreen", "zh-hant": "取消全螢幕", ja: "全画面解除", es: "Salir de pantalla completa" },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

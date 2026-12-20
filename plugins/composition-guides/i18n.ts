@@ -859,6 +859,18 @@ const MESSAGES: Record<string, Entry> = {
     ja: "元映像 {source} → {platform} {ratio}：左右黒帯（映像幅 {pct}%、帯各 {bar}%）。映像に重なる UI のみ表示。",
     es: "Origen {source} → {platform} {ratio}: bandas laterales (video {pct}% de ancho, {bar}% cada lado). Solo se marca la UI sobre el video.",
   },
+  全屏: {
+    en: "Fullscreen",
+    "zh-hant": "全螢幕",
+    ja: "全画面",
+    es: "Pantalla completa",
+  },
+  取消全屏: {
+    en: "Exit fullscreen",
+    "zh-hant": "取消全螢幕",
+    ja: "全画面解除",
+    es: "Salir de pantalla completa",
+  },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

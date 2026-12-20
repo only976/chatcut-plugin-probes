@@ -7,6 +7,7 @@ import {
   type DragEvent as ReactDragEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -852,8 +853,67 @@ export function apply(ctx: PluginClientContext) {
       () => new Set(),
     );
     const [bulkBusy, setBulkBusy] = useState(false);
+    const [fullscreen, setFullscreen] = useState(false);
     const panelRef = useRef<HTMLDivElement | null>(null);
     const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+    useLayoutEffect(() => {
+      const el = panelRef.current;
+      if (!el) return;
+      const doc = el.ownerDocument;
+      if (fullscreen) {
+        if (typeof el.showPopover === "function") {
+          el.setAttribute("popover", "manual");
+          try {
+            el.showPopover();
+          } catch {
+            // already open or unsupported
+          }
+        } else {
+          try {
+            void el.requestFullscreen?.();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return () => {
+        if (fullscreen) {
+          try {
+            el.hidePopover?.();
+          } catch {
+            // ignore
+          }
+          el.removeAttribute("popover");
+          if (doc.fullscreenElement === el) {
+            void doc.exitFullscreen?.().catch(() => undefined);
+          }
+        }
+      };
+    }, [fullscreen]);
+
+    useEffect(() => {
+      if (!fullscreen) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (selected) return;
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setFullscreen(false);
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, [fullscreen, selected]);
     const [toast, setToast] = useState<string | null>(null);
     const [testingId, setTestingId] = useState<string | null>(null);
     const [testResults, setTestResults] = useState<
@@ -1984,6 +2044,27 @@ export function apply(ctx: PluginClientContext) {
       <div
         className="bg-background text-text-primary relative flex h-full min-h-0 flex-col overflow-hidden"
         ref={panelRef}
+        style={
+          fullscreen
+            ? {
+                position: "fixed",
+                inset: "40px 0 0 0",
+                width: "100vw",
+                height: "calc(100vh - 40px)",
+                maxWidth: "none",
+                maxHeight: "none",
+                margin: 0,
+                padding: 0,
+                border: 0,
+                borderTop: "1px solid var(--divider)",
+                background: "var(--background)",
+                color: "var(--text-primary)",
+                zIndex: 99900,
+                overflow: "hidden",
+                boxSizing: "border-box",
+              }
+            : undefined
+        }
       >
         {/* Compact toolbar tabs aligned with the built-in Media Pool */}
         <div className="border-divider bg-background flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
@@ -2024,8 +2105,21 @@ export function apply(ctx: PluginClientContext) {
             {t("设置")}
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.10.1
+            v0.10.2
           </span>
+          <button
+            aria-pressed={fullscreen}
+            className={
+              fullscreen
+                ? "border-divider bg-surface-elevated text-text-primary rounded-control border px-1.5 py-0.5 text-[10px] font-medium"
+                : "text-text-secondary hover:bg-surface-tint hover:text-text-primary rounded-control px-1.5 py-0.5 text-[10px]"
+            }
+            onClick={() => setFullscreen((prev) => !prev)}
+            title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
+            type="button"
+          >
+            {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
+          </button>
         </div>
 
         {view === "settings" ? (

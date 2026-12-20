@@ -1,6 +1,6 @@
 import { translateFor } from "./i18n";
 import type { FileActions } from "@chatcut/plugin";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentShortcutMatchResult,
   ShortcutConflictReport,
@@ -194,6 +194,65 @@ export function QuickActionsWorkspacePanel({
   const [agentMatching, setAgentMatching] = useState(false);
   const [agentMatchResult, setAgentMatchResult] =
     useState<AgentShortcutMatchResult | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    if (fullscreen) {
+      if (typeof el.showPopover === "function") {
+        el.setAttribute("popover", "manual");
+        try {
+          el.showPopover();
+        } catch {
+          // already open or unsupported
+        }
+      } else {
+        try {
+          void el.requestFullscreen?.();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return () => {
+      if (fullscreen) {
+        try {
+          el.hidePopover?.();
+        } catch {
+          // ignore
+        }
+        el.removeAttribute("popover");
+        if (doc.fullscreenElement === el) {
+          void doc.exitFullscreen?.().catch(() => undefined);
+        }
+      }
+    };
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (recordingTarget || conflictDrawerOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen, recordingTarget, conflictDrawerOpen]);
 
   // Macro & preset studio state
   const [selectedMacroId, setSelectedMacroId] = useState<string>(
@@ -743,7 +802,7 @@ export function QuickActionsWorkspacePanel({
   }, [errorCount]);
 
   return (
-    <div className="qa-root" ref={rootRef}>
+    <div className={`qa-root ${fullscreen ? "is-fullscreen" : ""}`} ref={rootRef}>
       {/* Top Bar */}
       <div className="qa-topbar">
         <div className="qa-title-group">
@@ -807,6 +866,15 @@ export function QuickActionsWorkspacePanel({
               : warningCount > 0
                 ? `🟡 ${tr("{n} 个系统键风险", { n: warningCount })}`
                 : `✓ ${tr("冲突检测 ({n})", { n: totalBound })}`}
+          </button>
+          <button
+            aria-pressed={fullscreen}
+            className={`qa-btn ${fullscreen ? "is-primary" : ""}`}
+            onClick={() => setFullscreen((prev) => !prev)}
+            title={`${fullscreen ? tr("取消全屏") : tr("全屏")} (Esc)`}
+            type="button"
+          >
+            {fullscreen ? `⤡ ${tr("取消全屏")}` : `⤢ ${tr("全屏")}`}
           </button>
         </div>
       </div>

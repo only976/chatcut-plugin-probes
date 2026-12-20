@@ -128,6 +128,18 @@ const MESSAGES: Record<string, Entry> = {
     ja: "自動で英語検索",
     es: "Traducir búsquedas al inglés",
   },
+  全屏: {
+    en: "Fullscreen",
+    "zh-hant": "全螢幕",
+    ja: "全画面",
+    es: "Pantalla completa",
+  },
+  取消全屏: {
+    en: "Exit fullscreen",
+    "zh-hant": "取消全螢幕",
+    ja: "全画面解除",
+    es: "Salir de pantalla completa",
+  },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

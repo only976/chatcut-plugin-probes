@@ -1,4 +1,7 @@
-# cut-review（成片审阅 v0.8.3）
+# cut-review（成片审阅 v0.8.4）
+
+- **0.8.4 新增窗内全屏 / 取消全屏按钮（`⤢ 全屏` / `⤡ 取消全屏`）**：
+  - 基于 Chromium Top Layer（`popover="manual"` + `showPopover()`/`hidePopover()`，支持不支持环境回退 `requestFullscreen`），在不触发 macOS Space 切换的前提下覆盖 Dockview 主工作区（保留顶部 40px 标题栏），并支持按 `Esc` 退出与 5 语言文案。
 
 - **0.8.3 左右构图布局 & AI 派单框语义/关键帧序列消除歧义**：
   - 双栏左右构图阈值由 `760px` 下调至 `540px`（右侧编辑栏 `clamp(230px, 44%, 330px)`），常规停靠宽度下直接左右并排减少纵向空间浪费；矮面板（`< 560px`）自动隐藏底部快捷键提示。

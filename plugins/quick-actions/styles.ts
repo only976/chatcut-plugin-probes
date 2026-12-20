@@ -329,6 +329,24 @@ export const QUICK_ACTIONS_CSS = `
   color: var(--text-primary);
   font-size: 12px;
 }
+.qa-root.is-fullscreen,
+.qa-root.is-fullscreen:popover-open {
+  position: fixed;
+  inset: 40px 0 0 0;
+  width: 100vw;
+  height: calc(100vh - 40px);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--divider);
+  padding: 12px 14px;
+  background: var(--background);
+  color: var(--text-primary);
+  z-index: 99900;
+  overflow: hidden;
+  box-sizing: border-box;
+}
 .qa-topbar {
   flex: 0 0 auto;
   display: flex;

@@ -8,6 +8,7 @@ import type {
 } from "@chatcut/plugin";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -183,6 +184,7 @@ function readCutItems(
 
 const CUT_REVIEW_CSS = `
 .cr-root { box-sizing: border-box; width: 100%; position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; overflow: hidden; padding: 10px; background: var(--background); color: var(--text-primary); font-size: 12px; }
+.cr-root.is-fullscreen, .cr-root.is-fullscreen:popover-open { position: fixed; inset: 40px 0 0 0; width: 100vw; height: calc(100vh - 40px); max-width: none; max-height: none; margin: 0; border: 0; border-top: 1px solid var(--divider); padding: 10px 12px; background: var(--background); color: var(--text-primary); z-index: 99900; overflow: hidden; box-sizing: border-box; }
 .cr-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 28px; }
 .cr-title { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--text-primary); }
 .cr-topmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
@@ -336,6 +338,7 @@ export function apply(ctx: PluginClientContext) {
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [panelWidth, setPanelWidth] = useState(0);
     const [panelHeight, setPanelHeight] = useState(0);
+    const [fullscreen, setFullscreen] = useState(false);
     const [aiOpen, setAiOpen] = useState(false);
     const [aiChatId, setAiChatId] = useState("");
     const [aiBusy, setAiBusy] = useState(false);
@@ -573,16 +576,73 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    // Keyboard shortcuts: ↑/↓ jump between comments, N focuses composer.
+    useLayoutEffect(() => {
+      const el = rootRef.current;
+      if (!el) return;
+      const doc = el.ownerDocument;
+      const measure = () => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          setPanelWidth(rect.width);
+          setPanelHeight(rect.height);
+        }
+      };
+      if (fullscreen) {
+        if (typeof el.showPopover === "function") {
+          el.setAttribute("popover", "manual");
+          try {
+            el.showPopover();
+          } catch {
+            // already open or unsupported
+          }
+        } else {
+          try {
+            void el.requestFullscreen?.();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      const raf = requestAnimationFrame(measure);
+      return () => {
+        cancelAnimationFrame(raf);
+        if (fullscreen) {
+          try {
+            el.hidePopover?.();
+          } catch {
+            // ignore
+          }
+          el.removeAttribute("popover");
+          if (doc.fullscreenElement === el) {
+            void doc.exitFullscreen?.().catch(() => undefined);
+          }
+        }
+      };
+    }, [fullscreen]);
+
+    // Keyboard shortcuts: ↑/↓ jump between comments, N focuses composer, Esc exits fullscreen.
     const liveRef = useRef({
       items: [] as CutReviewItem[],
       jump: (_direction: -1 | 1) => undefined as void,
       composer: null as HTMLTextAreaElement | null,
+      fullscreen: false,
+      hasOverlayUi: false,
+      exitFullscreen: () => undefined as void,
     });
     liveRef.current = {
       items,
       jump: jumpAdjacent,
       composer: composerRef.current,
+      fullscreen,
+      hasOverlayUi:
+        cut.pinMode ||
+        cut.boxMode ||
+        cut.arrowMode ||
+        Boolean(editingId) ||
+        importOpen ||
+        exportOpen ||
+        aiOpen,
+      exitFullscreen: () => setFullscreen(false),
     };
     useEffect(() => {
       const onKeyDown = (event: KeyboardEvent) => {
@@ -623,6 +683,9 @@ export function apply(ctx: PluginClientContext) {
         } else if (event.key.toLowerCase() === "n") {
           event.preventDefault();
           live.composer?.focus();
+        } else if (event.key === "Escape" && live.fullscreen && !live.hasOverlayUi) {
+          event.preventDefault();
+          live.exitFullscreen();
         }
       };
       window.addEventListener("keydown", onKeyDown);
@@ -1123,6 +1186,15 @@ export function apply(ctx: PluginClientContext) {
           >
             ✦ {t("交给AI修改")}
             {counts.open > 0 ? ` (${counts.open})` : ""}
+          </button>
+          <button
+            aria-pressed={fullscreen}
+            className={`cr-btn ${fullscreen ? "is-active" : ""}`}
+            onClick={() => setFullscreen((prev) => !prev)}
+            title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
+            type="button"
+          >
+            {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
           </button>
         </div>
       </div>
@@ -1676,7 +1748,7 @@ export function apply(ctx: PluginClientContext) {
     );
 
     return (
-      <div className="cr-root" ref={rootRef}>
+      <div className={`cr-root ${fullscreen ? "is-fullscreen" : ""}`} ref={rootRef}>
         <style>{CUT_REVIEW_CSS}</style>
         {alert}
         {topbar}

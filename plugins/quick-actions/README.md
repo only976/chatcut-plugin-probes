@@ -1,4 +1,7 @@
-# quick-actions（快捷命令台 v0.11.0）
+# quick-actions（快捷命令台 v0.11.1）
+
+- **0.11.1 新增窗内全屏 / 取消全屏按钮（`⤢ 全屏` / `⤡ 取消全屏`）**：
+  - 基于 Chromium Top Layer（`popover="manual"` + `showPopover()`/`hidePopover()`，支持不支持环境回退 `requestFullscreen`），保留顶部 40px 标题栏覆盖主工作区，并支持 `Esc` 退出（录键或冲突抽屉展开时不抢键）与 5 语言文案。
 
 - **0.11.0 热键冲突「✦ Agent 智能匹配」闭环**：
   - 热键冲突检测抽屉新增 **「✦ Agent 智能匹配」** 按钮：自动收集当前全部已绑热键审计结果与经宿主实时探测无冲突的候选键池，通过 `ctx.sessions` 派发给 ChatCut Agent 规划语义化方案；解析回复 JSON 后逐项再次通过宿主 `shortcuts.register` 与系统热键风险检测复核，仅将真正安全无冲突的建议自动写入生效，跳过冲突/高风险项并展示变更明细（支持进行中随时取消）。

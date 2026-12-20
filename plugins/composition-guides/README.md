@@ -1,4 +1,7 @@
-# composition-guides（平台安全区参考台 v0.6.0）
+# composition-guides（平台安全区参考台 v0.6.2）
+
+- **0.6.2 新增窗内全屏 / 取消全屏按钮（`⤢ 全屏` / `⤡ 取消全屏`）**：
+  - 基于 Chromium Top Layer（`popover="manual"` + `showPopover()`/`hidePopover()`，支持不支持环境回退 `requestFullscreen`），保留顶部 40px 标题栏覆盖主工作区，并支持 `Esc` 退出与 5 语言文案。
 
 - **0.6.0 5 语言国际化（跟随主程序）**：
   - 通过 `ctx.locale` 注册 `en` / `zh` / `zh-hant` / `ja` / `es` 五套完整词典（[i18n.ts](./i18n.ts)），粒度与 ChatCut 主程序 `@chatcut/i18n` 一致，自动跟随宿主语言切换。

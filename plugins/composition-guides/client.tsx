@@ -2111,10 +2111,68 @@ export function apply(ctx: PluginClientContext) {
     const [coverTitleOverride, setCoverTitleOverride] = useState<string | null>(null);
     const [showAllWarnings, setShowAllWarnings] = useState(false);
     const [avatarBusy, setAvatarBusy] = useState(false);
+    const [fullscreen, setFullscreen] = useState(false);
     const avatarInputRef = useRef<HTMLInputElement | null>(null);
     const saveTimerRef = useRef<number | undefined>(undefined);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const panelActive = useElementVisible(rootRef);
+
+    useLayoutEffect(() => {
+      const el = rootRef.current;
+      if (!el) return;
+      const doc = el.ownerDocument;
+      if (fullscreen) {
+        if (typeof el.showPopover === "function") {
+          el.setAttribute("popover", "manual");
+          try {
+            el.showPopover();
+          } catch {
+            // already open or unsupported
+          }
+        } else {
+          try {
+            void el.requestFullscreen?.();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return () => {
+        if (fullscreen) {
+          try {
+            el.hidePopover?.();
+          } catch {
+            // ignore
+          }
+          el.removeAttribute("popover");
+          if (doc.fullscreenElement === el) {
+            void doc.exitFullscreen?.().catch(() => undefined);
+          }
+        }
+      };
+    }, [fullscreen]);
+
+    useEffect(() => {
+      if (!fullscreen) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setFullscreen(false);
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, [fullscreen]);
     const mockContent = extractMockContent(state);
     const mockEnabled = hasMockPreviewContent(mockContent);
     const effectiveCoverTitle =
@@ -2477,6 +2535,27 @@ export function apply(ctx: PluginClientContext) {
       <div
         className="bg-background text-text-primary flex h-full w-full min-h-0 flex-col overflow-hidden"
         ref={rootRef}
+        style={
+          fullscreen
+            ? {
+                position: "fixed",
+                inset: "40px 0 0 0",
+                width: "100vw",
+                height: "calc(100vh - 40px)",
+                maxWidth: "none",
+                maxHeight: "none",
+                margin: 0,
+                padding: 0,
+                border: 0,
+                borderTop: "1px solid var(--divider)",
+                background: "var(--background)",
+                color: "var(--text-primary)",
+                zIndex: 99900,
+                overflow: "hidden",
+                boxSizing: "border-box",
+              }
+            : undefined
+        }
       >
         <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -2507,6 +2586,15 @@ export function apply(ctx: PluginClientContext) {
             variant="secondary"
           >
             {aiBusy ? t("发送中") : t("让AI检查")}
+          </Button>
+          <Button
+            aria-pressed={fullscreen}
+            onClick={() => setFullscreen((prev) => !prev)}
+            size="compact"
+            title={`${fullscreen ? t("取消全屏") : t("全屏")} (Esc)`}
+            variant={fullscreen ? "secondary" : "ghost"}
+          >
+            {fullscreen ? `⤡ ${t("取消全屏")}` : `⤢ ${t("全屏")}`}
           </Button>
         </div>
 
