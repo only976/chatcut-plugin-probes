@@ -219,6 +219,14 @@ const CUT_REVIEW_CSS = `
 .cr-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 44%, 330px); gap: 8px; overflow: hidden; }
 .cr-grid-wide .cr-comments-list { min-height: 88px; }
 .cr-stack { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+.cr-docked { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.cr-docked .cr-comments { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.cr-docked .cr-comments-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.cr-fs-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--primary) 34%, var(--divider)); background: color-mix(in oklab, var(--primary) 9%, var(--surface-raised)); }
+.cr-fs-banner-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cr-fs-banner-title { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
+.cr-fs-banner-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
+.cr-fs-banner-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
 .cr-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .cr-side { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
 .cr-comments { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); }
@@ -627,6 +635,7 @@ export function apply(ctx: PluginClientContext) {
       composer: null as HTMLTextAreaElement | null,
       fullscreen: false,
       hasOverlayUi: false,
+      enterFullscreen: () => undefined as void,
       exitFullscreen: () => undefined as void,
     });
     liveRef.current = {
@@ -642,6 +651,7 @@ export function apply(ctx: PluginClientContext) {
         importOpen ||
         exportOpen ||
         aiOpen,
+      enterFullscreen: () => setFullscreen(true),
       exitFullscreen: () => setFullscreen(false),
     };
     useEffect(() => {
@@ -682,7 +692,12 @@ export function apply(ctx: PluginClientContext) {
           live.jump(1);
         } else if (event.key.toLowerCase() === "n") {
           event.preventDefault();
-          live.composer?.focus();
+          if (!live.fullscreen) {
+            live.enterFullscreen();
+            setTimeout(() => liveRef.current.composer?.focus(), 0);
+          } else {
+            live.composer?.focus();
+          }
         } else if (event.key === "Escape" && live.fullscreen && !live.hasOverlayUi) {
           event.preventDefault();
           live.exitFullscreen();
@@ -1795,29 +1810,57 @@ export function apply(ctx: PluginClientContext) {
           </div>
         ) : null}
         {aiBar}
-        {reviewMap}
-        {wide ? (
-          <div className="cr-grid-wide">
-            <div className="cr-column">
-              <div className="cr-comments">
-                {filters}
-                <div className="cr-comments-list">{list}</div>
+        {!fullscreen ? (
+          <div className="cr-docked">
+            <div className="cr-fs-banner">
+              <div className="cr-fs-banner-body">
+                <div className="cr-fs-banner-title">⤢ {t("全屏展开完整成片审片台")}</div>
+                <div className="cr-fs-banner-desc">
+                  {t("非全屏仅展示批注列表以节省空间；进入全屏查看时间线批注地图与左右分栏编辑")}
+                </div>
+              </div>
+              <div className="cr-fs-banner-actions">
+                <button
+                  className="cr-btn is-primary"
+                  onClick={() => setFullscreen(true)}
+                  type="button"
+                >
+                  ⤢ {t("进入全屏审片")}
+                </button>
               </div>
             </div>
-            <div className="cr-side">
-              {composer}
-              {showShortcuts ? <div className="cr-shortcuts">{t("快捷键")}</div> : null}
-            </div>
-          </div>
-        ) : (
-          <div className="cr-stack">
-            {composer}
             <div className="cr-comments">
               {filters}
               <div className="cr-comments-list">{list}</div>
             </div>
-            {showShortcuts ? <div className="cr-shortcuts">{t("快捷键")}</div> : null}
           </div>
+        ) : (
+          <>
+            {reviewMap}
+            {wide ? (
+              <div className="cr-grid-wide">
+                <div className="cr-column">
+                  <div className="cr-comments">
+                    {filters}
+                    <div className="cr-comments-list">{list}</div>
+                  </div>
+                </div>
+                <div className="cr-side">
+                  {composer}
+                  {showShortcuts ? <div className="cr-shortcuts">{t("快捷键")}</div> : null}
+                </div>
+              </div>
+            ) : (
+              <div className="cr-stack">
+                {composer}
+                <div className="cr-comments">
+                  {filters}
+                  <div className="cr-comments-list">{list}</div>
+                </div>
+                {showShortcuts ? <div className="cr-shortcuts">{t("快捷键")}</div> : null}
+              </div>
+            )}
+          </>
         )}
       </div>
     );

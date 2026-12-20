@@ -381,6 +381,13 @@ const ASSET_REVIEW_CSS = `
 .ar-grid-two { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 40%, 330px); gap: 8px; overflow: hidden; }
 .ar-two { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
 .ar-compact { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+.ar-docked { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.ar-docked .ar-comments { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.ar-docked .ar-comments-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.ar-fs-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--primary) 34%, var(--divider)); background: color-mix(in oklab, var(--primary) 9%, var(--surface-raised)); }
+.ar-fs-banner-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ar-fs-banner-title { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
+.ar-fs-banner-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.4; }
 .ar-center { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ar-compact .ar-center { flex: 0 0 auto; overflow: visible; }
 .ar-compact .ar-comments { flex: 0 0 auto; min-height: auto; overflow: visible; }
@@ -985,6 +992,12 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
+    useEffect(() => {
+      if (!fullscreen) {
+        void playerNode?.pause();
+      }
+    }, [fullscreen, playerNode]);
+
     useLayoutEffect(() => {
       const el = rootRef.current;
       if (!el) return;
@@ -1040,6 +1053,7 @@ export function apply(ctx: PluginClientContext) {
       composer: null as HTMLTextAreaElement | null,
       fullscreen: false,
       hasOverlayUi: false,
+      enterFullscreen: () => undefined as void,
       exitFullscreen: () => undefined as void,
     });
     liveRef.current = {
@@ -1060,6 +1074,7 @@ export function apply(ctx: PluginClientContext) {
         importOpen ||
         exportOpen ||
         aiOpen,
+      enterFullscreen: () => setFullscreen(true),
       exitFullscreen: () => setFullscreen(false),
     };
     useEffect(() => {
@@ -1091,15 +1106,15 @@ export function apply(ctx: PluginClientContext) {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         const live = liveRef.current;
         if (event.key === " ") {
-          if (!live.canPreview) return;
+          if (!live.fullscreen || !live.canPreview) return;
           event.preventDefault();
           live.togglePlay();
         } else if (event.key === "ArrowLeft") {
-          if (!live.canPreview) return;
+          if (!live.fullscreen || !live.canPreview) return;
           event.preventDefault();
           live.seek(live.previewFrame - 1);
         } else if (event.key === "ArrowRight") {
-          if (!live.canPreview) return;
+          if (!live.fullscreen || !live.canPreview) return;
           event.preventDefault();
           live.seek(live.previewFrame + 1);
         } else if (event.key === "ArrowUp") {
@@ -1110,7 +1125,12 @@ export function apply(ctx: PluginClientContext) {
           live.jump(1);
         } else if (event.key.toLowerCase() === "n") {
           event.preventDefault();
-          live.composer?.focus();
+          if (!live.fullscreen) {
+            live.enterFullscreen();
+            setTimeout(() => liveRef.current.composer?.focus(), 0);
+          } else {
+            live.composer?.focus();
+          }
         } else if (event.key === "Escape" && live.fullscreen && !live.hasOverlayUi) {
           event.preventDefault();
           live.exitFullscreen();
@@ -2199,6 +2219,7 @@ export function apply(ctx: PluginClientContext) {
                 boxDragRef.current = null;
                 setArrowMode(false);
                 setPendingArrow(null);
+                if (!fullscreen) setFullscreen(true);
               }
             }}
             type="button"
@@ -2222,6 +2243,7 @@ export function apply(ctx: PluginClientContext) {
                 setPendingPin(null);
                 setArrowMode(false);
                 setPendingArrow(null);
+                if (!fullscreen) setFullscreen(true);
               }
             }}
             type="button"
@@ -2247,6 +2269,7 @@ export function apply(ctx: PluginClientContext) {
                 setPendingBox(null);
                 setBoxDraft(null);
                 boxDragRef.current = null;
+                if (!fullscreen) setFullscreen(true);
               }
             }}
             type="button"
@@ -2337,7 +2360,7 @@ export function apply(ctx: PluginClientContext) {
       </div>
     );
 
-    const renderCommentsColumn = () => {
+    const renderCommentsColumn = (options?: { hideComposer?: boolean }) => {
       const filterButtons = (["all", "open", "resolved"] as const).map(
         (key) => (
           <button
@@ -2356,7 +2379,7 @@ export function apply(ctx: PluginClientContext) {
         ),
       );
       return (
-        <aside className={`ar-comments ${shortPane && !compact ? "is-short" : ""}`}>
+        <aside className={`ar-comments ${fullscreen && shortPane && !compact ? "is-short" : ""}`}>
           <div className="ar-comments-head">
             <div className="ar-comments-title-row">
               <span className="ar-comments-title">
@@ -2554,7 +2577,7 @@ export function apply(ctx: PluginClientContext) {
               })
             )}
           </div>
-          {renderComposer()}
+          {options?.hideComposer ? null : renderComposer()}
         </aside>
       );
     };
@@ -2728,7 +2751,31 @@ export function apply(ctx: PluginClientContext) {
             </button>
           </div>
         ) : null}
-        {wide ? (
+        {!fullscreen ? (
+          <div className="ar-docked">
+            <div className="ar-strip">
+              {mediaAssets.map((asset) => renderAssetCard(asset, "strip"))}
+            </div>
+            <div className="ar-fs-banner">
+              <div className="ar-fs-banner-body">
+                <div className="ar-fs-banner-title">⤢ {t("全屏查看画面与标注")}</div>
+                <div className="ar-fs-banner-desc">
+                  {t("非全屏仅展示意见列表；全屏后可逐帧预览「{name}」并打点/画框/画箭头", {
+                    name: assetLabel(activeAsset),
+                  })}
+                </div>
+              </div>
+              <button
+                className="ar-btn is-primary"
+                onClick={() => setFullscreen(true)}
+                type="button"
+              >
+                ⤢ {t("进入全屏审阅")}
+              </button>
+            </div>
+            {renderCommentsColumn({ hideComposer: true })}
+          </div>
+        ) : wide ? (
           <div className="ar-grid-wide">
             <aside className="ar-assets">
               <div className="ar-pane-head">

@@ -125,6 +125,24 @@ const MESSAGES: Record<string, Entry> = {
   已取消发送: { en: "Send cancelled", "zh-hant": "已取消傳送", ja: "送信をキャンセルしました", es: "Envío cancelado" },
   全屏: { en: "Fullscreen", "zh-hant": "全螢幕", ja: "全画面", es: "Pantalla completa" },
   取消全屏: { en: "Exit fullscreen", "zh-hant": "取消全螢幕", ja: "全画面解除", es: "Salir de pantalla completa" },
+  全屏展开完整成片审片台: {
+    en: "Open Fullscreen for full Cut Review studio",
+    "zh-hant": "全螢幕展開完整成片審片台",
+    ja: "全画面で完全なレビュー台を表示",
+    es: "Abre pantalla completa para el estudio completo",
+  },
+  "非全屏仅展示批注列表以节省空间；进入全屏查看时间线批注地图与左右分栏编辑": {
+    en: "Docked mode shows notes only to save space; go fullscreen for the timeline map and side-by-side editor",
+    "zh-hant": "非全螢幕僅顯示批註清單以節省空間；進入全螢幕檢視時間軸批註地圖與左右分欄編輯",
+    ja: "通常表示は注釈一覧のみ；全画面でタイムラインマップと左右2ペイン編集を表示します",
+    es: "El modo acoplado solo muestra notas; usa pantalla completa para el mapa de línea de tiempo y el editor lateral",
+  },
+  进入全屏审片: {
+    en: "Enter fullscreen",
+    "zh-hant": "進入全螢幕審片",
+    ja: "全画面でレビュー",
+    es: "Abrir pantalla completa",
+  },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

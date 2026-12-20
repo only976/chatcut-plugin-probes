@@ -130,6 +130,24 @@ const MESSAGES: Record<string, Entry> = {
   其他: { en: "Other", "zh-hant": "其他", ja: "その他", es: "Otro" },
   全屏: { en: "Fullscreen", "zh-hant": "全螢幕", ja: "全画面", es: "Pantalla completa" },
   取消全屏: { en: "Exit fullscreen", "zh-hant": "取消全螢幕", ja: "全画面解除", es: "Salir de pantalla completa" },
+  全屏查看画面与标注: {
+    en: "Open Fullscreen for video & canvas markup",
+    "zh-hant": "全螢幕檢視畫面與標註",
+    ja: "全画面で映像プレビュー＆画面注釈",
+    es: "Abre pantalla completa para ver y anotar",
+  },
+  "非全屏仅展示意见列表；全屏后可逐帧预览「{name}」并打点/画框/画箭头": {
+    en: "Docked mode shows notes only; go fullscreen to scrub \"{name}\" frame by frame and draw pins, boxes, or arrows",
+    "zh-hant": "非全螢幕僅顯示意見清單；全螢幕後可逐格預覽「{name}」並打點/畫框/畫箭頭",
+    ja: "通常表示はメモ一覧のみ；全画面で「{name}」をフレーム単位で再生し、ピン・枠・矢印を描画できます",
+    es: "El modo acoplado solo muestra notas; usa pantalla completa para revisar «{name}» y dibujar pines, cuadros o flechas",
+  },
+  进入全屏审阅: {
+    en: "Enter fullscreen",
+    "zh-hant": "進入全螢幕審閱",
+    ja: "全画面でレビュー",
+    es: "Abrir pantalla completa",
+  },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {
