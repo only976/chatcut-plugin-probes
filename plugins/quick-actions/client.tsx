@@ -13,6 +13,13 @@ import { Button } from "@chatcut/ui/button";
 import { createRoot } from "react-dom/client";
 import { useSyncExternalStore } from "react";
 import {
+  CANDIDATE_SAFE_SHORTCUTS,
+  detectOsHotkeyRisk,
+  normalizeSpecSignature,
+  parseRegistrationConflictError,
+  type ShortcutConflictReport,
+} from "./conflict-detector";
+import {
   CommandPaletteModal,
   checkRequirement,
   type SelectionContextSummary,
@@ -138,7 +145,39 @@ export function apply(ctx: PluginClientContext) {
   };
   let launcherKeys = formatShortcutSpec(launcherSpec);
   let shortcutStatuses: Record<string, { ok: boolean; error?: string }> = {};
+  let shortcutReports: Record<string, ShortcutConflictReport> = {};
+  let hudToast: { id: number; ok: boolean; message: string } | null = null;
+  let hudTimer: ReturnType<typeof setTimeout> | null = null;
+  let hudSeq = 0;
   let clientVersion = 0;
+
+  const isMacPlatform = () =>
+    typeof navigator !== "undefined" &&
+    /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+
+  const specSignature = (spec: ShortcutSpec) =>
+    normalizeSpecSignature(spec, isMacPlatform());
+
+  const showHudToast = (message: string, ok: boolean) => {
+    hudSeq += 1;
+    hudToast = { id: hudSeq, ok, message };
+    if (hudTimer) clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => {
+      hudToast = null;
+      hudTimer = null;
+      notifyClient();
+    }, 2800);
+    notifyClient();
+  };
+
+  const emitNotify = (message: string, ok: boolean) => {
+    try {
+      contextMenus!.notify(message, ok);
+    } catch {
+      // ignore if host toast unavailable
+    }
+    showHudToast(message, ok);
+  };
 
   const clientListeners = new Set<() => void>();
   const notifyClient = () => {
@@ -258,7 +297,7 @@ export function apply(ctx: PluginClientContext) {
           .recordUsage({ key: `cmd:${commandId}` })
           .then(() => refreshState());
       }
-      contextMenus!.notify(res.message, res.ok);
+      emitNotify(res.message, res.ok);
       return res;
     }
 
@@ -275,10 +314,10 @@ export function apply(ctx: PluginClientContext) {
         updatedCount: 0,
         message: res.error.message,
       };
-      contextMenus!.notify(err.message, false);
+      emitNotify(err.message, false);
       return err;
     }
-    contextMenus!.notify(res.value.message, res.value.ok);
+    emitNotify(res.value.message, res.value.ok);
     void refreshState();
     return res.value;
   }
@@ -413,10 +452,10 @@ export function apply(ctx: PluginClientContext) {
         updatedCount: 0,
         message: res.error.message,
       };
-      contextMenus!.notify(err.message, false);
+      emitNotify(err.message, false);
       return err;
     }
-    contextMenus!.notify(res.value.message, res.value.ok);
+    emitNotify(res.value.message, res.value.ok);
     void refreshState();
     return res.value;
   }
@@ -439,10 +478,10 @@ export function apply(ctx: PluginClientContext) {
         updatedCount: 0,
         message: res.error.message,
       };
-      contextMenus!.notify(err.message, false);
+      emitNotify(err.message, false);
       return err;
     }
-    contextMenus!.notify(res.value.message, res.value.ok);
+    emitNotify(res.value.message, res.value.ok);
     void refreshState();
     return res.value;
   }
@@ -462,17 +501,48 @@ export function apply(ctx: PluginClientContext) {
     }
   }
 
-  function specSignature(spec: ShortcutSpec): string {
-    const isMac =
-      typeof navigator !== "undefined" &&
-      /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-    const mods = spec.modifiers
-      .map((m) => (m === "primary" ? (isMac ? "meta" : "control") : m))
-      .sort();
-    return `${mods.join("+")}+${spec.code}`;
+  function probeSingleShortcut(
+    probeId: string,
+    spec: ShortcutSpec,
+  ): { ok: true } | { ok: false; error: unknown } {
+    try {
+      const dispose = shortcuts!.register({
+        id: probeId as ShortcutCommandId,
+        aliases: [],
+        defaults: buildDefaultsMap(spec),
+        label: () => "热键冲突探测",
+        modals: [],
+        regions: ["page"],
+        resolve: () => ({ status: "pass" }),
+      });
+      dispose();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }
+
+  let probeCounter = 0;
+  function findConflictFreeSuggestion(
+    usedSigs: ReadonlySet<string>,
+  ): ShortcutSpec | undefined {
+    const isMac = isMacPlatform();
+    for (const candidate of CANDIDATE_SAFE_SHORTCUTS) {
+      const sig = specSignature(candidate);
+      if (usedSigs.has(sig)) continue;
+      if (detectOsHotkeyRisk(candidate, isMac)) continue;
+      probeCounter += 1;
+      const probe = probeSingleShortcut(
+        `chatcut.quick-actions.probe.${probeCounter}`,
+        candidate,
+      );
+      if (probe.ok) return candidate;
+    }
+    return undefined;
   }
 
   function resolveUidLabel(uid: string): string {
+    if (uid === "launcher") return "主命令台唤起键";
     if (uid.startsWith("cmd:")) {
       return ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId]?.title ?? uid;
     }
@@ -528,13 +598,55 @@ export function apply(ctx: PluginClientContext) {
     return null;
   }
 
+  function collectAllUsedSigs(excludeKey?: string): Set<string> {
+    const used = new Set<string>();
+    if (excludeKey !== "launcher" && launcherSpec) {
+      used.add(specSignature(launcherSpec));
+    }
+    for (const [uid, spec] of Object.entries(state.config.shortcuts)) {
+      if (uid === excludeKey || !spec?.code) continue;
+      used.add(specSignature(spec));
+    }
+    return used;
+  }
+
   function syncDynamicShortcuts() {
     clearDynamicShortcuts();
+    const isMac = isMacPlatform();
     const nextStatuses: Record<string, { ok: boolean; error?: string }> = {};
+    const nextReports: Record<string, ShortcutConflictReport> = {};
+    if (shortcutReports.launcher) {
+      nextReports.launcher = shortcutReports.launcher;
+    }
+
+    const claimed = new Map<string, string>();
+    if (launcherSpec) {
+      claimed.set(specSignature(launcherSpec), "launcher");
+    }
+
     for (const [uid, spec] of Object.entries(state.config.shortcuts)) {
       if (!spec?.code) continue;
       const info = createUidRunner(uid);
       if (!info) continue;
+
+      const sig = specSignature(spec);
+      const dupOwner = claimed.get(sig);
+      if (dupOwner) {
+        const ownerLabel = resolveUidLabel(dupOwner);
+        nextStatuses[uid] = {
+          ok: false,
+          error: `与「${ownerLabel}」重复绑定`,
+        };
+        nextReports[uid] = {
+          severity: "error",
+          kind: "plugin-duplicate",
+          conflictWithId: dupOwner,
+          conflictWithLabel: ownerLabel,
+          summary: `与插件内「${ownerLabel}」重复`,
+          detail: `按键 ${formatShortcutSpec(spec)} 已被「${ownerLabel}」占用`,
+        };
+        continue;
+      }
 
       const commandId = `chatcut.quick-actions.dyn.${uid}` as ShortcutCommandId;
       try {
@@ -553,15 +665,48 @@ export function apply(ctx: PluginClientContext) {
           },
         });
         dynamicDisposers.push(dispose);
+        claimed.set(sig, uid);
+        const risk = detectOsHotkeyRisk(spec, isMac);
         nextStatuses[uid] = { ok: true };
+        nextReports[uid] = risk
+          ? {
+              severity: "warning",
+              kind: "os-risk",
+              summary: risk.summary,
+              detail: risk.detail,
+            }
+          : {
+              severity: "ok",
+              kind: "none",
+              summary: "无冲突，已生效",
+              detail: `已注册到 ChatCut 快捷键系统（${formatShortcutSpec(spec)}）`,
+            };
       } catch (err) {
+        const parsed = parseRegistrationConflictError(err);
         nextStatuses[uid] = {
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: parsed.summary,
+        };
+        nextReports[uid] = {
+          severity: "error",
+          ...parsed,
         };
       }
     }
+
+    // Attach conflict-free suggestions after all active shortcuts are registered
+    const allUsed = new Set(claimed.keys());
+    for (const report of Object.values(nextReports)) {
+      if (report.severity === "error" || report.severity === "warning") {
+        const suggested = findConflictFreeSuggestion(allUsed);
+        if (suggested) {
+          report.suggestedSpec = suggested;
+        }
+      }
+    }
+
     shortcutStatuses = nextStatuses;
+    shortcutReports = nextReports;
   }
 
   // Configurable global Floating Palette Launcher (default Cmd+Shift+P -> Alt+Space fallback)
@@ -602,6 +747,7 @@ export function apply(ctx: PluginClientContext) {
   }
 
   function syncLauncherShortcut(force = false) {
+    const isMac = isMacPlatform();
     const preferred = state.config.launcherShortcut;
     const rawCandidates: (ShortcutSpec | null)[] = [
       preferred ?? null,
@@ -636,15 +782,60 @@ export function apply(ctx: PluginClientContext) {
       }
       launcherDisposer = null;
     }
-    for (const candidate of candidates) {
+
+    let firstErr: unknown = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i]!;
       try {
         launcherDisposer = registerLauncherCandidate(candidate);
         launcherSpec = candidate;
         launcherKeys = candidate ? formatShortcutSpec(candidate) : "";
         activeLauncherSig = candidate ? specSignature(candidate) : "none";
+        if (i > 0 && preferred && firstErr) {
+          const parsed = parseRegistrationConflictError(firstErr);
+          shortcutReports = {
+            ...shortcutReports,
+            launcher: {
+              severity: "error",
+              ...parsed,
+              detail: `${parsed.detail}（当前已临时回退为 ${launcherKeys || "未绑定"}）`,
+              suggestedSpec: candidate ?? undefined,
+            },
+          };
+        } else if (candidate) {
+          const risk = detectOsHotkeyRisk(candidate, isMac);
+          shortcutReports = {
+            ...shortcutReports,
+            launcher: risk
+              ? {
+                  severity: "warning",
+                  kind: "os-risk",
+                  summary: risk.summary,
+                  detail: risk.detail,
+                  suggestedSpec: { code: "KeyP", modifiers: ["primary", "shift"] },
+                }
+              : {
+                  severity: "ok",
+                  kind: "none",
+                  summary: "无冲突，已生效",
+                  detail: `当前唤起键：${launcherKeys}`,
+                },
+          };
+        } else {
+          shortcutReports = {
+            ...shortcutReports,
+            launcher: {
+              severity: "warning",
+              kind: "host-builtin",
+              summary: "未绑定唤起键",
+              detail: "请点击「改唤起键」指定一个无冲突组合键",
+              suggestedSpec: { code: "KeyP", modifiers: ["primary", "shift"] },
+            },
+          };
+        }
         return;
-      } catch {
-        // Try next candidate if host shortcut preset claims this key
+      } catch (err) {
+        if (i === 0) firstErr = err;
       }
     }
   }
@@ -659,11 +850,13 @@ export function apply(ctx: PluginClientContext) {
       await saveConfig({ ...state.config, shortcuts: nextShortcuts });
       return { ok: true, message: "已清除快捷键" };
     }
+    const isMac = isMacPlatform();
     const sig = specSignature(spec);
     if (launcherSpec && specSignature(launcherSpec) === sig) {
+      const sug = findConflictFreeSuggestion(collectAllUsedSigs(uid));
       return {
         ok: false,
-        message: `该按键已被命令台唤起键（${launcherKeys}）占用，请换一个组合键`,
+        message: `该按键已被命令台唤起键（${launcherKeys}）占用${sug ? `，推荐改用 ${formatShortcutSpec(sug)}` : ""}`,
       };
     }
     const dup = Object.entries(state.config.shortcuts).find(
@@ -671,31 +864,25 @@ export function apply(ctx: PluginClientContext) {
         otherUid !== uid && otherSpec && specSignature(otherSpec) === sig,
     );
     if (dup) {
+      const sug = findConflictFreeSuggestion(collectAllUsedSigs(uid));
       return {
         ok: false,
-        message: `该按键已被「${resolveUidLabel(dup[0])}」占用，请先清除或换一个`,
+        message: `该按键已被「${resolveUidLabel(dup[0])}」占用${sug ? `，推荐改用 ${formatShortcutSpec(sug)}` : ""}`,
       };
     }
 
-    const info = createUidRunner(uid);
-    const labelStr = info?.label ?? resolveUidLabel(uid);
     clearDynamicShortcuts();
-    try {
-      const probe = shortcuts!.register({
-        id: `chatcut.quick-actions.dyn.${uid}` as ShortcutCommandId,
-        aliases: [uid],
-        defaults: buildDefaultsMap(spec),
-        label: () => labelStr,
-        modals: [],
-        regions: ["page"],
-        resolve: () => ({ status: "pass" }),
-      });
-      probe();
-    } catch {
+    const probe = probeSingleShortcut(
+      `chatcut.quick-actions.dyn.${uid}`,
+      spec,
+    );
+    if (!probe.ok) {
       syncDynamicShortcuts();
+      const parsed = parseRegistrationConflictError(probe.error);
+      const sug = findConflictFreeSuggestion(collectAllUsedSigs(uid));
       return {
         ok: false,
-        message: `按键 ${formatShortcutSpec(spec)} 与 ChatCut 原生快捷键冲突，请换用其他组合键（推荐 ⌥⇧+数字/字母）`,
+        message: `按键 ${formatShortcutSpec(spec)} ${parsed.summary}${sug ? `（推荐改用 ${formatShortcutSpec(sug)}）` : ""}`,
       };
     }
 
@@ -703,12 +890,20 @@ export function apply(ctx: PluginClientContext) {
       ...state.config,
       shortcuts: { ...state.config.shortcuts, [uid]: spec },
     });
+    const risk = detectOsHotkeyRisk(spec, isMac);
+    if (risk) {
+      return {
+        ok: true,
+        message: `已绑定 ${formatShortcutSpec(spec)}，但注意：${risk.summary}`,
+      };
+    }
     return { ok: true, message: `已绑定并生效：${formatShortcutSpec(spec)}` };
   }
 
   async function bindLauncherShortcut(
     spec: ShortcutSpec | null,
   ): Promise<{ ok: boolean; message: string }> {
+    const isMac = isMacPlatform();
     const targetSpec: ShortcutSpec = spec ?? {
       code: "KeyP",
       modifiers: ["primary", "shift"],
@@ -718,9 +913,10 @@ export function apply(ctx: PluginClientContext) {
       ([, otherSpec]) => otherSpec && specSignature(otherSpec) === sig,
     );
     if (dup) {
+      const sug = findConflictFreeSuggestion(collectAllUsedSigs("launcher"));
       return {
         ok: false,
-        message: `该按键已被「${resolveUidLabel(dup[0])}」占用，请先清除或换一个`,
+        message: `该按键已被「${resolveUidLabel(dup[0])}」占用${sug ? `，推荐改用 ${formatShortcutSpec(sug)}` : ""}`,
       };
     }
 
@@ -733,26 +929,182 @@ export function apply(ctx: PluginClientContext) {
     try {
       const probe = registerLauncherCandidate(targetSpec);
       probe();
-    } catch {
+    } catch (err) {
       syncLauncherShortcut(true);
+      const parsed = parseRegistrationConflictError(err);
+      const sug = findConflictFreeSuggestion(collectAllUsedSigs("launcher"));
       return {
         ok: false,
-        message: `按键 ${formatShortcutSpec(targetSpec)} 与 ChatCut 原生快捷键冲突，请换一个组合键`,
+        message: `按键 ${formatShortcutSpec(targetSpec)} ${parsed.summary}${sug ? `（推荐改用 ${formatShortcutSpec(sug)}）` : ""}`,
       };
     }
 
     await saveConfig({ ...state.config, launcherShortcut: targetSpec });
     syncLauncherShortcut(true);
+    syncDynamicShortcuts();
     notifyClient();
+    const risk = detectOsHotkeyRisk(targetSpec, isMac);
+    if (risk) {
+      return {
+        ok: true,
+        message: `已更换唤起键为 ${formatShortcutSpec(targetSpec)}，但注意：${risk.summary}`,
+      };
+    }
     return {
       ok: true,
       message: `已更换命令台唤起键：${formatShortcutSpec(targetSpec)}`,
     };
   }
 
+  async function testShortcut(
+    spec: ShortcutSpec,
+  ): Promise<ShortcutConflictReport> {
+    const isMac = isMacPlatform();
+    const sig = specSignature(spec);
+    const usedSigs = collectAllUsedSigs();
+
+    if (launcherSpec && specSignature(launcherSpec) === sig) {
+      return {
+        severity: "error",
+        kind: "plugin-duplicate",
+        conflictWithId: "launcher",
+        conflictWithLabel: "主命令台唤起键",
+        summary: "已被插件内「主命令台唤起键」占用",
+        detail: `${formatShortcutSpec(spec)} 当前已作为命令台唤起键注册`,
+        suggestedSpec: findConflictFreeSuggestion(usedSigs),
+      };
+    }
+
+    const dup = Object.entries(state.config.shortcuts).find(
+      ([, otherSpec]) => otherSpec && specSignature(otherSpec) === sig,
+    );
+    if (dup) {
+      const label = resolveUidLabel(dup[0]);
+      return {
+        severity: "error",
+        kind: "plugin-duplicate",
+        conflictWithId: dup[0],
+        conflictWithLabel: label,
+        summary: `已被插件内「${label}」占用`,
+        detail: `${formatShortcutSpec(spec)} 已绑定到「${label}」`,
+        suggestedSpec: findConflictFreeSuggestion(usedSigs),
+      };
+    }
+
+    probeCounter += 1;
+    const probe = probeSingleShortcut(
+      `chatcut.quick-actions.probe.${probeCounter}`,
+      spec,
+    );
+    if (!probe.ok) {
+      const parsed = parseRegistrationConflictError(probe.error);
+      return {
+        severity: "error",
+        ...parsed,
+        suggestedSpec: findConflictFreeSuggestion(usedSigs),
+      };
+    }
+
+    const risk = detectOsHotkeyRisk(spec, isMac);
+    if (risk) {
+      return {
+        severity: "warning",
+        kind: "os-risk",
+        summary: risk.summary,
+        detail: risk.detail,
+        suggestedSpec: findConflictFreeSuggestion(usedSigs),
+      };
+    }
+
+    return {
+      severity: "ok",
+      kind: "none",
+      summary: `${formatShortcutSpec(spec)} 当前无冲突，可放心使用`,
+      detail: "已通过插件内查重、ChatCut 宿主预设冲突探测与系统热键风险检测",
+    };
+  }
+
+  function runConflictAudit(): {
+    totalBound: number;
+    errorCount: number;
+    warningCount: number;
+  } {
+    syncLauncherShortcut(true);
+    syncDynamicShortcuts();
+    notifyClient();
+    const reports = Object.values(shortcutReports);
+    return {
+      totalBound: reports.length,
+      errorCount: reports.filter((r) => r.severity === "error").length,
+      warningCount: reports.filter((r) => r.severity === "warning").length,
+    };
+  }
+
+  async function autoFixConflicts(): Promise<{
+    fixed: number;
+    remaining: number;
+    message: string;
+  }> {
+    syncLauncherShortcut(true);
+    syncDynamicShortcuts();
+
+    const usedSigs = new Set<string>();
+    for (const [uid, report] of Object.entries(shortcutReports)) {
+      if (report.severity === "error") continue;
+      if (uid === "launcher" && launcherSpec) {
+        usedSigs.add(specSignature(launcherSpec));
+      } else if (state.config.shortcuts[uid]) {
+        usedSigs.add(specSignature(state.config.shortcuts[uid]!));
+      }
+    }
+
+    let nextLauncher = state.config.launcherShortcut;
+    const nextShortcuts = { ...state.config.shortcuts };
+    let fixed = 0;
+
+    for (const [uid, report] of Object.entries(shortcutReports)) {
+      if (report.severity !== "error") continue;
+      const replacement = findConflictFreeSuggestion(usedSigs);
+      if (!replacement) continue;
+      usedSigs.add(specSignature(replacement));
+      if (uid === "launcher") {
+        nextLauncher = replacement;
+      } else if (nextShortcuts[uid]) {
+        nextShortcuts[uid] = replacement;
+      }
+      fixed += 1;
+    }
+
+    if (fixed > 0) {
+      await saveConfig({
+        ...state.config,
+        launcherShortcut: nextLauncher,
+        shortcuts: nextShortcuts,
+      });
+      syncLauncherShortcut(true);
+      syncDynamicShortcuts();
+      notifyClient();
+    }
+
+    const remaining = Object.values(shortcutReports).filter(
+      (r) => r.severity === "error",
+    ).length;
+    return {
+      fixed,
+      remaining,
+      message:
+        fixed > 0
+          ? `已自动修复 ${fixed} 个冲突热键${remaining > 0 ? `，剩余 ${remaining} 个需手动更换` : "，当前全部无冲突"}`
+          : remaining > 0
+            ? "未找到可用的默认替代热键，请手动改键"
+            : "当前没有需要修复的冲突",
+    };
+  }
+
   ctx.effect(() => {
     syncLauncherShortcut(true);
     return () => {
+      if (hudTimer) clearTimeout(hudTimer);
       clearDynamicShortcuts();
       if (launcherDisposer) {
         try {
@@ -788,73 +1140,84 @@ export function apply(ctx: PluginClientContext) {
       const { ctxSummary, itemIds } = buildSelectionContext();
 
       return (
-        <CommandPaletteModal
-          onCapturePreset={async () => {
-            const firstId = itemIds[0];
-            if (!firstId) return null;
-            const res = await remote.quickActions.capturePreset({
-              timelineId: ctxSummary.timelineId,
-              itemId: firstId,
-            });
-            if (!res.ok) return null;
-            await refreshState();
-            return attributePresetSchema.parse(JSON.parse(res.value.json));
-          }}
-          onClose={() => {
-            paletteOpen = false;
-            notifyClient();
-          }}
-          onExecuteCommand={(id, params, targetScope) => {
-            const snap = project!.getSnapshot();
-            const timelineId = snap.state.timelineId;
-            const resolvedIds =
-              targetScope && targetScope !== "selected"
-                ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
-                : undefined;
-            return executeAtomicCommand(
-              id,
-              params,
-              resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
-            );
-          }}
-          onExecuteMacro={(macroId, targetScope) => {
-            const snap = project!.getSnapshot();
-            const timelineId = snap.state.timelineId;
-            const resolvedIds =
-              targetScope && targetScope !== "selected"
-                ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
-                : undefined;
-            return executeMacro(
-              macroId,
-              resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
-            );
-          }}
-          onExecutePreset={(presetId, scope, targetScope) => {
-            const snap = project!.getSnapshot();
-            const timelineId = snap.state.timelineId;
-            const resolvedIds =
-              targetScope && targetScope !== "selected"
-                ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
-                : undefined;
-            return executePreset(
-              presetId,
-              scope,
-              resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
-            );
-          }}
-          onToggleFavorite={async (uid) => {
-            const favs = new Set(state.config.favorites);
-            const raw = uid.replace(/^cmd:/, "");
-            const next =
-              favs.has(uid) || favs.has(raw)
-                ? state.config.favorites.filter((x) => x !== uid && x !== raw)
-                : [...state.config.favorites, uid];
-            await saveConfig({ ...state.config, favorites: next });
-          }}
-          open={paletteOpen}
-          selectionCtx={ctxSummary}
-          state={state}
-        />
+        <>
+          <CommandPaletteModal
+            onCapturePreset={async () => {
+              const firstId = itemIds[0];
+              if (!firstId) return null;
+              const res = await remote.quickActions.capturePreset({
+                timelineId: ctxSummary.timelineId,
+                itemId: firstId,
+              });
+              if (!res.ok) return null;
+              await refreshState();
+              return attributePresetSchema.parse(JSON.parse(res.value.json));
+            }}
+            onClose={() => {
+              paletteOpen = false;
+              notifyClient();
+            }}
+            onExecuteCommand={(id, params, targetScope) => {
+              const snap = project!.getSnapshot();
+              const timelineId = snap.state.timelineId;
+              const resolvedIds =
+                targetScope && targetScope !== "selected"
+                  ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
+                  : undefined;
+              return executeAtomicCommand(
+                id,
+                params,
+                resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
+              );
+            }}
+            onExecuteMacro={(macroId, targetScope) => {
+              const snap = project!.getSnapshot();
+              const timelineId = snap.state.timelineId;
+              const resolvedIds =
+                targetScope && targetScope !== "selected"
+                  ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
+                  : undefined;
+              return executeMacro(
+                macroId,
+                resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
+              );
+            }}
+            onExecutePreset={(presetId, scope, targetScope) => {
+              const snap = project!.getSnapshot();
+              const timelineId = snap.state.timelineId;
+              const resolvedIds =
+                targetScope && targetScope !== "selected"
+                  ? resolveTargetItemIds(snap.timelines[timelineId], itemIds, targetScope)
+                  : undefined;
+              return executePreset(
+                presetId,
+                scope,
+                resolvedIds ? { timelineId, itemIds: resolvedIds } : undefined,
+              );
+            }}
+            onToggleFavorite={async (uid) => {
+              const favs = new Set(state.config.favorites);
+              const raw = uid.replace(/^cmd:/, "");
+              const next =
+                favs.has(uid) || favs.has(raw)
+                  ? state.config.favorites.filter((x) => x !== uid && x !== raw)
+                  : [...state.config.favorites, uid];
+              await saveConfig({ ...state.config, favorites: next });
+            }}
+            open={paletteOpen}
+            selectionCtx={ctxSummary}
+            state={state}
+          />
+          {hudToast ? (
+            <div
+              className={`qa-hud-toast ${hudToast.ok ? "" : "is-err"}`}
+              key={hudToast.id}
+            >
+              {hudToast.ok ? "⚡ " : "⚠ "}
+              {hudToast.message}
+            </div>
+          ) : null}
+        </>
       );
     }
 
@@ -1129,15 +1492,19 @@ export function apply(ctx: PluginClientContext) {
           await remote.quickActions.resetDefaultMacros();
           await refreshState();
         }}
+        onAutoFixConflicts={autoFixConflicts}
         onBindLauncherShortcut={bindLauncherShortcut}
         onBindShortcut={bindShortcut}
+        onRunConflictAudit={runConflictAudit}
         onSaveConfig={saveConfig}
+        onTestShortcut={testShortcut}
         onSaveMacro={async (macro: UserMacro) => {
           await remote.quickActions.saveMacro({ json: JSON.stringify(macro) });
           await refreshState();
         }}
         paletteLauncherKeys={launcherKeys}
         selectionCtx={ctxSummary}
+        shortcutReports={shortcutReports}
         shortcutStatuses={shortcutStatuses}
         state={state}
       />

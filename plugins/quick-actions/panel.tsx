@@ -1,5 +1,6 @@
 import type { FileActions } from "@chatcut/plugin";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ShortcutConflictReport } from "./conflict-detector";
 import type { SelectionContextSummary } from "./palette";
 import { checkRequirement } from "./palette";
 import {
@@ -74,6 +75,7 @@ export type QuickActionsPanelProps = {
   selectionCtx: SelectionContextSummary;
   firstSelectedItemId: string | null;
   shortcutStatuses: Readonly<Record<string, { ok: boolean; error?: string }>>;
+  shortcutReports: Readonly<Record<string, ShortcutConflictReport>>;
   paletteLauncherKeys: string;
   fileActions?: FileActions;
   onOpenPalette: () => void;
@@ -99,6 +101,17 @@ export type QuickActionsPanelProps = {
   onBindLauncherShortcut: (
     spec: ShortcutSpec | null,
   ) => Promise<{ ok: boolean; message: string }>;
+  onTestShortcut: (spec: ShortcutSpec) => Promise<ShortcutConflictReport>;
+  onRunConflictAudit: () => {
+    totalBound: number;
+    errorCount: number;
+    warningCount: number;
+  };
+  onAutoFixConflicts: () => Promise<{
+    fixed: number;
+    remaining: number;
+    message: string;
+  }>;
   onExportBundle: () => Promise<string>;
   onImportBundle: (json: string) => Promise<{
     macrosCount: number;
@@ -111,6 +124,7 @@ export function QuickActionsWorkspacePanel({
   selectionCtx,
   firstSelectedItemId,
   shortcutStatuses,
+  shortcutReports,
   paletteLauncherKeys,
   fileActions,
   onOpenPalette,
@@ -125,6 +139,9 @@ export function QuickActionsWorkspacePanel({
   onSaveConfig,
   onBindShortcut,
   onBindLauncherShortcut,
+  onTestShortcut,
+  onRunConflictAudit,
+  onAutoFixConflicts,
   onExportBundle,
   onImportBundle,
 }: QuickActionsPanelProps) {
@@ -138,8 +155,13 @@ export function QuickActionsWorkspacePanel({
   );
   const [busy, setBusy] = useState(false);
 
-  // Recording state: null | "launcher" | uid ("cmd:...", "macro:...", "preset:...")
+  // Recording state: null | "launcher" | "probe" | uid ("cmd:...", "macro:...", "preset:...")
   const [recordingTarget, setRecordingTarget] = useState<string | null>(null);
+  const [conflictDrawerOpen, setConflictDrawerOpen] = useState(false);
+  const [probeResult, setProbeResult] = useState<{
+    spec: ShortcutSpec;
+    report: ShortcutConflictReport;
+  } | null>(null);
 
   // Macro & preset studio state
   const [selectedMacroId, setSelectedMacroId] = useState<string>(
@@ -211,6 +233,21 @@ export function QuickActionsWorkspacePanel({
         !e.altKey &&
         !e.shiftKey
       ) {
+        if (target === "probe") {
+          setProbeResult({
+            spec: { code: e.code, modifiers: [] },
+            report: {
+              severity: "error",
+              kind: "host-builtin",
+              conflictWithId: "delete",
+              conflictWithLabel: "删除",
+              summary: "与 ChatCut 原生「删除」冲突",
+              detail: "退格/删除键是默认剪辑删除键，请配合 ⌥ / ⇧ / ⌘ 组合测试",
+            },
+          });
+          setRecordingTarget(null);
+          return;
+        }
         void (async () => {
           const res =
             target === "launcher"
@@ -234,6 +271,16 @@ export function QuickActionsWorkspacePanel({
       if (e.shiftKey) mods.push("shift");
       if (e.metaKey) mods.push("meta");
 
+      const spec: ShortcutSpec = { code: e.code, modifiers: mods };
+      if (target === "probe") {
+        void (async () => {
+          const report = await onTestShortcut(spec);
+          setProbeResult({ spec, report });
+          setRecordingTarget(null);
+        })();
+        return;
+      }
+
       const isFnKey = /^F([1-9]|1[0-9]|2[0-4])$/u.test(e.code);
       if (mods.length === 0 && !isFnKey) {
         setToast({
@@ -243,7 +290,6 @@ export function QuickActionsWorkspacePanel({
         return;
       }
 
-      const spec: ShortcutSpec = { code: e.code, modifiers: mods };
       void (async () => {
         const res =
           target === "launcher"
@@ -256,7 +302,7 @@ export function QuickActionsWorkspacePanel({
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [recordingTarget, onBindLauncherShortcut, onBindShortcut]);
+  }, [recordingTarget, onBindLauncherShortcut, onBindShortcut, onTestShortcut]);
 
   const wide = panelWidth >= 680;
   const favSet = useMemo(
@@ -577,6 +623,74 @@ export function QuickActionsWorkspacePanel({
 
   const keyDisplay = paletteLauncherKeys || "⌘⇧P";
 
+  const auditRows = useMemo(() => {
+    const labelFor = (uid: string) => {
+      if (uid === "launcher") return "主命令台唤起键";
+      if (uid.startsWith("cmd:")) {
+        return ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId]?.title ?? uid;
+      }
+      if (uid.startsWith("macro:")) {
+        return `宏：${state.macros.find((m) => m.id === uid.slice(6))?.name ?? uid}`;
+      }
+      if (uid.startsWith("preset:")) {
+        return `预设：${state.presets.find((p) => p.id === uid.slice(7))?.name ?? uid}`;
+      }
+      return uid;
+    };
+    const rows: {
+      uid: string;
+      label: string;
+      spec?: ShortcutSpec;
+      keyText: string;
+      report: ShortcutConflictReport;
+    }[] = [];
+
+    if (shortcutReports.launcher || state.config.launcherShortcut) {
+      rows.push({
+        uid: "launcher",
+        label: "主命令台唤起键",
+        spec: state.config.launcherShortcut,
+        keyText: keyDisplay,
+        report: shortcutReports.launcher ?? {
+          severity: "ok",
+          kind: "none",
+          summary: "无冲突，已生效",
+          detail: "",
+        },
+      });
+    }
+    for (const [uid, spec] of Object.entries(state.config.shortcuts)) {
+      if (!spec?.code) continue;
+      rows.push({
+        uid,
+        label: labelFor(uid),
+        spec,
+        keyText: formatShortcutSpec(spec),
+        report: shortcutReports[uid] ?? {
+          severity: shortcutStatuses[uid]?.ok === false ? "error" : "ok",
+          kind: shortcutStatuses[uid]?.ok === false ? "host-builtin" : "none",
+          summary:
+            shortcutStatuses[uid]?.ok === false
+              ? shortcutStatuses[uid]?.error ?? "注册冲突"
+              : "无冲突，已生效",
+          detail: shortcutStatuses[uid]?.error ?? "",
+        },
+      });
+    }
+    const rank = { error: 0, warning: 1, ok: 2 } as const;
+    return rows.sort((a, b) => rank[a.report.severity] - rank[b.report.severity]);
+  }, [shortcutReports, shortcutStatuses, state.config.launcherShortcut, state.config.shortcuts, state.macros, state.presets, keyDisplay]);
+
+  const errorCount = auditRows.filter((r) => r.report.severity === "error").length;
+  const warningCount = auditRows.filter((r) => r.report.severity === "warning").length;
+  const totalBound = auditRows.length;
+
+  useEffect(() => {
+    if (errorCount > 0) {
+      setConflictDrawerOpen(true);
+    }
+  }, [errorCount]);
+
   return (
     <div className="qa-root" ref={rootRef}>
       {/* Top Bar */}
@@ -625,6 +739,20 @@ export function QuickActionsWorkspacePanel({
               改唤起键
             </button>
           )}
+          <button
+            className={`qa-health-btn ${
+              errorCount > 0 ? "is-err" : warningCount > 0 ? "is-warn" : "is-ok"
+            }`}
+            onClick={() => setConflictDrawerOpen((v) => !v)}
+            title="打开热键冲突检测面板（支持试按测冲突与一键修复）"
+            type="button"
+          >
+            {errorCount > 0
+              ? `🔴 ${errorCount} 个热键冲突`
+              : warningCount > 0
+                ? `🟡 ${warningCount} 个系统键风险`
+                : `✓ 冲突检测 (${totalBound})`}
+          </button>
         </div>
       </div>
 
@@ -658,6 +786,195 @@ export function QuickActionsWorkspacePanel({
           </button>
         </div>
       </div>
+
+      {/* Interactive Hotkey Conflict Detection Drawer */}
+      {conflictDrawerOpen && (
+        <div className="qa-conflict-drawer">
+          <div className="qa-section-head">
+            <span className="qa-section-title">
+              热键冲突检测 · 已绑 {totalBound} 个（冲突 {errorCount} · 风险 {warningCount}）
+            </span>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              {recordingTarget === "probe" ? (
+                <button
+                  className="qa-btn is-sm"
+                  onClick={() => setRecordingTarget(null)}
+                  type="button"
+                >
+                  取消试按
+                </button>
+              ) : (
+                <button
+                  className="qa-btn is-sm is-primary"
+                  onClick={() => {
+                    setProbeResult(null);
+                    setRecordingTarget("probe");
+                  }}
+                  type="button"
+                >
+                  试按测冲突
+                </button>
+              )}
+              <button
+                className="qa-btn is-sm"
+                onClick={() => {
+                  const res = onRunConflictAudit();
+                  setToast({
+                    ok: res.errorCount === 0,
+                    message:
+                      res.errorCount > 0
+                        ? `检测完成：发现 ${res.errorCount} 个冲突、${res.warningCount} 个系统键风险`
+                        : res.warningCount > 0
+                          ? `检测完成：无硬冲突，但有 ${res.warningCount} 个系统键易被抢占`
+                          : `检测完成：${res.totalBound} 个快捷键全部无冲突`,
+                  });
+                }}
+                type="button"
+              >
+                重新检测
+              </button>
+              {errorCount > 0 && (
+                <button
+                  className="qa-btn is-sm is-danger"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const res = await onAutoFixConflicts();
+                      setToast({ ok: res.remaining === 0, message: res.message });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  type="button"
+                >
+                  一键修复全部冲突
+                </button>
+              )}
+              <button
+                className="qa-btn is-sm"
+                onClick={() => setConflictDrawerOpen(false)}
+                type="button"
+              >
+                收起
+              </button>
+            </div>
+          </div>
+
+          {recordingTarget === "probe" && (
+            <div className="qa-probe-result is-wait">
+              <strong>请现在按下你要测试的组合键…（Esc 取消）</strong>
+              <span>
+                如果按下后毫无反应，说明按键在到达 ChatCut 前就被 macOS 系统 / 输入法 / Raycast 拦截了，建议改用 <strong>⌘⇧P</strong> 或 <strong>⌥⇧+数字</strong>。
+              </span>
+            </div>
+          )}
+
+          {probeResult && recordingTarget !== "probe" && (
+            <div
+              className={`qa-probe-result ${
+                probeResult.report.severity === "error"
+                  ? "is-err"
+                  : probeResult.report.severity === "warning"
+                    ? "is-warn"
+                    : "is-ok"
+              }`}
+            >
+              <strong>
+                {probeResult.report.severity === "error"
+                  ? "🔴 "
+                  : probeResult.report.severity === "warning"
+                    ? "🟡 "
+                    : "✅ "}
+                {formatShortcutSpec(probeResult.spec)}：{probeResult.report.summary}
+              </strong>
+              <span>
+                {probeResult.report.detail}
+                {probeResult.report.suggestedSpec
+                  ? ` · 推荐改用 ${formatShortcutSpec(probeResult.report.suggestedSpec)}`
+                  : ""}
+              </span>
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 200, overflowY: "auto" }}>
+            {auditRows.map((row) => {
+              const sev = row.report.severity;
+              const isRec = recordingTarget === row.uid;
+              return (
+                <div className="qa-key-row" key={`audit-${row.uid}`}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flexWrap: "wrap" }}>
+                    <span
+                      className={`qa-pal-badge ${
+                        sev === "error" ? "is-err" : sev === "warning" ? "is-warn" : "is-arg"
+                      }`}
+                    >
+                      {sev === "error" ? "冲突" : sev === "warning" ? "风险" : "正常"}
+                    </span>
+                    <strong style={{ fontSize: 11.5 }}>{row.label}</strong>
+                    <span className="qa-kbd">{row.keyText}</span>
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        color:
+                          sev === "error"
+                            ? "#ef4444"
+                            : sev === "warning"
+                              ? "#f59e0b"
+                              : "var(--text-tertiary)",
+                      }}
+                      title={row.report.detail}
+                    >
+                      {row.report.summary}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                    {row.report.suggestedSpec && sev !== "ok" && (
+                      <button
+                        className="qa-btn is-sm is-primary"
+                        onClick={async () => {
+                          const targetSpec = row.report.suggestedSpec!;
+                          const res =
+                            row.uid === "launcher"
+                              ? await onBindLauncherShortcut(targetSpec)
+                              : await onBindShortcut(row.uid, targetSpec);
+                          setToast(res);
+                        }}
+                        type="button"
+                      >
+                        改用 {formatShortcutSpec(row.report.suggestedSpec)}
+                      </button>
+                    )}
+                    {isRec ? (
+                      <span className="qa-recorder is-active">按下新键…</span>
+                    ) : (
+                      <button
+                        className="qa-btn is-sm"
+                        onClick={() => setRecordingTarget(row.uid)}
+                        type="button"
+                      >
+                        改键
+                      </button>
+                    )}
+                    {row.uid !== "launcher" && (
+                      <button
+                        className="qa-btn is-sm is-danger"
+                        onClick={async () => {
+                          const res = await onBindShortcut(row.uid, null);
+                          setToast(res);
+                        }}
+                        type="button"
+                      >
+                        清除
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: QUICK WORKBENCH */}
       {tab === "quick" && (
@@ -788,11 +1105,32 @@ export function QuickActionsWorkspacePanel({
                                   {formatShortcutSpec(bound)}
                                 </span>
                               </button>
-                              {status && !status.ok && (
-                                <span className="qa-pal-badge is-warn" title={status.error}>
+                              {shortcutReports[card.uid]?.severity === "error" ||
+                              (status && !status.ok) ? (
+                                <button
+                                  className="qa-pal-badge is-err"
+                                  onClick={() => setConflictDrawerOpen(true)}
+                                  style={{ border: 0, cursor: "pointer" }}
+                                  title={
+                                    shortcutReports[card.uid]?.summary ??
+                                    status?.error ??
+                                    "点击查看冲突详情"
+                                  }
+                                  type="button"
+                                >
                                   冲突
-                                </span>
-                              )}
+                                </button>
+                              ) : shortcutReports[card.uid]?.severity === "warning" ? (
+                                <button
+                                  className="qa-pal-badge is-warn"
+                                  onClick={() => setConflictDrawerOpen(true)}
+                                  style={{ border: 0, cursor: "pointer" }}
+                                  title={shortcutReports[card.uid]?.summary}
+                                  type="button"
+                                >
+                                  易抢占
+                                </button>
+                              ) : null}
                             </>
                           ) : (
                             <button
