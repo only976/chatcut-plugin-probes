@@ -2580,6 +2580,25 @@ export function apply(ctx: PluginClientContext) {
       if (!ratio || short.includes(ratio)) return short;
       return `${short} · ${ratio}`;
     };
+    const formatPlatformOptionLabel = (item: {
+      id: string;
+      name: string;
+      ratioLabel: string;
+    }): string => {
+      if (item.id === NO_OCCLUSION_ID) return item.name;
+      if (!item.ratioLabel || item.name.includes(item.ratioLabel)) return item.name;
+      return `${item.name} · ${item.ratioLabel}`;
+    };
+    const platformSelectTitle =
+      profile.id === NO_OCCLUSION_ID
+        ? t("无遮挡")
+        : `${profile.referenceFrame} · ${t(`platform.${profile.id}.summary`)}`;
+    const deviceSelectTitle = `${activeDevice.resolutionLabel} · ${t(`device.${activeDevice.id}.hint`)}`;
+    const headerSelectStyle = {
+      width: 156,
+      minWidth: 156,
+      maxWidth: 156,
+    } as const;
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile, t);
     const warnings = useMemo(
@@ -2871,11 +2890,12 @@ export function apply(ctx: PluginClientContext) {
                   onChange={(event) =>
                     void update({ ...state, platform: event.target.value })
                   }
+                  title={platformSelectTitle}
                   value={state.platform}
                 >
                   {getPlatformOptions().map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name} · {item.ratioLabel}
+                      {formatPlatformOptionLabel(item)}
                     </option>
                   ))}
                 </select>
@@ -2888,7 +2908,7 @@ export function apply(ctx: PluginClientContext) {
                   onChange={(event) =>
                     void update({ ...state, device: event.target.value })
                   }
-                  title={`${activeDevice.resolutionLabel} · ${t(`device.${activeDevice.id}.hint`)}`}
+                  title={deviceSelectTitle}
                   value={activeDevice.id}
                 >
                   {DEVICE_PROFILES.map((item) => (
@@ -2962,35 +2982,40 @@ export function apply(ctx: PluginClientContext) {
             </span>
             <h2 className="text-ui-body truncate font-medium">{t("标题")}</h2>
           </div>
-          <select
-            aria-label={t("平台")}
-            className="border-divider bg-surface-overlay text-text-primary h-7 min-w-[116px] max-w-[164px] shrink-0 rounded-md border px-2 text-xs"
-            onChange={(event) =>
-              void update({ ...state, platform: event.target.value })
-            }
-            value={state.platform}
-          >
-            {getPlatformOptions().map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} · {item.ratioLabel}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label={t("预览设备")}
-            className="border-divider bg-surface-overlay text-text-primary h-7 min-w-[116px] max-w-[164px] shrink-0 rounded-md border px-2 text-xs"
-            onChange={(event) =>
-              void update({ ...state, device: event.target.value })
-            }
-            title={`${activeDevice.resolutionLabel} · ${t(`device.${activeDevice.id}.hint`)}`}
-            value={activeDevice.id}
-          >
-            {DEVICE_PROFILES.map((item) => (
-              <option key={item.id} value={item.id}>
-                {formatDeviceOptionLabel(item)}
-              </option>
-            ))}
-          </select>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <select
+              aria-label={t("平台")}
+              className="border-divider bg-surface-overlay text-text-primary h-7 shrink-0 truncate rounded-md border px-2 text-xs"
+              onChange={(event) =>
+                void update({ ...state, platform: event.target.value })
+              }
+              style={headerSelectStyle}
+              title={platformSelectTitle}
+              value={state.platform}
+            >
+              {getPlatformOptions().map((item) => (
+                <option key={item.id} value={item.id}>
+                  {formatPlatformOptionLabel(item)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={t("预览设备")}
+              className="border-divider bg-surface-overlay text-text-primary h-7 shrink-0 truncate rounded-md border px-2 text-xs"
+              onChange={(event) =>
+                void update({ ...state, device: event.target.value })
+              }
+              style={headerSelectStyle}
+              title={deviceSelectTitle}
+              value={activeDevice.id}
+            >
+              {DEVICE_PROFILES.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {formatDeviceOptionLabel(item)}
+                </option>
+              ))}
+            </select>
+          </div>
           <Button
             disabled={aiBusy || profile.id === NO_OCCLUSION_ID}
             onClick={() => void askAi()}
