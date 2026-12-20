@@ -2121,6 +2121,7 @@ export function apply(ctx: PluginClientContext) {
     const [capturedImg, setCapturedImg] = useState<{ frame: number; src: string } | null>(null);
     const [capturing, setCapturing] = useState(false);
     const [coverTitleOverride, setCoverTitleOverride] = useState<string | null>(null);
+    const [showAllWarnings, setShowAllWarnings] = useState(false);
     const [avatarBusy, setAvatarBusy] = useState(false);
     const avatarInputRef = useRef<HTMLInputElement | null>(null);
     const saveTimerRef = useRef<number | undefined>(undefined);
@@ -2414,7 +2415,7 @@ export function apply(ctx: PluginClientContext) {
     if (!state.configured) {
       return (
         <div
-          className="bg-background text-text-primary flex h-full min-h-0 items-center justify-center overflow-y-auto p-5"
+          className="bg-background text-text-primary flex h-full w-full min-h-0 items-center justify-center overflow-y-auto overflow-x-hidden p-5"
           ref={rootRef}
         >
           <div className="border-divider bg-surface-overlay w-full max-w-md space-y-4 rounded-xl border p-5">
@@ -2467,11 +2468,17 @@ export function apply(ctx: PluginClientContext) {
       );
     }
 
+    const visibleWarnings = showAllWarnings
+      ? warnings.slice(0, 24)
+      : warnings.slice(0, 5);
+    const hiddenWarningsCount = Math.min(warnings.length, 24) - visibleWarnings.length;
+
     return (
       <div
-        className="bg-background text-text-primary flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3"
+        className="bg-background text-text-primary flex h-full w-full min-h-0 flex-col overflow-hidden"
         ref={rootRef}
       >
+        <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="bg-surface-elevated text-text-secondary flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px]">
@@ -2568,7 +2575,9 @@ export function apply(ctx: PluginClientContext) {
             </Button>
           ) : null}
         </div>
+        </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
         {panelTab === "compare" ? (
           <div className="space-y-3">
             <div className="text-text-tertiary text-[11px]">
@@ -2921,10 +2930,7 @@ export function apply(ctx: PluginClientContext) {
               gap: 8,
             }}
           >
-            <div
-              className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-3"
-              style={{ height: 156 }}
-            >
+            <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium">{t("碰撞检查")}</span>
                 <div className="flex items-center gap-1.5">
@@ -2960,8 +2966,8 @@ export function apply(ctx: PluginClientContext) {
                 <div className="text-success text-[10.5px]">{nudgeNote}</div>
               )}
               {warnings.length > 0 ? (
-                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
-                  {warnings.slice(0, 12).map((warning, idx) => (
+                <div className="space-y-1">
+                  {visibleWarnings.map((warning, idx) => (
                     <div
                       className="border-divider bg-background hover:bg-surface-elevated flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors"
                       key={`${warning.itemId}-${warning.zoneId}-${idx}`}
@@ -3001,9 +3007,20 @@ export function apply(ctx: PluginClientContext) {
                       )}
                     </div>
                   ))}
+                  {warnings.length > 5 && (
+                    <button
+                      className="border-divider text-text-secondary hover:bg-surface-elevated hover:text-text-primary w-full rounded-lg border border-dashed py-1 text-[10.5px] transition-colors"
+                      onClick={() => setShowAllWarnings((prev) => !prev)}
+                      type="button"
+                    >
+                      {showAllWarnings
+                        ? "收起碰撞列表"
+                        : `展开其余 ${hiddenWarningsCount} 处碰撞${warnings.length > 24 ? `（共 ${warnings.length} 处）` : ""}`}
+                    </button>
+                  )}
                 </div>
               ) : (
-                <div className="text-text-tertiary flex flex-1 flex-col items-center justify-center gap-1 text-[11px]">
+                <div className="text-text-tertiary flex flex-col items-center justify-center gap-1 py-3 text-[11px]">
                   <span className="text-success text-sm leading-none">✓</span>
                   <span>
                     {fullCanvasCount > 0
@@ -3354,6 +3371,7 @@ export function apply(ctx: PluginClientContext) {
           </div>
         </div>
         )}
+        </div>
 
       </div>
     );

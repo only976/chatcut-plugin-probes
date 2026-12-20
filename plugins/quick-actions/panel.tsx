@@ -803,6 +803,7 @@ export function QuickActionsWorkspacePanel({
         </div>
       </div>
 
+      <div className="qa-scroll">
       {/* Interactive Hotkey Conflict Detection Drawer */}
       {conflictDrawerOpen && (
         <div className="qa-conflict-drawer">
@@ -913,7 +914,7 @@ export function QuickActionsWorkspacePanel({
             </div>
           )}
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 200, overflowY: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {auditRows.map((row) => {
               const sev = row.report.severity;
               const isRec = recordingTarget === row.uid;
@@ -994,7 +995,7 @@ export function QuickActionsWorkspacePanel({
 
       {/* TAB 1: QUICK WORKBENCH */}
       {tab === "quick" && (
-        <div className="qa-scroll">
+        <>
           {/* Actionable Context Guide Banner */}
           <div
             className={`qa-guide-banner ${selectionCtx.totalSelected === 0 ? "is-warn" : ""}`}
@@ -1299,12 +1300,12 @@ export function QuickActionsWorkspacePanel({
               </button>
             </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* TAB 2: MACROS, STYLE PRESETS & SETTINGS */}
       {tab === "studio" && (
-        <div className="qa-scroll">
+        <>
           {/* Style Presets + Toolbar Pins + Import/Export */}
           <div className="qa-section">
             <div className="qa-section-head">
@@ -1423,7 +1424,7 @@ export function QuickActionsWorkspacePanel({
           </div>
 
           {/* Multi-step Macro Studio */}
-          <div className={wide ? "qa-two-col" : "qa-stack-col"} style={{ minHeight: 360 }}>
+          <div className={wide ? "qa-two-col" : "qa-stack-col"}>
             <div className="qa-list-pane">
               <div className="qa-section-head">
                 <span className="qa-section-title">多步组合宏 ({state.macros.length})</span>
@@ -1846,8 +1847,9 @@ export function QuickActionsWorkspacePanel({
               })}
             </div>
           </div>
-        </div>
+        </>
       )}
+      </div>
 
       {/* Import / Export Modal */}
       {bundleModal && (

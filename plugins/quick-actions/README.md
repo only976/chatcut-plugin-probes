@@ -1,4 +1,7 @@
-# quick-actions（快捷命令台 v0.9.0）
+# quick-actions（快捷命令台 v0.9.1）
+
+- **0.9.1 消除嵌套滚动条**：
+  - 将热键冲突检测抽屉与两个 Tab 内容统一纳入顶栏下方单一 `.qa-scroll` 滚动容器；移除冲突列表 `maxHeight: 200 / overflowY: auto` 以及宏编排器 `.qa-two-col` / `.qa-stack-col` / `.qa-list-pane` / `.qa-editor-pane` 的独立内嵌滚动条，并为 `.qa-root` / `.qa-scroll` 补齐 `width: 100%` / `overflow-x: hidden`。
 
 - **0.9.0 对标 Excalibur / FX Console / KBar 体验补齐**：
   - **Excalibur `→` 键盘二级参数菜单**：带预设参数芯片或色标的命令在列表右侧显示 `→` 标识，按 `→` 即可纯键盘进入参数子列表，`↑↓` + `Enter` 直接执行，`←` / `Esc` 返回主列表。

@@ -319,6 +319,8 @@ export const QUICK_ACTIONS_CSS = `
   display: flex;
   flex-direction: column;
   gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -479,6 +481,7 @@ export const QUICK_ACTIONS_CSS = `
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -569,23 +572,17 @@ export const QUICK_ACTIONS_CSS = `
   overflow: hidden;
 }
 .qa-two-col {
-  flex: 1 1 auto;
-  min-height: 0;
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 10px;
-  overflow: hidden;
+  align-items: start;
 }
 .qa-stack-col {
-  flex: 1 1 auto;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  overflow-y: auto;
 }
 .qa-list-pane {
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -593,10 +590,8 @@ export const QUICK_ACTIONS_CSS = `
   border-radius: 10px;
   border: 1px solid var(--divider);
   background: var(--surface-raised);
-  overflow-y: auto;
 }
 .qa-editor-pane {
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -604,7 +599,6 @@ export const QUICK_ACTIONS_CSS = `
   border-radius: 10px;
   border: 1px solid var(--divider);
   background: var(--surface-raised);
-  overflow-y: auto;
 }
 .qa-macro-item {
   display: flex;
