@@ -668,6 +668,62 @@ export function apply(ctx: PluginClientContext) {
     };
     return map[key] ?? key;
   };
+  const SHARED_ZONE_IDS = new Set([
+    "device-crop-left",
+    "device-crop-right",
+    "device-crop-top",
+    "device-crop-bottom",
+    "device-island",
+    "device-punchhole",
+    "device-browser-bar",
+    "device-navbar",
+    "device-home",
+    "ad-cta",
+    "commerce-cart",
+    "expanded-caption",
+  ]);
+  const localizeZoneLabel = (platformId: string, zone: { id: string; label: string }) => {
+    const key = SHARED_ZONE_IDS.has(zone.id)
+      ? `zone.${zone.id}.label`
+      : `zone.${platformId}.${zone.id}.label`;
+    const val = t(key);
+    return val === key ? zone.label : val;
+  };
+  const localizeZoneDesc = (platformId: string, zone: { id: string; description: string }) => {
+    const key = SHARED_ZONE_IDS.has(zone.id)
+      ? `zone.${zone.id}.desc`
+      : `zone.${platformId}.${zone.id}.desc`;
+    const val = t(key);
+    return val === key ? zone.description : val;
+  };
+  const localizeUiLabel = (element: { id: string; label?: string }) => {
+    if (!element.label) return "";
+    const key = `ui.${element.id}`;
+    const val = t(key);
+    return val === key ? element.label : val;
+  };
+  const localizeResolvedAuthorSuffix = (platformId: string, text: string) => {
+    const follow = text.match(/^(.+) · 关注$/);
+    if (follow && platformId === "xiaohongshu") return t("suffix.follow", { author: follow[1]! });
+    const sub = text.match(/^@(.+) · 订阅$/);
+    if (sub && platformId === "youtube-shorts") return t("suffix.subscribe", { author: sub[1]! });
+    return text;
+  };
+  const localizeItemLabel = (label: string) => {
+    if (label === "字幕" || label.startsWith("字幕 ")) return label.replace(/^字幕/, t("字幕"));
+    if (label === "文字" || label.startsWith("文字 ")) return label.replace(/^文字/, t("文字"));
+    if (label === "MG 元素" || label.startsWith("MG 元素 ")) return label.replace(/^MG 元素/, t("MG 元素"));
+    return label;
+  };
+  const localizeHostMessage = (msg: string) => {
+    if (msg === "工程正在被其他操作修改，请重试") return t("host.conflict");
+    if (msg === "当前宿主环境不支持画面抓帧") return t("host.noCapture");
+    if (msg === "未能捕获当前帧画面") return t("host.captureEmpty");
+    if (msg === "请选择图片文件（PNG / JPG / WebP 等）") return t("请选择图片文件（PNG / JPG / WebP 等）");
+    if (msg === "浏览器不支持头像缩放") return t("浏览器不支持头像缩放");
+    if (msg === "头像图片读取失败，请换一张重试") return t("头像图片读取失败");
+    return msg;
+  };
 
   const listeners = new Set<() => void>();
   let prefs: Prefs = {
@@ -777,7 +833,7 @@ export function apply(ctx: PluginClientContext) {
             </span>
           </span>
           <input
-            aria-label="平台预览播放位置"
+            aria-label={t("平台预览播放位置")}
             className="min-w-0 flex-1"
             max={maxFrame}
             min={0}
@@ -1076,7 +1132,7 @@ export function apply(ctx: PluginClientContext) {
               profile.zones.map((zone) => (
                 <div
                   key={zone.id}
-                  title={zone.label}
+                  title={localizeZoneLabel(profile.id, zone)}
                   style={{
                     position: "absolute",
                     left: `${zone.rect.x * 100}%`,
@@ -1176,7 +1232,7 @@ export function apply(ctx: PluginClientContext) {
                               style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                             />
                           ) : (
-                            <span>{resolved.avatarInitial || "我"}</span>
+                            <span>{resolved.avatarInitial || t("avatar.me")}</span>
                           )}
                         </div>
                         {(profile.id === "douyin" || profile.id === "xiaohongshu") && (
@@ -1249,7 +1305,7 @@ export function apply(ctx: PluginClientContext) {
                             whiteSpace: "nowrap",
                           }}
                         >
-                          {element.label}
+                          {localizeUiLabel(element)}
                         </span>
                       )}
                     </div>
@@ -1283,7 +1339,7 @@ export function apply(ctx: PluginClientContext) {
                         pointerEvents: "none",
                       }}
                     >
-                      {element.label}
+                      {localizeUiLabel(element)}
                     </div>
                   );
                 }
@@ -1346,7 +1402,7 @@ export function apply(ctx: PluginClientContext) {
                             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                           />
                         ) : (
-                          resolved.avatarInitial || "我"
+                          resolved.avatarInitial || t("avatar.me")
                         )}
                       </span>
                     )}
@@ -1361,7 +1417,7 @@ export function apply(ctx: PluginClientContext) {
                             overflow: "hidden",
                           }}
                         >
-                          {resolved.text}
+                          {localizeResolvedAuthorSuffix(profile.id, resolved.text)}
                         </span>
                         {resolved.secondaryText && (
                           <span
@@ -1387,7 +1443,7 @@ export function apply(ctx: PluginClientContext) {
                           textOverflow: "ellipsis",
                         }}
                       >
-                        {resolved.text}
+                        {localizeResolvedAuthorSuffix(profile.id, resolved.text)}
                       </span>
                     )}
                   </div>
@@ -1881,7 +1937,7 @@ export function apply(ctx: PluginClientContext) {
                   fontWeight: 700,
                 }}
               >
-                {zone.label.split("：")[0]}
+                {localizeZoneLabel(profile.id, zone).split(/[：(:]/)[0]}
               </span>
             </div>
           ))}
@@ -2050,7 +2106,7 @@ export function apply(ctx: PluginClientContext) {
                           style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                         />
                       ) : (
-                        <span>{resolved.avatarInitial || "我"}</span>
+                        <span>{resolved.avatarInitial || t("avatar.me")}</span>
                       )}
                     </div>
                   </div>
@@ -2102,7 +2158,7 @@ export function apply(ctx: PluginClientContext) {
                         textShadow: "0 1px 2px rgba(0,0,0,0.8)",
                       }}
                     >
-                      {element.label}
+                      {localizeUiLabel(element)}
                     </span>
                   )}
                 </div>
@@ -2143,7 +2199,7 @@ export function apply(ctx: PluginClientContext) {
                     textShadow: "0 1px 2px rgba(0,0,0,0.8)",
                   }}
                 >
-                  {element.label}
+                  {localizeUiLabel(element)}
                 </div>
               );
             }
@@ -2205,7 +2261,7 @@ export function apply(ctx: PluginClientContext) {
                         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                       />
                     ) : (
-                      resolved.avatarInitial || "我"
+                      resolved.avatarInitial || t("avatar.me")
                     )}
                   </span>
                 )}
@@ -2220,7 +2276,7 @@ export function apply(ctx: PluginClientContext) {
                         overflow: "hidden",
                       }}
                     >
-                      {resolved.text}
+                      {localizeResolvedAuthorSuffix(profile.id, resolved.text)}
                     </span>
                     {resolved.secondaryText && (
                       <span
@@ -2246,7 +2302,7 @@ export function apply(ctx: PluginClientContext) {
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {resolved.text}
+                    {localizeResolvedAuthorSuffix(profile.id, resolved.text)}
                   </span>
                 )}
               </div>
@@ -2641,7 +2697,7 @@ export function apply(ctx: PluginClientContext) {
           },
         });
         if (!res.ok) {
-          setError(t("移入安全区失败：{msg}", { msg: res.error.message }));
+          setError(t("移入安全区失败：{msg}", { msg: localizeHostMessage(res.error.message) }));
         } else {
           setNudgeNote(
             res.value.updated > 0
@@ -2650,7 +2706,7 @@ export function apply(ctx: PluginClientContext) {
           );
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(localizeHostMessage(err instanceof Error ? err.message : String(err)));
       } finally {
         setNudging(false);
       }
@@ -2693,7 +2749,7 @@ export function apply(ctx: PluginClientContext) {
         const dataUrl = await resizeAvatarFileToDataUrl(file);
         await update({ ...prefs, mockAvatarUrl: dataUrl });
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(localizeHostMessage(err instanceof Error ? err.message : String(err)));
       } finally {
         setAvatarBusy(false);
         if (avatarInputRef.current) avatarInputRef.current.value = "";
@@ -2718,7 +2774,7 @@ export function apply(ctx: PluginClientContext) {
           src: `data:${res.value.mimeType};base64,${res.value.base64Png}`,
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(localizeHostMessage(err instanceof Error ? err.message : String(err)));
       } finally {
         setCapturing(false);
       }
@@ -3081,7 +3137,7 @@ export function apply(ctx: PluginClientContext) {
               onClick={() =>
                 void update({ ...state, platform: UNIVERSAL_VERTICAL_ID, visible: true })
               }
-              title="一键切换到抖音/小红书/视频号/Reels 四平台最大安全区交集"
+              title={t("tip.universal")}
               type="button"
             >
               {t("一键通用竖屏交集")}
@@ -3238,7 +3294,7 @@ export function apply(ctx: PluginClientContext) {
                                     style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                                   />
                                 ) : (
-                                  resolved.avatarInitial || "我"
+                                  resolved.avatarInitial || t("avatar.me")
                                 )}
                               </div>
                             );
@@ -3291,12 +3347,12 @@ export function apply(ctx: PluginClientContext) {
                                         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                                       />
                                     ) : (
-                                      resolved.avatarInitial || "我"
+                                      resolved.avatarInitial || t("avatar.me")
                                     )}
                                   </span>
                                 )}
                                 <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                                  {resolved.text}
+                                  {localizeResolvedAuthorSuffix(p.id, resolved.text)}
                                 </span>
                               </div>
                             );
@@ -3415,7 +3471,7 @@ export function apply(ctx: PluginClientContext) {
                                 style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                               />
                             ) : (
-                              [...state.mockAuthor.trim().replace(/^@+/, "")][0] || "我"
+                              [...state.mockAuthor.trim().replace(/^@+/, "")][0] || t("avatar.me")
                             )}
                           </span>
                           <span className="truncate">
@@ -3477,7 +3533,7 @@ export function apply(ctx: PluginClientContext) {
                       className="border-divider bg-background hover:bg-surface-elevated rounded border px-1.5 py-0.5 text-[10px] font-medium"
                       disabled={nudging}
                       onClick={() => void handleNudgeToSafeZone(nudgeableIds)}
-                      title="将所有非全屏越界字幕/图层一键夹紧到平台安全区内（支持 ⌘Z 撤销）"
+                      title={t("tip.nudge")}
                       type="button"
                     >
                       {nudging ? t("调整中…") : t("一键移入安全区 ({n})", { n: nudgeableIds.length })}
@@ -3516,7 +3572,7 @@ export function apply(ctx: PluginClientContext) {
                         type="button"
                       >
                         <span className="truncate">
-                          {warning.itemLabel}{" "}
+                          {localizeItemLabel(warning.itemLabel)}{" "}
                           <span
                             className={
                               warning.severity === "blocking"
@@ -3526,7 +3582,12 @@ export function apply(ctx: PluginClientContext) {
                           >
                             {warning.kind === "safe-zone"
                               ? t("超出安全区")
-                              : t("与「{label}」重叠", { label: warning.zoneLabel })}
+                              : t("与「{label}」重叠", {
+                                  label: localizeZoneLabel(profile.id, {
+                                    id: warning.zoneId,
+                                    label: warning.zoneLabel,
+                                  }),
+                                })}
                           </span>
                         </span>
                         <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
@@ -3633,7 +3694,7 @@ export function apply(ctx: PluginClientContext) {
                   <>
                     <label
                       className="flex cursor-pointer items-center gap-1.5"
-                      title="模拟用户点开多行长文案/话题后底部扩展遮挡"
+                      title={t("tip.expandedCaption")}
                     >
                       <input
                         checked={state.expandedCaption}
@@ -3649,7 +3710,7 @@ export function apply(ctx: PluginClientContext) {
                     </label>
                     <label
                       className="flex cursor-pointer items-center gap-1.5"
-                      title="模拟带货视频左下角商品橱窗/购物车卡片遮挡"
+                      title={t("tip.commerceCart")}
                     >
                       <input
                         checked={state.commerceCart}
@@ -3665,7 +3726,7 @@ export function apply(ctx: PluginClientContext) {
                     </label>
                     <label
                       className="flex cursor-pointer items-center gap-1.5"
-                      title="模拟付费信息流广告顶部推广标识与底部 CTA 转化按钮遮挡"
+                      title={t("tip.adMode")}
                     >
                       <input
                         checked={state.adMode}
@@ -3781,9 +3842,9 @@ export function apply(ctx: PluginClientContext) {
                         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                       />
                     ) : state.mockAuthor.trim() ? (
-                      [...state.mockAuthor.trim().replace(/^@+/, "")][0] || "我"
+                      [...state.mockAuthor.trim().replace(/^@+/, "")][0] || t("avatar.me")
                     ) : (
-                      "头"
+                      t("avatar.head")
                     )}
                   </div>
                   <input
@@ -3897,9 +3958,9 @@ export function apply(ctx: PluginClientContext) {
                         />
                         <span>
                           <span className="text-text-secondary font-medium">
-                            {zone.label}
+                            {localizeZoneLabel(profile.id, zone)}
                           </span>
-                          <span className="ml-1">{zone.description}</span>
+                          <span className="ml-1">{localizeZoneDesc(profile.id, zone)}</span>
                         </span>
                       </div>
                     ))}

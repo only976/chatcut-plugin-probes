@@ -338,12 +338,12 @@ export function apply(ctx: PluginClientContext) {
     const snap = project!.getSnapshot();
     const timeline = snap.timelines[timelineId];
     if (!timeline) {
-      return { ok: false, updatedCount: 0, message: "当前时间线不存在" };
+      return { ok: false, updatedCount: 0, message: t("当前时间线不存在") };
     }
 
     if (commandId === "jump-timeline-start") {
       await playback!.editor.seek(0 as never);
-      return { ok: true, updatedCount: 1, message: "已跳回时间线片头 00:00:00" };
+      return { ok: true, updatedCount: 1, message: t("已跳回时间线片头 00:00:00") };
     }
 
     if (commandId === "jump-timeline-end") {
@@ -357,7 +357,7 @@ export function apply(ctx: PluginClientContext) {
       return {
         ok: true,
         updatedCount: 1,
-        message: `已跳到时间线片尾 ${formatTimecode(maxEnd, summary.fps)}`,
+        message: t("已跳到时间线片尾 {tc}", { tc: formatTimecode(maxEnd, summary.fps) }),
       };
     }
 
@@ -366,7 +366,7 @@ export function apply(ctx: PluginClientContext) {
         .map((id) => timeline.items[id])
         .filter((i): i is NonNullable<typeof i> => Boolean(i));
       if (!items.length) {
-        return { ok: false, updatedCount: 0, message: "请先在时间线选中片段" };
+        return { ok: false, updatedCount: 0, message: t("请先在时间线选中至少一个片段") };
       }
       const frame =
         commandId === "jump-sel-start"
@@ -380,13 +380,13 @@ export function apply(ctx: PluginClientContext) {
       return {
         ok: true,
         updatedCount: 1,
-        message: `播放头已跳到 ${formatTimecode(frame, summary.fps)}`,
+        message: t("播放头已跳到 {tc}", { tc: formatTimecode(frame, summary.fps) }),
       };
     }
 
     if (commandId === "ai-prompt") {
       if (!sessionsService) {
-        return { ok: false, updatedCount: 0, message: "当前宿主未提供 AI 对话服务" };
+        return { ok: false, updatedCount: 0, message: t("当前宿主未提供 AI 对话服务") };
       }
       const userPrompt =
         (params?.promptText ?? "").trim() ||
@@ -434,11 +434,11 @@ export function apply(ctx: PluginClientContext) {
       return {
         ok: true,
         updatedCount: 1,
-        message: "已附带选中上下文发送给 ChatCut AI，请在左侧对话查看进度",
+        message: t("已附带选中上下文发送给 ChatCut AI，请在左侧对话查看进度"),
       };
     }
 
-    return { ok: false, updatedCount: 0, message: "不支持的客户端命令" };
+    return { ok: false, updatedCount: 0, message: t("不支持的客户端命令") };
   }
 
   async function executeMacro(
@@ -516,7 +516,7 @@ export function apply(ctx: PluginClientContext) {
         id: probeId as ShortcutCommandId,
         aliases: [],
         defaults: buildDefaultsMap(spec),
-        label: () => "热键冲突探测",
+        label: () => t("热键冲突探测"),
         modals: [],
         regions: ["page"],
         resolve: () => ({ status: "pass" }),
@@ -536,7 +536,7 @@ export function apply(ctx: PluginClientContext) {
     for (const candidate of CANDIDATE_SAFE_SHORTCUTS) {
       const sig = specSignature(candidate);
       if (usedSigs.has(sig)) continue;
-      if (detectOsHotkeyRisk(candidate, isMac)) continue;
+      if (detectOsHotkeyRisk(candidate, isMac, t)) continue;
       probeCounter += 1;
       const probe = probeSingleShortcut(
         `chatcut.quick-actions.probe.${probeCounter}`,
@@ -548,7 +548,7 @@ export function apply(ctx: PluginClientContext) {
   }
 
   function resolveUidLabel(uid: string): string {
-    if (uid === "launcher") return "主命令台唤起键";
+    if (uid === "launcher") return t("主命令台唤起键");
     if (uid.startsWith("cmd:")) {
       return ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId]?.title ?? uid;
     }
@@ -588,7 +588,7 @@ export function apply(ctx: PluginClientContext) {
       const macro = state.macros.find((m) => m.id === macroId);
       if (!macro) return null;
       return {
-        label: `${t("标题")} · 宏：${macro.name}`,
+        label: `${t("标题")} · ${t("宏：{name}", { name: macro.name })}`,
         runner: () => void executeMacro(macroId),
       };
     }
@@ -597,7 +597,7 @@ export function apply(ctx: PluginClientContext) {
       const preset = state.presets.find((p) => p.id === presetId);
       if (!preset) return null;
       return {
-        label: `${t("标题")} · 预设：${preset.name}`,
+        label: `${t("标题")} · ${t("预设：{name}", { name: preset.name })}`,
         runner: () => void executePreset(presetId, "all"),
       };
     }
@@ -641,15 +641,15 @@ export function apply(ctx: PluginClientContext) {
         const ownerLabel = resolveUidLabel(dupOwner);
         nextStatuses[uid] = {
           ok: false,
-          error: `与「${ownerLabel}」重复绑定`,
+          error: t("与「{label}」重复绑定", { label: ownerLabel }),
         };
         nextReports[uid] = {
           severity: "error",
           kind: "plugin-duplicate",
           conflictWithId: dupOwner,
           conflictWithLabel: ownerLabel,
-          summary: `与插件内「${ownerLabel}」重复`,
-          detail: `按键 ${formatShortcutSpec(spec)} 已被「${ownerLabel}」占用`,
+          summary: t("与插件内「{label}」重复", { label: ownerLabel }),
+          detail: t("已被插件内「{label}」占用", { label: ownerLabel }),
         };
         continue;
       }
@@ -672,7 +672,7 @@ export function apply(ctx: PluginClientContext) {
         });
         dynamicDisposers.push(dispose);
         claimed.set(sig, uid);
-        const risk = detectOsHotkeyRisk(spec, isMac);
+        const risk = detectOsHotkeyRisk(spec, isMac, t);
         nextStatuses[uid] = { ok: true };
         nextReports[uid] = risk
           ? {
@@ -684,11 +684,11 @@ export function apply(ctx: PluginClientContext) {
           : {
               severity: "ok",
               kind: "none",
-              summary: "无冲突，已生效",
-              detail: `已注册到 ChatCut 快捷键系统（${formatShortcutSpec(spec)}）`,
+              summary: t("无冲突，已生效"),
+              detail: formatShortcutSpec(spec),
             };
       } catch (err) {
-        const parsed = parseRegistrationConflictError(err);
+        const parsed = parseRegistrationConflictError(err, t);
         nextStatuses[uid] = {
           ok: false,
           error: parsed.summary,
@@ -778,18 +778,18 @@ export function apply(ctx: PluginClientContext) {
         launcherKeys = candidate ? formatShortcutSpec(candidate) : "";
         activeLauncherSig = candidate ? specSignature(candidate) : "none";
         if (i > 0 && preferred && firstErr) {
-          const parsed = parseRegistrationConflictError(firstErr);
+          const parsed = parseRegistrationConflictError(firstErr, t);
           shortcutReports = {
             ...shortcutReports,
             launcher: {
               severity: "error",
               ...parsed,
-              detail: `${parsed.detail}（当前已临时回退为 ${launcherKeys || "未绑定"}）`,
+              detail: `${parsed.detail} (${launcherKeys || t("未绑定")})`,
               suggestedSpec: candidate ?? undefined,
             },
           };
         } else if (candidate) {
-          const risk = detectOsHotkeyRisk(candidate, isMac);
+          const risk = detectOsHotkeyRisk(candidate, isMac, t);
           shortcutReports = {
             ...shortcutReports,
             launcher: risk
@@ -803,8 +803,8 @@ export function apply(ctx: PluginClientContext) {
               : {
                   severity: "ok",
                   kind: "none",
-                  summary: "无冲突，已生效",
-                  detail: `当前唤起键：${launcherKeys}`,
+                  summary: t("无冲突，已生效"),
+                  detail: t("当前唤起键：{keys}", { keys: launcherKeys }),
                 },
           };
         } else {
@@ -813,8 +813,8 @@ export function apply(ctx: PluginClientContext) {
             launcher: {
               severity: "warning",
               kind: "host-builtin",
-              summary: "未绑定唤起键",
-              detail: "请点击「改唤起键」指定一个无冲突组合键",
+              summary: t("未绑定唤起键"),
+              detail: t("请点击「改唤起键」指定一个无冲突组合键"),
               suggestedSpec: { code: "KeyP", modifiers: ["primary", "shift"] },
             },
           };
@@ -834,7 +834,7 @@ export function apply(ctx: PluginClientContext) {
       const nextShortcuts = { ...state.config.shortcuts };
       delete nextShortcuts[uid];
       await saveConfig({ ...state.config, shortcuts: nextShortcuts });
-      return { ok: true, message: "已清除快捷键" };
+      return { ok: true, message: t("已清除快捷键") };
     }
     const isMac = isMacPlatform();
     const sig = specSignature(spec);
@@ -842,7 +842,7 @@ export function apply(ctx: PluginClientContext) {
       const sug = findConflictFreeSuggestion(collectAllUsedSigs(uid));
       return {
         ok: false,
-        message: `该按键已被命令台唤起键（${launcherKeys}）占用${sug ? `，推荐改用 ${formatShortcutSpec(sug)}` : ""}`,
+        message: `${t("已被插件内「{label}」占用", { label: t("主命令台唤起键") })}${sug ? ` (${t("推荐改用 {keys}", { keys: formatShortcutSpec(sug) })})` : ""}`,
       };
     }
     const dup = Object.entries(state.config.shortcuts).find(
@@ -853,7 +853,7 @@ export function apply(ctx: PluginClientContext) {
       const sug = findConflictFreeSuggestion(collectAllUsedSigs(uid));
       return {
         ok: false,
-        message: `该按键已被「${resolveUidLabel(dup[0])}」占用${sug ? `，推荐改用 ${formatShortcutSpec(sug)}` : ""}`,
+        message: `${t("已被插件内「{label}」占用", { label: resolveUidLabel(dup[0]) })}${sug ? ` (${t("推荐改用 {keys}", { keys: formatShortcutSpec(sug) })})` : ""}`,
       };
     }
 
@@ -864,11 +864,11 @@ export function apply(ctx: PluginClientContext) {
     );
     if (!probe.ok) {
       syncDynamicShortcuts();
-      const parsed = parseRegistrationConflictError(probe.error);
+      const parsed = parseRegistrationConflictError(probe.error, t);
       const sug = findConflictFreeSuggestion(collectAllUsedSigs(uid));
       return {
         ok: false,
-        message: `按键 ${formatShortcutSpec(spec)} ${parsed.summary}${sug ? `（推荐改用 ${formatShortcutSpec(sug)}）` : ""}`,
+        message: `${formatShortcutSpec(spec)} ${parsed.summary}${sug ? ` (${t("推荐改用 {keys}", { keys: formatShortcutSpec(sug) })})` : ""}`,
       };
     }
 
@@ -876,14 +876,14 @@ export function apply(ctx: PluginClientContext) {
       ...state.config,
       shortcuts: { ...state.config.shortcuts, [uid]: spec },
     });
-    const risk = detectOsHotkeyRisk(spec, isMac);
+    const risk = detectOsHotkeyRisk(spec, isMac, t);
     if (risk) {
       return {
         ok: true,
-        message: `已绑定 ${formatShortcutSpec(spec)}，但注意：${risk.summary}`,
+        message: `${t("已绑定并生效：{keys}", { keys: formatShortcutSpec(spec) })} · ${risk.summary}`,
       };
     }
-    return { ok: true, message: `已绑定并生效：${formatShortcutSpec(spec)}` };
+    return { ok: true, message: t("已绑定并生效：{keys}", { keys: formatShortcutSpec(spec) }) };
   }
 
   async function bindLauncherShortcut(
@@ -902,7 +902,7 @@ export function apply(ctx: PluginClientContext) {
       const sug = findConflictFreeSuggestion(collectAllUsedSigs("launcher"));
       return {
         ok: false,
-        message: `该按键已被「${resolveUidLabel(dup[0])}」占用${sug ? `，推荐改用 ${formatShortcutSpec(sug)}` : ""}`,
+        message: `${t("已被插件内「{label}」占用", { label: resolveUidLabel(dup[0]) })}${sug ? ` (${t("推荐改用 {keys}", { keys: formatShortcutSpec(sug) })})` : ""}`,
       };
     }
 
@@ -917,11 +917,11 @@ export function apply(ctx: PluginClientContext) {
       probe();
     } catch (err) {
       syncLauncherShortcut(true);
-      const parsed = parseRegistrationConflictError(err);
+      const parsed = parseRegistrationConflictError(err, t);
       const sug = findConflictFreeSuggestion(collectAllUsedSigs("launcher"));
       return {
         ok: false,
-        message: `按键 ${formatShortcutSpec(targetSpec)} ${parsed.summary}${sug ? `（推荐改用 ${formatShortcutSpec(sug)}）` : ""}`,
+        message: `${formatShortcutSpec(targetSpec)} ${parsed.summary}${sug ? ` (${t("推荐改用 {keys}", { keys: formatShortcutSpec(sug) })})` : ""}`,
       };
     }
 
@@ -929,16 +929,16 @@ export function apply(ctx: PluginClientContext) {
     syncLauncherShortcut(true);
     syncDynamicShortcuts();
     notifyClient();
-    const risk = detectOsHotkeyRisk(targetSpec, isMac);
+    const risk = detectOsHotkeyRisk(targetSpec, isMac, t);
     if (risk) {
       return {
         ok: true,
-        message: `已更换唤起键为 ${formatShortcutSpec(targetSpec)}，但注意：${risk.summary}`,
+        message: `${t("已更换命令台唤起键：{keys}", { keys: formatShortcutSpec(targetSpec) })} · ${risk.summary}`,
       };
     }
     return {
       ok: true,
-      message: `已更换命令台唤起键：${formatShortcutSpec(targetSpec)}`,
+      message: t("已更换命令台唤起键：{keys}", { keys: formatShortcutSpec(targetSpec) }),
     };
   }
 
@@ -954,9 +954,9 @@ export function apply(ctx: PluginClientContext) {
         severity: "error",
         kind: "plugin-duplicate",
         conflictWithId: "launcher",
-        conflictWithLabel: "主命令台唤起键",
-        summary: "已被插件内「主命令台唤起键」占用",
-        detail: `${formatShortcutSpec(spec)} 当前已作为命令台唤起键注册`,
+        conflictWithLabel: t("主命令台唤起键"),
+        summary: t("已被插件内「{label}」占用", { label: t("主命令台唤起键") }),
+        detail: t("已被插件内「{label}」占用", { label: t("主命令台唤起键") }),
         suggestedSpec: findConflictFreeSuggestion(usedSigs),
       };
     }
@@ -971,8 +971,8 @@ export function apply(ctx: PluginClientContext) {
         kind: "plugin-duplicate",
         conflictWithId: dup[0],
         conflictWithLabel: label,
-        summary: `已被插件内「${label}」占用`,
-        detail: `${formatShortcutSpec(spec)} 已绑定到「${label}」`,
+        summary: t("已被插件内「{label}」占用", { label }),
+        detail: t("已被插件内「{label}」占用", { label }),
         suggestedSpec: findConflictFreeSuggestion(usedSigs),
       };
     }
@@ -983,7 +983,7 @@ export function apply(ctx: PluginClientContext) {
       spec,
     );
     if (!probe.ok) {
-      const parsed = parseRegistrationConflictError(probe.error);
+      const parsed = parseRegistrationConflictError(probe.error, t);
       return {
         severity: "error",
         ...parsed,
@@ -991,7 +991,7 @@ export function apply(ctx: PluginClientContext) {
       };
     }
 
-    const risk = detectOsHotkeyRisk(spec, isMac);
+    const risk = detectOsHotkeyRisk(spec, isMac, t);
     if (risk) {
       return {
         severity: "warning",
@@ -1005,8 +1005,8 @@ export function apply(ctx: PluginClientContext) {
     return {
       severity: "ok",
       kind: "none",
-      summary: `${formatShortcutSpec(spec)} 当前无冲突，可放心使用`,
-      detail: "已通过插件内查重、ChatCut 宿主预设冲突探测与系统热键风险检测",
+      summary: t("{keys} 当前无冲突，可放心使用", { keys: formatShortcutSpec(spec) }),
+      detail: t("已通过插件内查重、ChatCut 宿主预设冲突探测与系统热键风险检测"),
     };
   }
 
@@ -1080,10 +1080,12 @@ export function apply(ctx: PluginClientContext) {
       remaining,
       message:
         fixed > 0
-          ? `已自动修复 ${fixed} 个冲突热键${remaining > 0 ? `，剩余 ${remaining} 个需手动更换` : "，当前全部无冲突"}`
+          ? remaining > 0
+            ? t("已自动修复 {fixed} 个冲突热键，剩余 {rem} 个需手动更换", { fixed, rem: remaining })
+            : t("已自动修复 {fixed} 个冲突热键（当前全部无冲突）", { fixed })
           : remaining > 0
-            ? "未找到可用的默认替代热键，请手动改键"
-            : "当前没有需要修复的冲突",
+            ? t("未找到可用的默认替代热键，请手动改键")
+            : t("当前没有需要修复的冲突"),
     };
   }
 
@@ -1098,7 +1100,7 @@ export function apply(ctx: PluginClientContext) {
       if (out.length >= limit) break;
       const sig = specSignature(candidate);
       if (seen.has(sig)) continue;
-      if (detectOsHotkeyRisk(candidate, isMac)) continue;
+      if (detectOsHotkeyRisk(candidate, isMac, t)) continue;
       probeCounter += 1;
       const probe = probeSingleShortcut(
         `chatcut.quick-actions.probe.${probeCounter}`,
@@ -1130,7 +1132,7 @@ export function apply(ctx: PluginClientContext) {
         appliedCount: 0,
         skippedCount: 0,
         summary: "",
-        message: "当前宿主未提供 AI 对话服务",
+        message: t("当前宿主未提供 AI 对话服务"),
         changes: [],
         skipped: [],
       };
@@ -1152,13 +1154,13 @@ export function apply(ctx: PluginClientContext) {
       const report = shortcutReports.launcher ?? {
         severity: "ok" as const,
         kind: "none" as const,
-        summary: "无冲突，已生效",
+        summary: t("无冲突，已生效"),
         detail: "",
       };
       items.push({
         uid: "launcher",
         label: resolveUidLabel("launcher"),
-        description: "打开/关闭浮动命令台",
+        description: t("打开/关闭浮动命令台"),
         currentSpec,
         currentKeys: currentSpec ? formatShortcutSpec(currentSpec, isMac) : launcherKeys,
         severity: report.severity,
@@ -1179,8 +1181,8 @@ export function apply(ctx: PluginClientContext) {
         kind: shortcutStatuses[uid]?.ok === false ? ("host-builtin" as const) : ("none" as const),
         summary:
           shortcutStatuses[uid]?.ok === false
-            ? shortcutStatuses[uid]?.error ?? "注册冲突"
-            : "无冲突，已生效",
+            ? shortcutStatuses[uid]?.error ?? t("注册冲突")
+            : t("无冲突，已生效"),
         detail: shortcutStatuses[uid]?.error ?? "",
       };
       items.push({
@@ -1203,8 +1205,8 @@ export function apply(ctx: PluginClientContext) {
         ok: true,
         appliedCount: 0,
         skippedCount: 0,
-        summary: "当前没有已绑定的快捷键。",
-        message: "当前没有需要匹配的快捷键",
+        summary: t("当前没有需要匹配的快捷键"),
+        message: t("当前没有需要匹配的快捷键"),
         changes: [],
         skipped: [],
       };
@@ -1328,8 +1330,8 @@ export function apply(ctx: PluginClientContext) {
         skippedCount: 0,
         summary: "",
         message: isTimeout
-          ? "Agent 匹配超时（90s），可在左侧对话查看进度"
-          : "已取消 Agent 热键匹配",
+          ? t("Agent 匹配超时（90s），可在左侧对话查看进度")
+          : t("已取消 Agent 热键匹配"),
         changes: [],
         skipped: [],
       };
@@ -1341,7 +1343,7 @@ export function apply(ctx: PluginClientContext) {
         appliedCount: 0,
         skippedCount: 0,
         summary: "",
-        message: `Agent 匹配失败：${agentErrorMessage}`,
+        message: t("Agent 匹配失败：{msg}", { msg: agentErrorMessage }),
         changes: [],
         skipped: [],
       };
@@ -1354,7 +1356,7 @@ export function apply(ctx: PluginClientContext) {
         appliedCount: 0,
         skippedCount: 0,
         summary: "",
-        message: "Agent 已回复，但未解析出有效的热键匹配 JSON（可在左侧对话查看详情）",
+        message: t("Agent 已回复，但未解析出有效的热键匹配 JSON（可在左侧对话查看详情）"),
         changes: [],
         skipped: [],
       };
@@ -1397,17 +1399,17 @@ export function apply(ctx: PluginClientContext) {
           skipped.push({
             uid,
             label,
-            reason: `与「${resolveUidLabel(dupOwner)}」重复`,
+            reason: t("与「{label}」重复绑定", { label: resolveUidLabel(dupOwner) }),
           });
           continue;
         }
 
-        const osRisk = detectOsHotkeyRisk(proposedSpec, isMac);
+        const osRisk = detectOsHotkeyRisk(proposedSpec, isMac, t);
         if (osRisk) {
           skipped.push({
             uid,
             label,
-            reason: `存在系统热键拦截风险（${osRisk.summary}）`,
+            reason: osRisk.summary,
           });
           continue;
         }
@@ -1425,7 +1427,7 @@ export function apply(ctx: PluginClientContext) {
             if (!probe.ok) throw probe.error;
           }
         } catch (err) {
-          const parsed = parseRegistrationConflictError(err);
+          const parsed = parseRegistrationConflictError(err, t);
           skipped.push({
             uid,
             label,
@@ -1434,7 +1436,7 @@ export function apply(ctx: PluginClientContext) {
           continue;
         }
 
-        const fromKeys = currentSpec ? formatShortcutSpec(currentSpec, isMac) : "未绑定";
+        const fromKeys = currentSpec ? formatShortcutSpec(currentSpec, isMac) : t("未绑定");
         const toKeys = formatShortcutSpec(proposedSpec, isMac);
         if (uid === "launcher") {
           nextLauncher = proposedSpec;
@@ -1652,7 +1654,7 @@ export function apply(ctx: PluginClientContext) {
         const children: MenuAction[] = [
           {
             id: "qa-menu-palette",
-            label: `打开命令台… ${launcherKeys ? `(${launcherKeys})` : ""}`.trim(),
+            label: `${t("打开命令台…")} ${launcherKeys ? `(${launcherKeys})` : ""}`.trim(),
             commandId: launcherId,
             run: () => {
               paletteOpen = true;
@@ -1661,14 +1663,14 @@ export function apply(ctx: PluginClientContext) {
           },
           {
             id: "qa-menu-fill",
-            label: "撑满画布 (Fill)",
+            label: t("撑满画布 (Fill)"),
             separatorBefore: true,
             failureLabel: t("失败提示"),
             run: () => void executeAtomicCommand("fill-frame", undefined, ctxTarget),
           },
           {
             id: "qa-menu-duck",
-            label: "压低背景音 (-12 dB)",
+            label: `${t("压低背景音量 (Duck)")} (-12 dB)`,
             failureLabel: t("失败提示"),
             run: () =>
               void executeAtomicCommand("duck-bg", { duckDb: -12 }, ctxTarget),
@@ -1696,7 +1698,7 @@ export function apply(ctx: PluginClientContext) {
         pinnedMacros.forEach((macro, idx) => {
           children.push({
             id: `qa-menu-macro-${macro.id}`,
-            label: `宏：${macro.name}`,
+            label: t("宏：{name}", { name: macro.name }),
             separatorBefore: idx === 0,
             failureLabel: t("失败提示"),
             run: () => void executeMacro(macro.id, ctxTarget),
@@ -1707,7 +1709,7 @@ export function apply(ctx: PluginClientContext) {
         pinnedPresets.forEach((preset, idx) => {
           children.push({
             id: `qa-menu-preset-${preset.id}`,
-            label: `预设：${preset.name}`,
+            label: t("预设：{name}", { name: preset.name }),
             separatorBefore: idx === 0,
             failureLabel: t("失败提示"),
             run: () => void executePreset(preset.id, "all", ctxTarget),

@@ -241,7 +241,10 @@ export function buildPaletteEntries(options: {
   return list;
 }
 
-function summarizeArg(entry: PaletteEntry): string | null {
+function summarizeArg(
+  entry: PaletteEntry,
+  tr: (key: string, params?: Record<string, string | number>) => string = (k) => k,
+): string | null {
   if (entry.kind !== "command") return null;
   const p = entry.resolvedParams;
   const id = entry.def.id;
@@ -253,16 +256,16 @@ function summarizeArg(entry: PaletteEntry): string | null {
   if (id === "pip-corner") {
     const cornerLabel =
       p.corner === "top-left"
-        ? "左上"
+        ? tr("左上")
         : p.corner === "bottom-left"
-          ? "左下"
+          ? tr("左下")
           : p.corner === "bottom-right"
-            ? "右下"
-            : "右上";
+            ? tr("右下")
+            : tr("右上");
     return `${cornerLabel} ${p.scalePct ?? 36}%`;
   }
   if ((id === "audio-fades" || id === "video-fades") && p.fadeFrames !== undefined) {
-    return `${p.fadeFrames} 帧`;
+    return tr("{n} 帧", { n: p.fadeFrames });
   }
   if (id === "opacity-set" && p.opacityPct !== undefined) return `${p.opacityPct}%`;
   if (id === "border-radius-set" && p.borderRadiusPx !== undefined) {
@@ -278,15 +281,18 @@ function summarizeArg(entry: PaletteEntry): string | null {
     return `${p.nudgeFrames >= 0 ? "+" : ""}${p.nudgeFrames}f`;
   }
   if (id === "set-clip-color") {
-    return p.clipColor === "clear"
-      ? "清除色标"
-      : p.clipColor
-        ? CLIP_COLOR_META[p.clipColor].label
-        : "紫色";
+    if (p.clipColor === "clear") return tr("清除色标");
+    const cid = p.clipColor ?? "purple";
+    const key = `color.${cid}`;
+    const val = tr(key);
+    return val === key ? CLIP_COLOR_META[cid].label : val;
   }
   if (id === "add-marker") {
-    const color = p.markerColor ? MARKER_COLOR_META[p.markerColor].label : "黄";
-    return `${color} · ${(p.markerText ?? "").slice(0, 14) || "快捷标记"}`;
+    const cid = p.markerColor ?? "yellow";
+    const key = `mcolor.${cid}`;
+    const val = tr(key);
+    const color = val === key ? MARKER_COLOR_META[cid].label : val;
+    return `${color} · ${(p.markerText ?? "").slice(0, 14) || tr("快捷标记")}`;
   }
   return null;
 }
@@ -631,17 +637,17 @@ export function CommandPaletteModal({
                   const preset = await onCapturePreset();
                   setFeedback(
                     preset
-                      ? { ok: true, message: `已吸取属性预设「${preset.name}」` }
-                      : { ok: false, message: "吸取属性预设失败" },
+                      ? { ok: true, message: tr("已吸取属性预设「{name}」", { name: preset.name }) }
+                      : { ok: false, message: tr("吸取属性预设失败") },
                   );
                 } finally {
                   setBusy(false);
                 }
               }}
-              title="从当前选中首个片段吸取变换/裁剪/音量/倍速为可复用预设"
+              title={tr("从当前选中首个片段吸取变换/裁剪/音量/倍速为可复用预设")}
               type="button"
             >
-              ✦ 吸取预设
+              ✦ {tr("吸取预设")}
             </button>
           )}
           <button className="qa-pal-esc" onClick={onClose} type="button">
@@ -808,7 +814,7 @@ export function CommandPaletteModal({
             </>
           ) : visibleEntries.length === 0 ? (
             <div className="qa-pal-empty">
-              没有匹配「{query}」的命令。尝试清空搜索或按 Tab 切换分类。
+              {tr("没有匹配「{query}」的命令。尝试清空搜索或按 Tab 切换分类。", { query })}
             </div>
           ) : (
             <>
@@ -823,11 +829,21 @@ export function CommandPaletteModal({
                     : entry.kind === "macro"
                       ? entry.macro.color
                       : entry.preset.color;
+                const macroNameKey = entry.kind === "macro" ? `macro.${entry.macro.id}.name` : "";
+                const macroDescKey = entry.kind === "macro" ? `macro.${entry.macro.id}.desc` : "";
+                const macroName =
+                  entry.kind === "macro"
+                    ? (tr(macroNameKey) === macroNameKey ? entry.macro.name : tr(macroNameKey))
+                    : "";
+                const macroDesc =
+                  entry.kind === "macro"
+                    ? (tr(macroDescKey) === macroDescKey ? entry.macro.description : tr(macroDescKey))
+                    : "";
                 const title =
                   entry.kind === "command"
                     ? tr(entry.def.title)
                     : entry.kind === "macro"
-                      ? entry.macro.name
+                      ? macroName
                       : entry.preset.name;
                 const subtitle =
                   entry.kind === "command"
@@ -835,9 +851,9 @@ export function CommandPaletteModal({
                       ? `${tr(entry.def.subtitle)}（${entry.def.inlineHint}）`
                       : tr(entry.def.subtitle)
                     : entry.kind === "macro"
-                      ? `${entry.macro.steps.length} · ${entry.macro.description}`
+                      ? tr("{n} 步 · {desc}", { n: entry.macro.steps.length, desc: macroDesc })
                       : `${tr("属性预设")}: ${entry.preset.sourceItemName}`;
-                const argBadge = summarizeArg(entry);
+                const argBadge = summarizeArg(entry, tr);
 
                 return (
                   <div
@@ -850,7 +866,10 @@ export function CommandPaletteModal({
                         setSelectedIndex(idx);
                         setFeedback({
                           ok: false,
-                          message: `请先在下方时间线点选片段（${entry.disabledReason ?? "不满足条件"}），再执行「${title}」`,
+                          message: tr("请先在下方时间线点选片段（{reason}），再执行「{title}」", {
+                            reason: tr(entry.disabledReason ?? "不满足条件"),
+                            title,
+                          }),
                         });
                         return;
                       }
@@ -878,18 +897,20 @@ export function CommandPaletteModal({
                         <span className="qa-pal-title">{title}</span>
                         {entry.kind === "macro" && (
                           <span className="qa-pal-badge is-macro">
-                            宏 · {entry.macro.alias || `${entry.macro.steps.length}步`}
+                            {tr("宏 · {label}", {
+                              label: entry.macro.alias || tr("{n}步", { n: entry.macro.steps.length }),
+                            })}
                           </span>
                         )}
                         {entry.kind === "preset" && (
-                          <span className="qa-pal-badge is-preset">预设</span>
+                          <span className="qa-pal-badge is-preset">{tr("预设")}</span>
                         )}
                         {argBadge && (
                           <span className="qa-pal-badge is-arg">{argBadge}</span>
                         )}
                         {!entry.applicable && entry.disabledReason && (
                           <span className="qa-pal-badge is-warn">
-                            {entry.disabledReason}
+                            {tr(entry.disabledReason)}
                           </span>
                         )}
                       </div>
@@ -905,20 +926,20 @@ export function CommandPaletteModal({
                             setSubIndex(0);
                             inputRef.current?.focus();
                           }}
-                          title="按 → 打开预设参数菜单"
+                          title={tr("按 → 打开预设参数菜单")}
                           type="button"
                         >
                           →
                         </button>
                       )}
                       <button
-                        aria-label={entry.favorite ? "取消收藏" : "收藏"}
+                        aria-label={entry.favorite ? tr("取消收藏") : tr("收藏")}
                         className={`qa-pal-star ${entry.favorite ? "is-fav" : ""}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           void onToggleFavorite(entry.uid);
                         }}
-                        title="收藏到 Deck 顶栏（⌘D）"
+                        title={tr("收藏到 Deck 顶栏（⌘D）")}
                         type="button"
                       >
                         {entry.favorite ? "★" : "☆"}
@@ -964,7 +985,9 @@ export function CommandPaletteModal({
                       if (!activeEntry.applicable) {
                         setFeedback({
                           ok: false,
-                          message: `请先在下方时间线点选片段（${activeEntry.disabledReason ?? "不满足条件"}），已记住该参数`,
+                          message: tr("请先在下方时间线点选片段（{reason}）", {
+                            reason: tr(activeEntry.disabledReason ?? "不满足条件"),
+                          }),
                         });
                         return;
                       }
@@ -979,7 +1002,7 @@ export function CommandPaletteModal({
                         false,
                       );
                     }}
-                    title="点选参数并立即执行"
+                    title={tr("点选参数并立即执行")}
                     type="button"
                   >
                     {chip.label}
@@ -1025,10 +1048,10 @@ export function CommandPaletteModal({
                       }
                       value={String(val ?? field.defaultValue)}
                     >
-                      <option value="top-left">左上角</option>
-                      <option value="top-right">右上角</option>
-                      <option value="bottom-left">左下角</option>
-                      <option value="bottom-right">右下角</option>
+                      <option value="top-left">{tr("左上角")}</option>
+                      <option value="top-right">{tr("右上角")}</option>
+                      <option value="bottom-left">{tr("左下角")}</option>
+                      <option value="bottom-right">{tr("右下角")}</option>
                     </select>
                   </label>
                 );
@@ -1036,7 +1059,7 @@ export function CommandPaletteModal({
               if (field.kind === "clipColor") {
                 return (
                   <div className="qa-pal-param-field" key={field.key}>
-                    <span>{field.label}</span>
+                    <span>{tr(`param.${field.label}`) === `param.${field.label}` ? field.label : tr(`param.${field.label}`)}</span>
                     <div className="qa-color-dots">
                       {CLIP_COLORS.map((c) => (
                         <button
@@ -1046,7 +1069,7 @@ export function CommandPaletteModal({
                             updateOverride(activeEntry.def.id, { clipColor: c })
                           }
                           style={{ backgroundColor: CLIP_COLOR_META[c].hex }}
-                          title={CLIP_COLOR_META[c].label}
+                          title={tr(`color.${c}`)}
                           type="button"
                         />
                       ))}
@@ -1059,7 +1082,7 @@ export function CommandPaletteModal({
                         }
                         type="button"
                       >
-                        清除
+                        {tr("清除")}
                       </button>
                     </div>
                   </div>
@@ -1068,7 +1091,7 @@ export function CommandPaletteModal({
               if (field.kind === "markerColor") {
                 return (
                   <div className="qa-pal-param-field" key={field.key}>
-                    <span>{field.label}</span>
+                    <span>{tr(`param.${field.label}`) === `param.${field.label}` ? field.label : tr(`param.${field.label}`)}</span>
                     <div className="qa-color-dots">
                       {MARKER_COLORS.map((c) => (
                         <button
@@ -1078,7 +1101,7 @@ export function CommandPaletteModal({
                             updateOverride(activeEntry.def.id, { markerColor: c })
                           }
                           style={{ backgroundColor: MARKER_COLOR_META[c].hex }}
-                          title={MARKER_COLOR_META[c].label}
+                          title={tr(`mcolor.${c}`)}
                           type="button"
                         />
                       ))}
@@ -1088,7 +1111,7 @@ export function CommandPaletteModal({
               }
               return (
                 <label className="qa-pal-param-field" key={field.key}>
-                  <span>{field.label}</span>
+                  <span>{tr(`param.${field.label}`) === `param.${field.label}` ? field.label : tr(`param.${field.label}`)}</span>
                   <input
                     className="qa-pal-param-input qa-pal-param-text"
                     onChange={(e) =>
@@ -1109,19 +1132,19 @@ export function CommandPaletteModal({
               onClick={() => void runEntry(activeEntry, false)}
               type="button"
             >
-              立即执行
+              {tr("立即执行")}
             </button>
           </div>
         )}
 
         {activeEntry?.kind === "preset" && (
           <div className="qa-pal-param-bar">
-            <span className="qa-pal-param-label">套用范围：</span>
+            <span className="qa-pal-param-label">{tr("套用范围：")}</span>
             {(
               [
-                ["all", "全部属性"],
-                ["visual", "仅画面变换/裁剪"],
-                ["audio", "仅音频/变速"],
+                ["all", tr("全部属性")],
+                ["visual", tr("仅画面变换裁剪")],
+                ["audio", tr("仅音频变速")],
               ] as const
             ).map(([val, lbl]) => (
               <button
@@ -1145,13 +1168,17 @@ export function CommandPaletteModal({
         <div className="qa-pal-footer">
           <span>
             {selectionCtx.totalSelected > 0
-              ? `已选 ${selectionCtx.totalSelected} 个片段（${selectionCtx.visualCount} 视觉 · ${selectionCtx.audioCount} 音频）`
-              : "未选中片段（可使用全局跳转/打标/AI 指令）"}
-            {" · 播放头 "}
+              ? tr("已选 {total} 个片段（{visual} 视觉 · {audio} 音频）", {
+                  total: selectionCtx.totalSelected,
+                  visual: selectionCtx.visualCount,
+                  audio: selectionCtx.audioCount,
+                })
+              : tr("未选中片段（可使用全局跳转/打标/AI 指令）")}
+            {tr(" · 播放头 ")}
             {formatTimecode(selectionCtx.playheadFrame, selectionCtx.fps)}
           </span>
           <span>
-            ↑↓ 选择 · ↵ 执行 · ⇧↵ 连续执行 · Tab 切分类 · ⌘D 收藏
+            {tr("↑↓ 选择 · ↵ 执行 · ⇧↵ 连续执行 · Tab 切分类 · ⌘D 收藏")}
           </span>
         </div>
       </div>

@@ -1,4 +1,7 @@
-# quick-actions（快捷命令台 v0.11.1）
+# quick-actions（快捷命令台 v0.12.0）
+
+- **0.12.0 全面补齐 5 语言国际化**：
+  - 补齐热键冲突检测器中 50+ 原生 ChatCut 动作名（`native.*`）、注册冲突与系统热键拦截风险说明、5 套内置宏名称与描述、色标/标记颜色、参数字段标签、命令台与面板剩余按钮/提示/弹窗/右键菜单及 Toast 文案。`conflict-detector.ts` 支持可选 `t` 参数，保持单测向后兼容。
 
 - **0.11.1 新增窗内全屏 / 取消全屏按钮（`⤢ 全屏` / `⤡ 取消全屏`）**：
   - 基于 Chromium Top Layer（`popover="manual"` + `showPopover()`/`hidePopover()`，支持不支持环境回退 `requestFullscreen`），保留顶部 40px 标题栏覆盖主工作区，并支持 `Esc` 退出（录键或冲突抽屉展开时不抢键）与 5 语言文案。

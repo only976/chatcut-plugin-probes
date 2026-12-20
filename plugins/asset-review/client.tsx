@@ -1002,7 +1002,7 @@ export function apply(ctx: PluginClientContext) {
       if (busy || !activeAssetId || counts.resolved === 0) return;
       if (
         !window.confirm(
-          `确认清理当前素材的 ${counts.resolved} 条已处理审阅意见？（待处理意见与其他标记不受影响）`,
+          t("确认清理当前素材的 {n} 条已处理审阅意见？（待处理意见与其他标记不受影响）", { n: counts.resolved }),
         )
       ) {
         return;
@@ -1013,7 +1013,7 @@ export function apply(ctx: PluginClientContext) {
       try {
         const res = await remote.assetReview.clearResolved({ assetId: activeAssetId });
         if (!res.ok) setError(res.error.message);
-        else setStatus(`已清理 ${res.value.deleted} 条已处理意见`);
+        else setStatus(t("已清理 {n} 条已处理意见", { n: res.value.deleted }));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -1252,7 +1252,7 @@ export function apply(ctx: PluginClientContext) {
         if (!res.ok) setError(res.error.message);
         else {
           setEditingId(null);
-          setStatus("意见已保存");
+          setStatus(t("意见已保存"));
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -1284,7 +1284,7 @@ export function apply(ctx: PluginClientContext) {
         }
         setImportOpen(false);
         setImportText("");
-        setStatus(`已批量导入 ${res.value.added} 条素材审阅意见`);
+        setStatus(t("已批量导入 {n} 条素材审阅意见", { n: res.value.added }));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -1296,21 +1296,21 @@ export function apply(ctx: PluginClientContext) {
       return displayItems.map((item, idx) => ({
         index: idx + 1,
         resolved: item.resolved,
-        timecode: item.general ? "整条素材" : formatSourceTimecode(item.sourceFrame, fps),
+        timecode: item.general ? t("整条素材") : formatSourceTimecode(item.sourceFrame, fps),
         rangeEndTimecode:
           !item.general && item.durationFrames > 0
             ? formatSourceTimecode(item.sourceFrame + item.durationFrames, fps)
             : undefined,
         frame: item.sourceFrame,
         durationFrames: item.durationFrames,
-        anchorLabel: item.general ? "整条素材" : "源帧位置",
+        anchorLabel: item.general ? t("整条素材") : t("源帧位置"),
         category: item.category,
         shapeLabel: item.arrow
-          ? `箭头(${Math.round(item.arrow.x1 * 100)}%,${Math.round(item.arrow.y1 * 100)}%→${Math.round(item.arrow.x2 * 100)}%,${Math.round(item.arrow.y2 * 100)}%)`
+          ? t("箭头({x1}%,{y1}%→{x2}%,{y2}%)", { x1: Math.round(item.arrow.x1 * 100), y1: Math.round(item.arrow.y1 * 100), x2: Math.round(item.arrow.x2 * 100), y2: Math.round(item.arrow.y2 * 100) })
           : item.box
-            ? `矩形框(${Math.round(item.box.x * 100)}%,${Math.round(item.box.y * 100)}%)`
+            ? t("矩形框({x}%,{y}%)", { x: Math.round(item.box.x * 100), y: Math.round(item.box.y * 100) })
             : item.pin
-              ? `点(${Math.round(item.pin.x * 100)}%,${Math.round(item.pin.y * 100)}%)`
+              ? t("点({x}%,{y}%)", { x: Math.round(item.pin.x * 100), y: Math.round(item.pin.y * 100) })
               : "",
         text: item.text,
       }));
@@ -1318,19 +1318,19 @@ export function apply(ctx: PluginClientContext) {
 
     async function copyExport(format: "md" | "csv") {
       const meta = {
-        title: `素材审阅清单 · ${assetLabel(activeAsset)}`,
+        title: t("素材审阅清单 · {name}", { name: assetLabel(activeAsset) }),
         subtitle: `${fps}fps`,
       };
       const content =
         format === "md"
-          ? formatReviewMarkdown(buildExportRows(), meta)
-          : formatReviewCsv(buildExportRows(), meta);
+          ? formatReviewMarkdown(buildExportRows(), meta, t)
+          : formatReviewCsv(buildExportRows(), meta, t);
       try {
         await navigator.clipboard.writeText(content);
-        setStatus(format === "md" ? "已复制 Markdown 审阅清单" : "已复制 CSV 表格内容");
+        setStatus(format === "md" ? t("已复制 Markdown 审阅清单") : t("已复制 CSV 表格内容"));
         setExportOpen(false);
       } catch {
-        setError("剪贴板复制失败");
+        setError(t("剪贴板复制失败"));
       }
     }
 
@@ -1340,13 +1340,13 @@ export function apply(ctx: PluginClientContext) {
         return;
       }
       const meta = {
-        title: `素材审阅清单 · ${assetLabel(activeAsset)}`,
+        title: t("素材审阅清单 · {name}", { name: assetLabel(activeAsset) }),
         subtitle: `${fps}fps`,
       };
       const content =
         format === "md"
-          ? formatReviewMarkdown(buildExportRows(), meta)
-          : formatReviewCsv(buildExportRows(), meta);
+          ? formatReviewMarkdown(buildExportRows(), meta, t)
+          : formatReviewCsv(buildExportRows(), meta, t);
       const ext = format === "md" ? "md" : "csv";
       const res = await fileActions.save(
         {
@@ -1363,7 +1363,7 @@ export function apply(ctx: PluginClientContext) {
         "saveAs",
       );
       if (res.status === "saved") {
-        setStatus(`已导出 ${ext.toUpperCase()} 文件`);
+        setStatus(t("已导出 {ext} 文件", { ext: ext.toUpperCase() }));
         setExportOpen(false);
       }
     }
@@ -1383,7 +1383,7 @@ export function apply(ctx: PluginClientContext) {
         else {
           if (!item.resolved && autoAdvanceResolved) {
             const jumped = jumpNextOpen(item.markerId);
-            setStatus(jumped ? "已处理并跳转到下一条待处理" : "已处理全部待处理意见");
+            setStatus(jumped ? t("已处理并跳转到下一条待处理") : t("已处理全部待处理意见"));
           } else {
             setStatus(t("状态已更新"));
           }
@@ -1487,13 +1487,13 @@ export function apply(ctx: PluginClientContext) {
         if (!result.ok) throw result.error;
         setAiOpen(false);
         setStatus(
-          `已把 ${openItems.length} 条待处理标注发送给 AI，它修改后会回写「已处理」状态。`,
+          t("已把 {n} 条待处理标注发送给 AI，它修改后会回写「已处理」状态。", { n: openItems.length }),
         );
       } catch (err) {
         if (ctrl.signal.aborted) {
           const reason = ctrl.signal.reason;
           if (reason instanceof Error && reason.message === "timeout") {
-            setError("发送超时：当前聊天窗口未连接到插件会话（可点右侧「复制指令」手动粘贴给 AI）");
+            setError(t("发送超时：当前聊天窗口未连接到插件会话（可点右侧「复制指令」手动粘贴给 AI）"));
           } else if (!(reason instanceof Error && reason.message === "unmount")) {
             setStatus(t("已取消发送"));
           }
@@ -1515,7 +1515,7 @@ export function apply(ctx: PluginClientContext) {
       try {
         await navigator.clipboard.writeText(buildAssetReviewPrompt(openItems));
         setError(null);
-        setStatus(`已复制 ${openItems.length} 条待处理标注指令，可直接粘贴到左侧 AI 对话框`);
+        setStatus(t("已复制 {n} 条待处理标注指令，可直接粘贴到左侧 AI 对话框", { n: openItems.length }));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -1915,7 +1915,7 @@ export function apply(ctx: PluginClientContext) {
                       setBoxMode(false);
                       setTimeout(() => composerRef.current?.focus(), 0);
                     }}
-                    title="在画面上按住拖拽画箭头"
+                    title={t("在画面上按住拖拽画箭头")}
                   />
                 ) : null}
                 {pinMode && !general && canPreview ? (
@@ -1995,7 +1995,7 @@ export function apply(ctx: PluginClientContext) {
                       setBoxMode(false);
                       setTimeout(() => composerRef.current?.focus(), 0);
                     }}
-                    title="在画面上按住拖拽画框"
+                    title={t("在画面上按住拖拽画框")}
                   />
                 ) : null}
               </div>
@@ -2003,7 +2003,7 @@ export function apply(ctx: PluginClientContext) {
               <div className="ar-empty">
                 {activeAsset
                   ? t("无法预览")
-                  : "请选择上方视频或音频素材开始审阅"}
+                  : t("请选择上方视频或音频素材开始审阅")}
               </div>
             )}
             {pinMode && !general && canPreview ? (
@@ -2013,12 +2013,12 @@ export function apply(ctx: PluginClientContext) {
             ) : null}
             {boxMode && !general && canPreview ? (
               <div className="ar-stage-hint">
-                ▭ 在画面上按住拖拽画框
+                ▭ {t("在画面上按住拖拽画框")}
               </div>
             ) : null}
             {arrowMode && !general && canPreview ? (
               <div className="ar-stage-hint">
-                ↗ 在画面上按住拖拽画箭头指向问题区域
+                {t("↗ 在画面上按住拖拽画箭头指向问题区域")}
               </div>
             ) : null}
           </div>
@@ -2364,7 +2364,7 @@ export function apply(ctx: PluginClientContext) {
               <button
                 className={`ar-btn ${rangeInFrame !== null ? "is-active" : ""}`}
                 onClick={() => setRangeInFrame(previewFrame)}
-                title="把当前帧设为区间入点"
+                title={t("把当前帧设为区间入点")}
                 type="button"
               >
                 {rangeInFrame !== null ? `${t("设入点")} ${formatSourceTimecode(rangeInFrame, fps)}` : t("设入点")}
@@ -2372,7 +2372,7 @@ export function apply(ctx: PluginClientContext) {
               <button
                 className={`ar-btn ${rangeOutFrame !== null ? "is-active" : ""}`}
                 onClick={() => setRangeOutFrame(previewFrame)}
-                title="把当前帧设为区间出点"
+                title={t("把当前帧设为区间出点")}
                 type="button"
               >
                 {rangeOutFrame !== null ? `${t("设出点")} ${formatSourceTimecode(rangeOutFrame, fps)}` : t("设出点")}
@@ -2392,7 +2392,7 @@ export function apply(ctx: PluginClientContext) {
             </>
           ) : null}
           <select
-            aria-label="分类"
+            aria-label={t("分类")}
             className="ar-btn"
             onChange={(event) => setCategory(event.target.value)}
             value={category}
@@ -2412,15 +2412,15 @@ export function apply(ctx: PluginClientContext) {
               : pinMode
                 ? t("点击画面选择位置")
                 : boxMode
-                  ? "在画面上按住拖拽画框"
+                  ? t("在画面上按住拖拽画框")
                   : arrowMode
-                    ? "在画面上按住拖拽画箭头"
+                    ? t("在画面上按住拖拽画箭头")
                     : effectiveRange && effectiveRange.durationFrames > 0
-                      ? `区间 ${formatSourceTimecode(effectiveRange.startFrame, fps)}-${formatSourceTimecode(effectiveRange.startFrame + effectiveRange.durationFrames, fps)}`
+                      ? t("区间 {start}-{end}", { start: formatSourceTimecode(effectiveRange.startFrame, fps), end: formatSourceTimecode(effectiveRange.startFrame + effectiveRange.durationFrames, fps) })
                       : pendingArrow
-                        ? "已画箭头 · 写意见后提交"
+                        ? t("已画箭头 · 写意见后提交")
                         : pendingBox
-                          ? "已框选区域 · 写意见后提交"
+                          ? t("已框选区域 · 写意见后提交")
                           : `${t("当前帧")} ${formatSourceTimecode(previewFrame, fps)} · ${previewFrame}${t("帧")}`}
           </span>
           <label className="ar-check">
@@ -2526,7 +2526,7 @@ export function apply(ctx: PluginClientContext) {
                       <span className="ar-num">
                         {!item.general && ordinal !== undefined
                           ? `#${ordinal}`
-                          : "全"}
+                          : t("全")}
                       </span>
                       {item.general ? (
                         <span className="ar-chip">{t("整条素材")}</span>
@@ -2562,7 +2562,7 @@ export function apply(ctx: PluginClientContext) {
                         </span>
                       ) : null}
                       {!item.general && item.durationFrames > 0 ? (
-                        <span className="ar-chip" title="区间标记">
+                        <span className="ar-chip" title={t("区间标记")}>
                           ⏱ {formatSourceTimecode(item.sourceFrame, fps)}–{formatSourceTimecode(item.sourceFrame + item.durationFrames, fps)}
                         </span>
                       ) : null}
@@ -2693,7 +2693,7 @@ export function apply(ctx: PluginClientContext) {
                 title={
                   counts.open === 0
                     ? t("没有待处理标注")
-                    : "把当前素材的待处理标注发送给 AI 修改"
+                    : t("把当前素材的待处理标注发送给 AI 修改")
                 }
                 type="button"
               >
@@ -2715,7 +2715,7 @@ export function apply(ctx: PluginClientContext) {
               className="ar-btn"
               disabled={counts.open === 0}
               onClick={() => jumpNextOpen()}
-              title="跳转到下一条待处理的素材意见"
+              title={t("跳转到下一条待处理的素材意见")}
               type="button"
             >
               {t("下一条待处理")}
@@ -2727,7 +2727,7 @@ export function apply(ctx: PluginClientContext) {
                 setImportOpen((p) => !p);
                 setExportOpen(false);
               }}
-              title="粘贴时间码批注批量导入"
+              title={t("粘贴时间码批注批量导入")}
               type="button"
             >
               {t("导入意见")}
@@ -2739,7 +2739,7 @@ export function apply(ctx: PluginClientContext) {
                 setExportOpen((p) => !p);
                 setImportOpen(false);
               }}
-              title="导出 Markdown / CSV 审阅清单"
+              title={t("导出 Markdown / CSV 审阅清单")}
               type="button"
             >
               {t("导出")}
@@ -2749,19 +2749,19 @@ export function apply(ctx: PluginClientContext) {
         {importOpen && activeAssetId ? (
           <div className="ar-aibar" style={{ flexDirection: "column", alignItems: "stretch" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-              <strong style={{ fontSize: 11 }}>粘贴源素材时间码意见（支持 MM:SS / HH:MM:SS / 区间 00:12-00:18 [分类] 内容）</strong>
+              <strong style={{ fontSize: 11 }}>{t("粘贴源素材时间码意见（支持 MM:SS / HH:MM:SS / 区间 00:12-00:18 [分类] 内容）")}</strong>
               <button className="ar-btn is-ghost" onClick={() => setImportOpen(false)} type="button">{t("关闭")}</button>
             </div>
             <textarea
               className="ar-input"
               onChange={(e) => setImportText(e.target.value)}
-              placeholder={"示例：\n00:08 [画面] 这个机位曝光略暗\n00:15-00:22 [声音] 背景电流声明显"}
+              placeholder={t("示例：\n00:08 [画面] 这个机位曝光略暗\n00:15-00:22 [声音] 背景电流声明显")}
               rows={3}
               value={importText}
             />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
-                已识别 {parseTimecodeBatchImport(importText, fps).length} 条有效意见
+                {t("已识别 {n} 条有效意见", { n: parseTimecodeBatchImport(importText, fps).length })}
               </span>
               <button
                 className="ar-btn is-primary"
@@ -2776,7 +2776,7 @@ export function apply(ctx: PluginClientContext) {
         ) : null}
         {exportOpen ? (
           <div className="ar-aibar">
-            <span className="ar-aibar-text">导出「{assetLabel(activeAsset)}」的 {displayItems.length} 条审阅清单：</span>
+            <span className="ar-aibar-text">{t("导出「{name}」的 {n} 条审阅清单：", { name: assetLabel(activeAsset), n: displayItems.length })}</span>
             <button className="ar-btn" onClick={() => void copyExport("md")} type="button">{t("复制Markdown")}</button>
             <button className="ar-btn" onClick={() => void copyExport("csv")} type="button">{t("复制CSV")}</button>
             {fileActions ? (
@@ -2791,8 +2791,7 @@ export function apply(ctx: PluginClientContext) {
         {aiOpen && counts.open > 0 ? (
           <div className="ar-aibar">
             <span className="ar-aibar-text">
-              AI 将按「{assetLabel(activeAsset)}」的 {counts.open}{" "}
-              条待处理标注修改，并把对应意见回写为已处理
+              {t("AI 将按「{name}」的 {n} 条待处理标注修改，并把对应意见回写为已处理", { name: assetLabel(activeAsset), n: counts.open })}
             </span>
             <select
               aria-label={t("目标对话")}
@@ -2804,7 +2803,7 @@ export function apply(ctx: PluginClientContext) {
             >
               {sessionsSnap.chats.map((chat, index) => (
                 <option key={chat.chatId} value={chat.chatId}>
-                  {chat.label?.trim() || `项目对话 #${index + 1}`}
+                  {chat.label?.trim() || t("项目对话 #{n}", { n: index + 1 })}
                 </option>
               ))}
               <option value="__new__">{t("新建对话")}</option>

@@ -1,4 +1,7 @@
-# resource-library（素材资源库 v0.10.2）
+# resource-library（素材资源库 v0.11.0）
+
+- **0.11.0 全面补齐 5 语言国际化（含非组件说明文案）**：
+  - 补齐 6 大提供商说明 / Key 提示 / Pexels 暂停发 Key 警示 / 导入说明 / 类型限制提示、5 个外链免费素材站说明、下载缓存说明、许可徽章与版权栏、收藏画板、搜索筛选与色系标签、卡片/拖拽/详情弹窗、全部 Toast/弹窗提示及宿主错误本地化（`localizeHostMessage` / `localizeVariantLabel`）。
 
 - **0.10.2 新增窗内全屏 / 取消全屏按钮（`⤢ 全屏` / `⤡ 取消全屏`）**：
   - 基于 Chromium Top Layer（`popover="manual"` + `showPopover()`/`hidePopover()`，支持不支持环境回退 `requestFullscreen`），保留顶部 40px 标题栏覆盖主工作区，并支持 `Esc` 退出（详情弹窗打开时不拦截）与 5 语言文案；顶栏角标同步更新为 `v0.10.2`。

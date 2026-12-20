@@ -513,19 +513,28 @@ export type ReviewExportItem = {
 export function formatReviewMarkdown(
   items: readonly ReviewExportItem[],
   meta: { title: string; subtitle: string },
+  t?: (key: string, params?: Record<string, string | number>) => string,
 ): string {
   const openCount = items.filter((i) => !i.resolved).length;
   const doneCount = items.length - openCount;
+  const summary = t
+    ? t("export.summary", { total: items.length, open: openCount, done: doneCount })
+    : `共 ${items.length} 条（待处理 ${openCount} · 已处理 ${doneCount}）`;
+  const headerLine = t
+    ? t("export.mdHeader")
+    : "| # | 状态 | 时间码 | 位置类型 | 分类 | 画面标注 | 修改意见 |";
   const lines: string[] = [
     `# ${meta.title}`,
     "",
-    `> ${meta.subtitle} ｜ 共 ${items.length} 条（待处理 ${openCount} · 已处理 ${doneCount}）`,
+    `> ${meta.subtitle} ｜ ${summary}`,
     "",
-    "| # | 状态 | 时间码 | 位置类型 | 分类 | 画面标注 | 修改意见 |",
+    headerLine,
     "| --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const item of items) {
-    const status = item.resolved ? "✅ 已处理" : "🔴 待处理";
+    const status = item.resolved
+      ? `✅ ${t ? t("已处理") : "已处理"}`
+      : `🔴 ${t ? t("待处理") : "待处理"}`;
     const tc = item.rangeEndTimecode
       ? `${item.timecode} - ${item.rangeEndTimecode}`
       : item.timecode;
@@ -545,14 +554,17 @@ function csvCell(value: unknown): string {
 export function formatReviewCsv(
   items: readonly ReviewExportItem[],
   meta: { title: string; subtitle: string },
+  t?: (key: string, params?: Record<string, string | number>) => string,
 ): string {
-  const header = ["序号", "状态", "入点时间码", "出点时间码", "源帧号", "区间帧数", "位置类型", "分类", "画面标注", "修改意见", "素材来源"];
+  const header = t
+    ? t("export.csvHeader").split(",")
+    : ["序号", "状态", "入点时间码", "出点时间码", "源帧号", "区间帧数", "位置类型", "分类", "画面标注", "修改意见", "素材来源"];
   const rows = [header.map(csvCell).join(",")];
   for (const item of items) {
     rows.push(
       [
         item.index,
-        item.resolved ? "已处理" : "待处理",
+        item.resolved ? (t ? t("已处理") : "已处理") : (t ? t("待处理") : "待处理"),
         item.timecode,
         item.rangeEndTimecode || "",
         item.frame,

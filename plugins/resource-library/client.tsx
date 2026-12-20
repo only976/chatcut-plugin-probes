@@ -122,43 +122,123 @@ type SearchMeta = {
 
 const EXTERNAL_RESOURCE_LINKS = [
   {
+    id: "mixkit",
     name: "Mixkit",
     url: "https://mixkit.co/",
-    kinds: "视频 / 音乐 / 音效",
-    note: "免费素材，按 Mixkit License 使用",
   },
   {
+    id: "coverr",
     name: "Coverr",
     url: "https://coverr.co/",
-    kinds: "视频",
-    note: "免费商用视频片段",
   },
   {
+    id: "videvo",
     name: "Videvo",
     url: "https://www.videvo.net/",
-    kinds: "视频 / 音效",
-    note: "免费与付费混合，逐条确认许可",
   },
   {
+    id: "bbc-sfx",
     name: "BBC Sound Effects",
     url: "https://sound-effects.bbcrewind.co.uk/",
-    kinds: "音效",
-    note: "个人/教育等非商用场景为主，商用前确认条款",
   },
   {
+    id: "fma",
     name: "Free Music Archive",
     url: "https://freemusicarchive.org/",
-    kinds: "音乐",
-    note: "CC / 免费音乐，逐条确认许可",
   },
 ];
 
 const ALL_PROVIDERS_ID = "__all__";
 const PAUSED_KEY_PROVIDERS = new Set(["pexels"]);
-const PROVIDER_KEY_HINTS: Record<string, string> = {
-  pixabay:
-    "登录 Pixabay 后打开接口文档，在 Parameters 的 key 一行查看你的 Key。Pixabay 站点受 Cloudflare 防护，登录/注册或接口请求在部分网络下会提示「访问受限 / Just a moment」，这不是 Key 失效；可切换网络后重试。",
+const PROVIDER_KEY_HINT_KEYS: Record<string, string> = {
+  pixabay: "provider.pixabay.keyHint",
 };
+
+type TranslatorFn = (key: string, params?: Record<string, string | number>) => string;
+
+function localizeProviderDesc(provider: ProviderInfo, t: TranslatorFn): string {
+  const key = `provider.${provider.id}.desc`;
+  const translated = t(key);
+  return translated === key ? provider.description : translated;
+}
+
+function localizeProviderKeyPlaceholder(provider: ProviderInfo, t: TranslatorFn): string {
+  if (provider.id === "pexels") return t("provider.pexels.keyPlaceholder");
+  return provider.keyPlaceholder || t("填写 API Key");
+}
+
+function localizeImportNote(providerId: string, fallback: string, t: TranslatorFn): string {
+  const key = `note.${providerId}.import`;
+  const translated = t(key);
+  return translated === key ? fallback : translated;
+}
+
+function localizeVariantLabel(label: string, t: TranslatorFn): string {
+  if (!label) return "";
+  if (label === "原图") return t("variant.original");
+  if (label === "Full 原图") return t("variant.fullOriginal");
+  if (label === "Web 预览 640") return t("variant.webPreview");
+  if (label.startsWith("大图")) return label.replace(/^大图/, t("variant.large"));
+  if (label.startsWith("音频")) return label.replace(/^音频/, t("variant.audio"));
+  if (label.startsWith("高音质预览")) return label.replace(/^高音质预览/, t("variant.hqPreview"));
+  return label;
+}
+
+function localizeHostMessage(msg: string, t: TranslatorFn): string {
+  if (!msg) return "";
+  const exactMap: Record<string, string> = {
+    "连接成功，密钥可用": "host.testOk",
+    "API Key 无效或未填写，请检查后重试": "host.invalidKey",
+    "请求过于频繁（HTTP 429），请稍后再试或检查额度": "host.rateLimit",
+    "来源站点返回了人机验证页面而不是 API 数据（可能被 Cloudflare 临时拦截），请稍后重试或切换网络": "host.cloudflareHtml",
+    "请求超时，请检查网络后重试": "host.timeout",
+    "素材下载超时，请检查网络后重试": "host.downloadTimeout",
+    "未知的素材提供商": "host.unknownProvider",
+    "写入素材版权标记时工程发生并发冲突，请重试": "host.conflict",
+    "当前工程没有可用时间线": "host.noTimeline",
+    "导入后的素材未在工程中找到": "host.assetNotFound",
+    "Openverse 仅支持图片和音频检索": "notice.openverse.kinds",
+    "Unsplash 仅支持图片检索": "notice.unsplash.kinds",
+    "Pexels 仅支持图片和视频检索": "notice.pexels.kinds",
+    "Pixabay 仅支持图片和视频检索": "notice.pixabay.kinds",
+    "Freesound 仅支持音频检索": "notice.freesound.kinds",
+    "Freesound 导入的是高音质预览文件（原始文件下载需要 OAuth2）。": "note.freesound.search",
+    "Iconify 仅支持图标检索": "notice.iconify.kinds",
+    "请输入搜索关键词": "请输入搜索关键词",
+  };
+  const exactKey = exactMap[msg];
+  if (exactKey) return t(exactKey);
+  const cf = msg.match(/^(.+?)\s*触发了 Cloudflare 人机验证\/访问限制（HTTP\s+(\d+)）/);
+  if (cf) return t("host.cloudflare", { host: cf[1]!, status: cf[2]! });
+  const keyStatus = msg.match(/^API Key 无效或无权限（HTTP\s+(\d+)）$/);
+  if (keyStatus) return t("host.invalidKeyStatus", { status: keyStatus[1]! });
+  const badResp = msg.match(/^来源返回了无法解析的内容（HTTP\s+(\d+)）$/);
+  if (badResp) return t("host.badResponse", { status: badResp[1]! });
+  const dlDenied = msg.match(/^素材下载被拒绝（HTTP\s+(\d+)）$/);
+  if (dlDenied) return t("host.downloadDenied", { status: dlDenied[1]! });
+  const dlFail = msg.match(/^素材下载失败（HTTP\s+(\d+)）$/);
+  if (dlFail) return t("host.downloadStatus", { status: dlFail[1]! });
+  const needKey = msg.match(/^请先在「提供商设置」中填写 (.+) API Key$/);
+  if (needKey) return t("请先在「提供商设置」中填写 {name} API Key", { name: needKey[1]! });
+  return msg;
+}
+
+function localizeKindLabel(kind: string, t: TranslatorFn): string {
+  switch (kind) {
+    case "all": return t("全部");
+    case "image": return t("图片");
+    case "video": return t("视频");
+    case "audio": return t("音频");
+    case "icon": return t("图标");
+    default: return kind;
+  }
+}
+
+function localizeColorLabel(colorId: string, fallback: string, t: TranslatorFn): string {
+  const key = colorId ? `color.${colorId}` : "color.all";
+  const translated = t(key);
+  return translated === key ? fallback : translated;
+}
 const FAVORITES_STORAGE_KEY = "chatcut.resource-library.favorites.v1";
 const RECENT_STORAGE_KEY = "chatcut.resource-library.recent-searches.v1";
 const BOARDS_STORAGE_KEY = "chatcut.resource-library.boards.v1";
@@ -262,14 +342,6 @@ function Icon({
   );
 }
 
-const KIND_LABEL: Record<string, string> = {
-  all: "全部",
-  image: "图片",
-  video: "视频",
-  audio: "音频",
-  icon: "图标",
-};
-
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const totalSec = Math.round(ms / 1000);
@@ -295,11 +367,11 @@ function licenseTone(license: LicenseView): "green" | "amber" | "red" {
   return "green";
 }
 
-function licenseShort(license: LicenseView): string {
-  if (!license.commercialUse) return "仅非商用";
-  if (license.shareAlike) return "署名·相同方式共享";
-  if (license.attributionRequired) return "需署名";
-  return "可商用";
+function licenseShort(license: LicenseView, t?: TranslatorFn): string {
+  if (!license.commercialUse) return t ? t("仅非商用") : "仅非商用";
+  if (license.shareAlike) return t ? t("署名·相同方式共享") : "署名·相同方式共享";
+  if (license.attributionRequired) return t ? t("需署名") : "需署名";
+  return t ? t("可商用") : "可商用";
 }
 
 const TONE_STYLE: Record<string, { bg: string; fg: string; border: string }> = {
@@ -323,9 +395,11 @@ const TONE_STYLE: Record<string, { bg: string; fg: string; border: string }> = {
 function LicenseBadge({
   license,
   compact = false,
+  t,
 }: {
   license: LicenseView;
   compact?: boolean;
+  t?: TranslatorFn;
 }) {
   const tone = TONE_STYLE[licenseTone(license)]!;
   return (
@@ -341,9 +415,9 @@ function LicenseBadge({
         lineHeight: 1.4,
         whiteSpace: "nowrap",
       }}
-      title={`${license.name} · ${licenseShort(license)}`}
+      title={`${license.name} · ${licenseShort(license, t)}`}
     >
-      {compact ? licenseShort(license) : `${licenseShort(license)} · ${license.name}`}
+      {compact ? licenseShort(license, t) : `${licenseShort(license, t)} · ${license.name}`}
     </span>
   );
 }
@@ -548,6 +622,8 @@ function HoverableMedia({
   drag,
   dragAssetId,
   onBlockedDragStart,
+  tDragReady,
+  tDragNeedImport,
   children,
 }: {
   kind: string;
@@ -558,6 +634,8 @@ function HoverableMedia({
   drag?: Drag;
   dragAssetId?: string;
   onBlockedDragStart?: () => void;
+  tDragReady?: string;
+  tDragNeedImport?: string;
   children: ReactNode;
 }) {
   const [hovering, setHovering] = useState(false);
@@ -605,8 +683,8 @@ function HoverableMedia({
       title={
         drag
           ? dragAssetId
-            ? "拖到时间线轨道即可加入；悬停可预览"
-            : "先点「导入」加入素材池，再拖到时间线"
+            ? tDragReady ?? "拖到时间线轨道即可加入；悬停可预览"
+            : tDragNeedImport ?? "先点「导入」加入素材池，再拖到时间线"
           : undefined
       }
     >
@@ -664,7 +742,7 @@ export function apply(ctx: PluginClientContext) {
 
   function DragToTimelineHandle({
     assetId,
-    label = "拖入时间线",
+    label,
     compact = false,
   }: {
     assetId: string;
@@ -673,6 +751,7 @@ export function apply(ctx: PluginClientContext) {
   }) {
     const { ready, preparedRef } = usePreparedAssetDrag(drag, assetId);
     if (!drag) return null;
+    const displayLabel = label ?? t("拖入时间线");
     return (
       <span
         className="border-divider bg-background text-text-secondary hover:text-text-primary hover:bg-surface-elevated inline-flex cursor-grab items-center gap-1 rounded-md border font-medium select-none active:cursor-grabbing"
@@ -694,10 +773,10 @@ export function apply(ctx: PluginClientContext) {
           fontSize: compact ? 10 : 10,
           opacity: ready ? 1 : 0.55,
         }}
-        title={ready ? "按住拖到时间线轨道放置" : "正在准备拖拽…"}
+        title={ready ? t("按住拖到时间线轨道放置") : t("正在准备拖拽…")}
       >
         <span style={{ letterSpacing: -1 }}>⋮⋮</span>
-        {ready ? label : "准备中…"}
+        {ready ? displayLabel : t("准备中…")}
       </span>
     );
   }
@@ -941,7 +1020,7 @@ export function apply(ctx: PluginClientContext) {
 
     async function clearCache() {
       if (cacheBusy) return;
-      if (!window.confirm("清空外部素材下载缓存？已导入项目的素材不受影响，之后导入同一素材会重新下载。")) {
+      if (!window.confirm(t("清空外部素材下载缓存？已导入项目的素材不受影响，之后导入同一素材会重新下载。"))) {
         return;
       }
       setCacheBusy(true);
@@ -949,9 +1028,10 @@ export function apply(ctx: PluginClientContext) {
         const res = await remote.resourceLibrary.clearCache();
         if (!res.ok) throw res.error;
         setCacheInfo(res.value as CacheInfo);
-        setToast("下载缓存已清空");
+        setToast(t("下载缓存已清空"));
       } catch (err) {
-        setToast(`清理缓存失败：${err instanceof Error ? err.message : String(err)}`);
+        const raw = err instanceof Error ? err.message : String(err);
+        setToast(t("清理缓存失败：{msg}", { msg: localizeHostMessage(raw, t) }));
       } finally {
         setCacheBusy(false);
       }
@@ -1221,7 +1301,7 @@ export function apply(ctx: PluginClientContext) {
       const key = `${item.provider}:${item.id}`;
       const src = item.previewUrl || item.variants[0]?.url || "";
       if (!src) {
-        setToast("该音频暂无可试听地址");
+        setToast(t("该音频暂无可试听地址"));
         return;
       }
       if (!audioElRef.current) {
@@ -1246,7 +1326,7 @@ export function apply(ctx: PluginClientContext) {
         });
         audio.addEventListener("error", () => {
           setAudioPlaying(false);
-          setToast("音频预览加载失败");
+          setToast(t("音频预览加载失败"));
         });
         audioElRef.current = audio;
       }
@@ -1279,7 +1359,7 @@ export function apply(ctx: PluginClientContext) {
         },
         () => {
           setAudioPlaying(false);
-          setToast("浏览器阻止了音频自动播放或链接不可用");
+          setToast(t("浏览器阻止了音频自动播放或链接不可用"));
         },
       );
     }
@@ -1311,7 +1391,7 @@ export function apply(ctx: PluginClientContext) {
       setNewBoardName("");
       setShowNewBoard(false);
       setActiveBoardId(id);
-      setToast(`已新建画板「${name}」`);
+      setToast(t("已新建画板「{name}」", { name }));
     }
 
     function deleteBoard(boardId: string) {
@@ -1383,9 +1463,10 @@ export function apply(ctx: PluginClientContext) {
       try {
         const res = await remote.resourceLibrary.syncLicenseMarkers();
         if (!res.ok) throw res.error;
-        setToast(`已同步 ${res.value.synced} 个素材的版权与署名标记到工程`);
+        setToast(t("已同步 {n} 个素材的版权与署名标记到工程", { n: res.value.synced }));
       } catch (err) {
-        setToast(`同步版权标记失败：${err instanceof Error ? err.message : String(err)}`);
+        const raw = err instanceof Error ? err.message : String(err);
+        setToast(t("同步版权标记失败：{msg}", { msg: localizeHostMessage(raw, t) }));
       } finally {
         setSyncingLicenses(false);
       }
@@ -1394,11 +1475,11 @@ export function apply(ctx: PluginClientContext) {
     async function sendLicenseAuditToAi(mode: "audit" | "credits") {
       if (aiLicenseBusy) return;
       if (!sessions) {
-        setToast("当前宿主未注入 AI 会话服务");
+        setToast(t("当前宿主未注入AI会话服务"));
         return;
       }
       if (uniqueImportSummaries.length === 0) {
-        setToast("当前工程还没有已导入的第三方素材");
+        setToast(t("当前工程还没有已导入的第三方素材"));
         return;
       }
       setAiLicenseBusy(mode);
@@ -1427,11 +1508,12 @@ export function apply(ctx: PluginClientContext) {
         if (!result.ok) throw result.error;
         setToast(
           mode === "audit"
-            ? "已派单给 ChatCut AI 核查时间线版权风险"
-            : "已派单给 ChatCut AI 生成片尾署名文案",
+            ? t("已派单给 ChatCut AI 核查时间线版权风险")
+            : t("已派单给 ChatCut AI 生成片尾署名文案"),
         );
       } catch (err) {
-        setToast(`发送 AI 失败：${err instanceof Error ? err.message : String(err)}`);
+        const raw = err instanceof Error ? err.message : String(err);
+        setToast(t("发送 AI 失败：{msg}", { msg: localizeHostMessage(raw, t) }));
       } finally {
         setAiLicenseBusy(null);
       }
@@ -1443,7 +1525,7 @@ export function apply(ctx: PluginClientContext) {
       const index = indexOverride ?? preferredVariantIndex(item);
       const variant = item.variants[index] ?? item.variants[0];
       if (!variant) {
-        setToast("该素材没有可插入的文件地址");
+        setToast(t("该素材没有可插入的文件地址"));
         return;
       }
       setInsertingKey(key);
@@ -1489,13 +1571,13 @@ export function apply(ctx: PluginClientContext) {
           reused: inserted.reused,
           assetId: inserted.assetId,
         });
-        setToast(`已插入到播放头（第 ${inserted.startFrame} 帧）`);
+        setToast(t("已插入到播放头（第 {frame} 帧）", { frame: inserted.startFrame }));
         void refreshImports();
         void refreshCacheInfo();
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = localizeHostMessage(err instanceof Error ? err.message : String(err), t);
         markImportState(key, { status: "error", error: message });
-        setToast(`插入失败：${message}`);
+        setToast(t("插入失败：{msg}", { msg: message }));
       } finally {
         setInsertingKey(null);
       }
@@ -1518,11 +1600,13 @@ export function apply(ctx: PluginClientContext) {
       try {
         localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
       } catch {
-        setToast("收藏保存失败：本地存储不可用");
+        setToast(t("收藏保存失败：本地存储不可用"));
         return;
       }
       setToast(
-        exists ? `已取消收藏「${item.title}」` : `已收藏「${item.title}」`,
+        exists
+          ? t("已取消收藏「{title}」", { title: item.title })
+          : t("已收藏「{title}」", { title: item.title }),
       );
     }
 
@@ -1559,7 +1643,7 @@ export function apply(ctx: PluginClientContext) {
             (provider) => provider.id === scopeId && provider.enabled,
           ) ?? null);
       if (!q) {
-        setError("请输入搜索关键词");
+        setError(t("请输入搜索关键词"));
         return;
       }
       let providerPool: ProviderInfo[];
@@ -1568,17 +1652,17 @@ export function apply(ctx: PluginClientContext) {
           (provider) => !provider.requiresKey || Boolean(provider.apiKey.trim()),
         );
         if (providerPool.length === 0) {
-          setError("请先在「提供商设置」中启用至少一个可用来源并填写 API Key");
+          setError(t("请先在「提供商设置」中启用至少一个可用来源并填写 API Key"));
           return;
         }
       } else if (scopeProvider) {
         if (scopeProvider.requiresKey && !scopeProvider.apiKey.trim()) {
-          setError(`请先在「提供商设置」中填写 ${scopeProvider.name} API Key`);
+          setError(t("请先在「提供商设置」中填写 {name} API Key", { name: scopeProvider.name }));
           return;
         }
         providerPool = [scopeProvider];
       } else {
-        setError("请先在「提供商设置」中启用至少一个素材提供商");
+        setError(t("请先在「提供商设置」中启用至少一个素材提供商"));
         return;
       }
       const capableProviders = providerPool.filter(
@@ -1586,7 +1670,7 @@ export function apply(ctx: PluginClientContext) {
           nextKind === "all" || provider.kinds.includes(nextKind),
       );
       if (capableProviders.length === 0) {
-        setError(`所选来源不支持「${KIND_LABEL[nextKind] ?? nextKind}」类型检索`);
+        setError(t("所选来源不支持「{kind}」类型检索", { kind: localizeKindLabel(nextKind, t) }));
         return;
       }
       const skippedCount = providerPool.length - capableProviders.length;
@@ -1630,35 +1714,37 @@ export function apply(ctx: PluginClientContext) {
         capableProviders.forEach((provider, index) => {
           const settledItem = settled[index];
           if (!settledItem || settledItem.status === "rejected") {
-            failures.push(
-              `${provider.name}: ${settledItem?.reason instanceof Error ? settledItem.reason.message : String(settledItem?.reason)}`,
-            );
+            const raw = settledItem?.reason instanceof Error ? settledItem.reason.message : String(settledItem?.reason);
+            failures.push(`${provider.name}: ${localizeHostMessage(raw, t)}`);
             return;
           }
           const res = settledItem.value;
           if (!res.ok) {
-            failures.push(`${provider.name}: ${res.error.message}`);
+            failures.push(`${provider.name}: ${localizeHostMessage(res.error.message, t)}`);
             return;
           }
           const value = res.value;
           lists.push(value.results as AssetView[]);
           total += value.total;
           hasMore = hasMore || value.hasMore;
-          if (value.notice) notices.push(value.notice);
+          if (value.notice) notices.push(localizeHostMessage(value.notice, t));
         });
         if (lists.length === 0) {
-          throw new Error(failures.join("；") || "检索失败");
+          throw new Error(failures.join("; ") || t("检索失败"));
         }
         if (autoTranslate && cnSuggestion && !options?.rawQuery) {
-          notices.unshift(`已自动译为英文检索「${cnSuggestion.suggested}」`);
+          notices.unshift(t("已自动译为英文检索「{q}」", { q: cnSuggestion.suggested }));
         }
         if (skippedCount > 0) {
           notices.unshift(
-            `已跳过 ${skippedCount} 个不支持「${KIND_LABEL[nextKind] ?? nextKind}」的来源`,
+            t("已跳过 {n} 个不支持「{kind}」的来源", {
+              n: skippedCount,
+              kind: localizeKindLabel(nextKind, t),
+            }),
           );
         }
         if (failures.length > 0) {
-          notices.push(`${failures.length} 个来源失败：${failures.join("；")}`);
+          notices.push(t("{n} 个来源失败：{detail}", { n: failures.length, detail: failures.join("; ") }));
         }
         const merged = interleaveLists(lists);
         setResults((prev) => (append ? [...prev, ...merged] : merged));
@@ -1831,7 +1917,7 @@ export function apply(ctx: PluginClientContext) {
         await navigator.clipboard.writeText(text);
         setToast(label);
       } catch {
-        setToast("复制失败，请手动选择文本复制");
+        setToast(t("复制失败，请手动选择文本复制"));
       }
     }
 
@@ -1856,7 +1942,7 @@ export function apply(ctx: PluginClientContext) {
       index: number,
     ): Promise<ImportResult> {
       const variant = item.variants[index] ?? item.variants[0];
-      if (!variant) throw new Error("该素材没有可导入的文件地址");
+      if (!variant) throw new Error(t("该素材没有可导入的文件地址"));
       const res = await remote.resourceLibrary.importAsset({
         provider: item.provider,
         sourceId: item.id,
@@ -1885,9 +1971,9 @@ export function apply(ctx: PluginClientContext) {
     }
 
     function importSuccessText(title: string, result: ImportResult): string {
-      if (result.reused) return `「${title}」已在素材池中，直接复用（未重复下载）`;
-      if (result.cacheHit) return `已从本地缓存导入「${title}」到素材池`;
-      return `已导入「${title}」到素材池`;
+      if (result.reused) return t("「{title}」已在素材池中，直接复用（未重复下载）", { title });
+      if (result.cacheHit) return t("已从本地缓存导入「{title}」到素材池", { title });
+      return t("已导入「{title}」到素材池", { title });
     }
 
     function markImportState(
@@ -1945,9 +2031,9 @@ export function apply(ctx: PluginClientContext) {
           void refreshCacheInfo();
         })
         .catch((err) => {
-          const message = err instanceof Error ? err.message : String(err);
+          const message = localizeHostMessage(err instanceof Error ? err.message : String(err), t);
           markImportState(key, { status: "error", error: message });
-          setToast(`导入失败：${message}`);
+          setToast(t("导入失败：{msg}", { msg: message }));
         });
     }
 
@@ -1969,7 +2055,7 @@ export function apply(ctx: PluginClientContext) {
         return state?.status !== "importing" && state?.status !== "done";
       });
       if (items.length === 0) {
-        setToast("所选素材均已导入或正在导入");
+        setToast(t("所选素材均已导入或正在导入"));
         return;
       }
       setBulkBusy(true);
@@ -2003,7 +2089,9 @@ export function apply(ctx: PluginClientContext) {
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
       setBulkBusy(false);
       setToast(
-        `并行导入完成：成功 ${success} 项${failed > 0 ? `，失败 ${failed} 项` : ""}`,
+        failed > 0
+          ? t("并行导入完成：成功 {ok} 项，失败 {fail} 项", { ok: success, fail: failed })
+          : t("并行导入完成：成功 {ok} 项", { ok: success }),
       );
       void refreshImports();
       void refreshCacheInfo();
@@ -2013,7 +2101,7 @@ export function apply(ctx: PluginClientContext) {
     if (!loaded) {
       return (
         <div className="bg-background text-text-primary flex h-full items-center justify-center p-6">
-          <div className="text-text-tertiary text-xs">加载素材来源设置…</div>
+          <div className="text-text-tertiary text-xs">{t("加载素材来源设置…")}</div>
         </div>
       );
     }
@@ -2022,7 +2110,7 @@ export function apply(ctx: PluginClientContext) {
       return (
         <div className="bg-background text-text-primary flex h-full items-center justify-center p-6">
           <div className="border-destructive/40 bg-destructive/10 text-destructive max-w-md rounded-lg border px-3 py-2 text-xs">
-            读取设置失败：{loadError}
+            {t("读取设置失败：{msg}", { msg: localizeHostMessage(loadError, t) })}
           </div>
         </div>
       );
@@ -2175,14 +2263,14 @@ export function apply(ctx: PluginClientContext) {
                           <span className="text-xs font-semibold">{provider.name}</span>
                           {provider.requiresKey ? (
                             <span className="text-text-tertiary bg-surface-elevated rounded px-1.5 py-0.5 text-[10px]">
-                              需 API Key
+                              {t("需 API Key")}
                             </span>
                           ) : (
                             <span
                               className="rounded px-1.5 py-0.5 text-[10px] font-medium"
                               style={{ backgroundColor: "rgba(16,185,129,0.13)", color: "rgb(5,150,105)" }}
                             >
-                              免密钥
+                              {t("免密钥")}
                             </span>
                           )}
                           {provider.kinds.map((item) => (
@@ -2190,17 +2278,17 @@ export function apply(ctx: PluginClientContext) {
                               className="text-text-tertiary bg-surface-elevated rounded px-1.5 py-0.5 text-[10px]"
                               key={item}
                             >
-                              {KIND_LABEL[item] ?? item}
+                              {localizeKindLabel(item, t)}
                             </span>
                           ))}
                         </div>
                         <div className="text-text-tertiary mt-1 text-[11px] leading-relaxed">
-                          {provider.description}
+                          {localizeProviderDesc(provider, t)}
                         </div>
                       </div>
                       <button
                         aria-checked={provider.enabled}
-                        aria-label={`${provider.name} 启用`}
+                        aria-label={t("{name} 启用", { name: provider.name })}
                         onClick={() =>
                           patchProvider(provider.id, { enabled: !provider.enabled })
                         }
@@ -2251,7 +2339,7 @@ export function apply(ctx: PluginClientContext) {
                                 apiKey: event.target.value,
                               })
                             }
-                            placeholder={provider.keyPlaceholder || "填写 API Key"}
+                            placeholder={localizeProviderKeyPlaceholder(provider, t)}
                             spellCheck={false}
                             type={showKey[provider.id] ? "text" : "password"}
                             value={provider.apiKey}
@@ -2266,7 +2354,7 @@ export function apply(ctx: PluginClientContext) {
                             }
                             type="button"
                           >
-                            {showKey[provider.id] ? "隐藏" : "显示"}
+                            {showKey[provider.id] ? t("隐藏") : t("显示")}
                           </button>
                         </div>
                         {PAUSED_KEY_PROVIDERS.has(provider.id) ? (
@@ -2278,12 +2366,12 @@ export function apply(ctx: PluginClientContext) {
                               color: "rgb(180,83,9)",
                             }}
                           >
-                            Pexels 官方已暂停发放新的 API Key（2026-09 起，无恢复时间表）；已有 Key 仍可继续使用并测试连接。
+                            {t("pexels.pausedNotice")}
                           </div>
                         ) : null}
-                        {PROVIDER_KEY_HINTS[provider.id] ? (
+                        {PROVIDER_KEY_HINT_KEYS[provider.id] ? (
                           <div className="text-text-tertiary bg-background/60 border-divider rounded-control border px-2 py-1 text-[10px] leading-relaxed">
-                            {PROVIDER_KEY_HINTS[provider.id]}
+                            {t(PROVIDER_KEY_HINT_KEYS[provider.id]!)}
                           </div>
                         ) : null}
                         <div className="flex items-center justify-between text-[10px]">
@@ -2294,8 +2382,8 @@ export function apply(ctx: PluginClientContext) {
                             target="_blank"
                           >
                             {PAUSED_KEY_PROVIDERS.has(provider.id)
-                              ? "查看官方说明"
-                              : "获取 API Key"}
+                              ? t("查看官方说明")
+                              : t("获取 API Key")}
                             <Icon name="external" size={10} />
                           </a>
                           <a
@@ -2304,14 +2392,14 @@ export function apply(ctx: PluginClientContext) {
                             rel="noreferrer"
                             target="_blank"
                           >
-                            接口文档
+                            {t("接口文档")}
                           </a>
                         </div>
                       </div>
                     ) : (
                       <div className="space-y-1.5">
                         <div className="text-text-tertiary bg-background/60 border-divider rounded-control border px-2 py-1.5 text-[11px]">
-                          无需 API Key，启用后可直接检索
+                          {t("无需 API Key，启用后可直接检索")}
                         </div>
                         <div className="flex items-center justify-between text-[10px]">
                           <a
@@ -2320,7 +2408,7 @@ export function apply(ctx: PluginClientContext) {
                             rel="noreferrer"
                             target="_blank"
                           >
-                            访问官网
+                            {t("访问官网")}
                             <Icon name="external" size={10} />
                           </a>
                           <a
@@ -2329,7 +2417,7 @@ export function apply(ctx: PluginClientContext) {
                             rel="noreferrer"
                             target="_blank"
                           >
-                            接口文档
+                            {t("接口文档")}
                           </a>
                         </div>
                       </div>
@@ -2344,17 +2432,17 @@ export function apply(ctx: PluginClientContext) {
                             }
                           >
                             {test.ok ? "✓ " : "✕ "}
-                            {test.message}
+                            {localizeHostMessage(test.message, t)}
                             {test.ok && test.latencyMs > 0
                               ? ` · ${test.latencyMs}ms`
                               : ""}
                           </span>
                         ) : missingKey ? (
-                          <span className="text-text-tertiary">未填写 Key</span>
+                          <span className="text-text-tertiary">{t("未填写 Key")}</span>
                         ) : provider.enabled ? (
-                          <span className="text-text-tertiary">已启用</span>
+                          <span className="text-text-tertiary">{t("已启用")}</span>
                         ) : (
-                          <span className="text-text-tertiary">未启用</span>
+                          <span className="text-text-tertiary">{t("未启用")}</span>
                         )}
                       </div>
                       <Button
@@ -2363,7 +2451,7 @@ export function apply(ctx: PluginClientContext) {
                         size="compact"
                         variant="outline"
                       >
-                        {testing ? "测试中…" : "测试连接"}
+                        {testing ? t("测试中…") : t("测试连接")}
                       </Button>
                     </div>
                   </div>
@@ -2372,9 +2460,9 @@ export function apply(ctx: PluginClientContext) {
             </div>
             <div className="border-divider bg-surface-overlay mt-3 space-y-2 rounded-control border p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">更多素材站（外链直达）</span>
+                <span className="text-xs font-semibold">{t("更多素材站（外链直达）")}</span>
                 <span className="text-text-tertiary text-[10px]">
-                  无公开 API 或条款受限的来源
+                  {t("无公开API或条款受限的来源")}
                 </span>
               </div>
               <div
@@ -2398,11 +2486,11 @@ export function apply(ctx: PluginClientContext) {
                           {link.name}
                         </span>
                         <span className="text-text-tertiary bg-surface-elevated rounded px-1 py-0.5 text-[9px]">
-                          {link.kinds}
+                          {t(`more.${link.id}.kinds`)}
                         </span>
                       </span>
                       <span className="text-text-tertiary mt-1 block text-[10px] leading-relaxed">
-                        {link.note}
+                        {t(`more.${link.id}.note`)}
                       </span>
                     </span>
                     <span className="text-text-tertiary group-hover:text-text-primary shrink-0">
@@ -2412,22 +2500,25 @@ export function apply(ctx: PluginClientContext) {
                 ))}
               </div>
               <div className="text-text-tertiary text-[10px] leading-relaxed">
-                这些站点需跳转官网检索与下载；如需长期自动检索，请使用上方已接入的 API 提供商。
+                {t("这些站点需跳转官网检索与下载；如需长期自动检索，请使用上方已接入的 API 提供商。")}
               </div>
             </div>
 
             <div className="border-divider bg-surface-overlay mt-3 space-y-4 rounded-control border p-3">
               <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">下载缓存</span>
+                <span className="text-xs font-semibold">{t("下载缓存")}</span>
                 <span className="text-text-tertiary text-[10px] tabular-nums">
                   {cacheInfo
-                    ? `${cacheInfo.fileCount} 个文件 · ${formatBytes(cacheInfo.totalBytes) || "0 KB"}`
-                    : "读取中…"}
+                    ? t("{n} 个文件 · {size}", {
+                        n: cacheInfo.fileCount,
+                        size: formatBytes(cacheInfo.totalBytes) || "0 KB",
+                      })
+                    : t("读取中…")}
                 </span>
               </div>
               <div className="text-text-tertiary text-[11px] leading-relaxed">
-                外部素材会先下载到本地缓存目录并按素材地址复用；同一项目重复导入同一素材会直接复用素材池中的记录，不重复下载，也不会创建重复副本。
+                {t("外部素材会先下载到本地缓存目录并按素材地址复用；同一项目重复导入同一素材会直接复用素材池中的记录，不重复下载，也不会创建重复副本。")}
               </div>
               {cacheInfo ? (
                 <div className="flex items-center gap-1.5">
@@ -2436,10 +2527,10 @@ export function apply(ctx: PluginClientContext) {
                   </code>
                   <button
                     className="text-text-tertiary hover:text-text-primary shrink-0 rounded-md border border-transparent px-1.5 py-1 text-[10px] hover:border-divider"
-                    onClick={() => void copyText(cacheInfo.dir, "已复制缓存目录")}
+                    onClick={() => void copyText(cacheInfo.dir, t("已复制缓存目录"))}
                     type="button"
                   >
-                    复制路径
+                    {t("复制路径")}
                   </button>
                 </div>
               ) : null}
@@ -2449,7 +2540,7 @@ export function apply(ctx: PluginClientContext) {
                   size="compact"
                   variant="ghost"
                 >
-                  刷新
+                  {t("刷新")}
                 </Button>
                 <Button
                   disabled={cacheBusy}
@@ -2457,7 +2548,7 @@ export function apply(ctx: PluginClientContext) {
                   size="compact"
                   variant="outline"
                 >
-                  {cacheBusy ? "清理中…" : "清空缓存"}
+                  {cacheBusy ? t("清理中…") : t("清空缓存")}
                 </Button>
               </div>
               </div>
@@ -2551,7 +2642,7 @@ export function apply(ctx: PluginClientContext) {
                             color: "#059669",
                           }}
                         >
-                          全部可商用
+                          {t("全部可商用")}
                         </span>
                       )}
                     </div>
@@ -2563,7 +2654,7 @@ export function apply(ctx: PluginClientContext) {
                       size="compact"
                       variant="secondary"
                     >
-                      {syncingLicenses ? "同步中…" : "同步版权到工程"}
+                      {syncingLicenses ? t("同步中…") : t("同步版权到工程")}
                     </Button>
                     <Button
                       disabled={aiLicenseBusy !== null}
@@ -2571,7 +2662,7 @@ export function apply(ctx: PluginClientContext) {
                       size="compact"
                       variant="secondary"
                     >
-                      {aiLicenseBusy === "audit" ? "派单中…" : "✦ AI 核查版权"}
+                      {aiLicenseBusy === "audit" ? t("派单中…") : t("✦ AI 核查版权")}
                     </Button>
                     <Button
                       disabled={aiLicenseBusy !== null}
@@ -2579,7 +2670,7 @@ export function apply(ctx: PluginClientContext) {
                       size="compact"
                       variant="default"
                     >
-                      {aiLicenseBusy === "credits" ? "派单中…" : "✦ AI 生成片尾署名"}
+                      {aiLicenseBusy === "credits" ? t("派单中…") : t("✦ AI 生成片尾署名")}
                     </Button>
                   </div>
                 </div>
@@ -2613,6 +2704,8 @@ export function apply(ctx: PluginClientContext) {
                         kind={record.kind}
                         poster={record.thumbnailUrl}
                         previewUrl={record.previewUrl}
+                        tDragNeedImport={t("先点「导入」加入素材池，再拖到时间线")}
+                        tDragReady={t("拖到时间线轨道即可加入；悬停可预览")}
                         style={{
                           border: "1px solid var(--divider)",
                           backgroundColor:
@@ -2671,14 +2764,14 @@ export function apply(ctx: PluginClientContext) {
                           className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white"
                           style={{ backgroundColor: "rgba(15,23,42,0.62)" }}
                         >
-                          已在素材池
+                          {t("已在素材池")}
                         </span>
                         {record.assetId && usedAssetIds.has(record.assetId) ? (
                           <span
                             className="absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white"
                             style={{ backgroundColor: "rgba(5,150,105,0.88)" }}
                           >
-                            时间线已用
+                            {t("时间线已用")}
                           </span>
                         ) : null}
                       </HoverableMedia>
@@ -2688,13 +2781,13 @@ export function apply(ctx: PluginClientContext) {
                         </div>
                         <div className="text-text-tertiary truncate text-[10px]">
                           {record.provider}
-                          {record.variantLabel ? ` · ${record.variantLabel}` : ""}
+                          {record.variantLabel ? ` · ${localizeVariantLabel(record.variantLabel, t)}` : ""}
                           {record.importedAt
                             ? ` · ${formatImportedAt(record.importedAt)}`
                             : ""}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <LicenseBadge compact license={license} />
+                          <LicenseBadge compact license={license} t={t} />
                           <span
                             className="text-text-tertiary truncate font-mono text-[9px]"
                             title={record.assetId}
@@ -2707,7 +2800,7 @@ export function apply(ctx: PluginClientContext) {
                         </div>
                         <div className="mt-auto flex items-center justify-between gap-2 border-t border-divider pt-1.5 text-[10px]">
                           <span className="text-text-tertiary truncate">
-                            {record.creator || "素材池素材"}
+                            {record.creator || t("素材池素材")}
                           </span>
                           <div className="flex shrink-0 items-center gap-1">
                             {record.attributionRequired ? (
@@ -2717,13 +2810,13 @@ export function apply(ctx: PluginClientContext) {
                                   void copyText(
                                     record.attributionText ||
                                       `"${record.title}" by ${record.creator || "Unknown"} · ${record.licenseName}`,
-                                    "已复制署名文本",
+                                    t("已复制署名文本"),
                                   )
                                 }
                                 type="button"
                               >
                                 <Icon name="copy" size={10} />
-                                署名
+                                {t("署名")}
                               </button>
                             ) : null}
                             {record.sourcePageUrl ? (
@@ -2733,7 +2826,7 @@ export function apply(ctx: PluginClientContext) {
                                 rel="noreferrer"
                                 target="_blank"
                               >
-                                来源
+                                {t("来源")}
                                 <Icon name="external" size={10} />
                               </a>
                             ) : null}
@@ -2754,9 +2847,9 @@ export function apply(ctx: PluginClientContext) {
                   </svg>
                 </div>
                 <div className="space-y-1">
-                  <div className="text-sm font-medium">还没有收藏素材</div>
+                  <div className="text-sm font-medium">{t("还没有收藏素材")}</div>
                   <div className="text-text-tertiary text-[11px] leading-relaxed">
-                    在搜索结果卡片或详情里点爱心即可收藏，方便之后反复导入或对比。
+                    {t("在搜索结果卡片或详情里点爱心即可收藏，方便之后反复导入或对比。")}
                   </div>
                 </div>
                 <Button
@@ -2764,7 +2857,7 @@ export function apply(ctx: PluginClientContext) {
                   size="compact"
                   variant="secondary"
                 >
-                  去搜索素材
+                  {t("去搜索素材")}
                 </Button>
               </div>
             ) : (
@@ -2780,13 +2873,17 @@ export function apply(ctx: PluginClientContext) {
                     onClick={() => setActiveBoardId("__all__")}
                     type="button"
                   >
-                    全部 ({Object.keys(favorites).length})
+                    {t("全部 ({n})", { n: Object.keys(favorites).length })}
                   </button>
                   {boards.map((board) => {
                     const count = Object.keys(favorites).filter((k) =>
                       resolveItemBoardIds(favBoardMap[k]).includes(board.id),
                     ).length;
                     const active = activeBoardId === board.id;
+                    const boardLabel =
+                      board.id === DEFAULT_BOARD_ID && board.name === "默认收藏"
+                        ? t("默认收藏")
+                        : board.name;
                     return (
                       <div className="inline-flex items-center gap-0.5" key={board.id}>
                         <button
@@ -2798,13 +2895,13 @@ export function apply(ctx: PluginClientContext) {
                           onClick={() => setActiveBoardId(board.id)}
                           type="button"
                         >
-                          {board.name} ({count})
+                          {boardLabel} ({count})
                         </button>
                         {board.id !== DEFAULT_BOARD_ID && active ? (
                           <button
                             className="text-text-tertiary hover:text-destructive px-0.5 text-[10px]"
                             onClick={() => deleteBoard(board.id)}
-                            title="删除该画板（素材保留在默认收藏）"
+                            title={t("删除该画板（素材保留在默认收藏）")}
                             type="button"
                           >
                             ×
@@ -2825,14 +2922,14 @@ export function apply(ctx: PluginClientContext) {
                             createBoard();
                           }
                         }}
-                        placeholder="画板名称…"
+                        placeholder={t("画板名称…")}
                         value={newBoardName}
                       />
                       <Button onClick={createBoard} size="compact" variant="secondary">
-                        创建
+                        {t("创建")}
                       </Button>
                       <Button onClick={() => setShowNewBoard(false)} size="compact" variant="ghost">
-                        取消
+                        {t("取消")}
                       </Button>
                     </div>
                   ) : (
@@ -2841,7 +2938,7 @@ export function apply(ctx: PluginClientContext) {
                       onClick={() => setShowNewBoard(true)}
                       type="button"
                     >
-                      + 新建画板
+                      {t("+ 新建画板")}
                     </button>
                   )}
                 </div>
@@ -2894,11 +2991,13 @@ export function apply(ctx: PluginClientContext) {
                         kind={item.kind}
                         onBlockedDragStart={() =>
                           setToast(
-                            "先点「导入」加入素材池，导入后可直接把卡片拖到时间线",
+                            t("先点「导入」加入素材池，导入后可直接把卡片拖到时间线"),
                           )
                         }
                         poster={item.thumbnailUrl}
                         previewUrl={item.previewUrl}
+                        tDragNeedImport={t("先点「导入」加入素材池，再拖到时间线")}
+                        tDragReady={t("拖到时间线轨道即可加入；悬停可预览")}
                         style={{
                           border: "1px solid var(--divider)",
                           backgroundColor:
@@ -2922,7 +3021,7 @@ export function apply(ctx: PluginClientContext) {
                               seed={`${item.provider}:${item.id}`}
                             />
                             <button
-                              aria-label={isAudioPlaying ? "暂停试听" : "试听音频"}
+                              aria-label={isAudioPlaying ? t("暂停试听") : t("试听音频")}
                               className="absolute bottom-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white shadow"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -2971,10 +3070,10 @@ export function apply(ctx: PluginClientContext) {
                           className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white"
                           style={{ backgroundColor: "rgba(15,23,42,0.62)" }}
                         >
-                          {KIND_LABEL[item.kind] ?? item.kind}
+                          {localizeKindLabel(item.kind, t)}
                         </span>
                         <button
-                          aria-label="取消收藏"
+                          aria-label={t("取消收藏")}
                           className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full text-rose-400 shadow-sm"
                           onClick={(event) => {
                             event.stopPropagation();
@@ -2996,7 +3095,7 @@ export function apply(ctx: PluginClientContext) {
                           <span className="truncate">{item.creator || item.provider}</span>
                           {boards.length > 1 ? (
                             <select
-                              aria-label="画板归属"
+                              aria-label={t("画板归属")}
                               className="border-divider bg-surface-overlay text-text-secondary max-w-[74px] truncate rounded border px-1 text-[9px]"
                               onChange={(e) => {
                                 e.stopPropagation();
@@ -3007,14 +3106,14 @@ export function apply(ctx: PluginClientContext) {
                             >
                               {boards.map((b) => (
                                 <option key={b.id} value={b.id}>
-                                  {b.name}
+                                  {b.id === DEFAULT_BOARD_ID && b.name === "默认收藏" ? t("默认收藏") : b.name}
                                 </option>
                               ))}
                             </select>
                           ) : null}
                         </div>
                         <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
-                          <LicenseBadge compact license={item.license} />
+                          <LicenseBadge compact license={item.license} t={t} />
                           <div className="flex shrink-0 items-center gap-1">
                             <button
                               className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
@@ -3023,16 +3122,16 @@ export function apply(ctx: PluginClientContext) {
                                 e.stopPropagation();
                                 void insertItemToPlayhead(item);
                               }}
-                              title="导入并直接插入当前播放头"
+                              title={t("导入并直接插入当前播放头")}
                               type="button"
                             >
-                              {isInserting ? "…" : "⬇ 插头"}
+                              {isInserting ? "…" : t("⬇ 插头")}
                             </button>
                             {quickDone && importState?.assetId ? (
                               <DragToTimelineHandle
                                 assetId={importState.assetId}
                                 compact
-                                label="拖入"
+                                label={t("拖入")}
                               />
                             ) : (
                               <button
@@ -3052,8 +3151,8 @@ export function apply(ctx: PluginClientContext) {
                                 {quickBusy
                                   ? "…"
                                   : quickFailed
-                                    ? "重试"
-                                    : "导入"}
+                                    ? t("重试")
+                                    : t("导入")}
                               </button>
                             )}
                           </div>
@@ -3106,10 +3205,10 @@ export function apply(ctx: PluginClientContext) {
                               "linear-gradient(135deg, #2563eb, #8b5cf6)",
                           }}
                         />
-                        全部来源
+                        {t("全部来源")}
                         {enabledProviders.length - readyEnabledCount > 0 ? (
                           <span className="text-amber-500 text-[10px]">
-                            {enabledProviders.length - readyEnabledCount} 个未配置 Key
+                            {t("{n} 个未配置 Key", { n: enabledProviders.length - readyEnabledCount })}
                           </span>
                         ) : null}
                       </button>
@@ -3220,7 +3319,7 @@ export function apply(ctx: PluginClientContext) {
 
               {recentSearches.length > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                  <span className="text-text-tertiary">最近搜索</span>
+                  <span className="text-text-tertiary">{t("最近搜索")}</span>
                   {recentSearches.slice(0, 6).map((term) => (
                     <button
                       className="border-divider bg-surface-overlay hover:bg-surface-elevated text-text-secondary hover:text-text-primary rounded-full border px-2 py-0.5 text-[10px]"
@@ -3239,7 +3338,7 @@ export function apply(ctx: PluginClientContext) {
                     onClick={clearRecentSearches}
                     type="button"
                   >
-                    清除
+                    {t("清除")}
                   </button>
                 </div>
               ) : null}
@@ -3258,7 +3357,7 @@ export function apply(ctx: PluginClientContext) {
                       onClick={() => chooseKind(item)}
                       type="button"
                     >
-                      {KIND_LABEL[item] ?? item}
+                      {localizeKindLabel(item, t)}
                     </button>
                   ))}
                 </div>
@@ -3268,45 +3367,46 @@ export function apply(ctx: PluginClientContext) {
                     onChange={(event) => toggleCommercial(event.target.checked)}
                     type="checkbox"
                   />
-                  仅可商用
+                  {t("仅可商用")}
                 </label>
                 {showOrientationFilter ? (
                   <select
-                    aria-label="构图方向"
+                    aria-label={t("构图方向")}
                     className="border-divider bg-surface-overlay text-text-secondary h-6 rounded-md border px-1.5 text-[10px]"
                     onChange={(event) =>
                       changeOrientation(event.target.value as Orientation)
                     }
                     value={orientation}
                   >
-                    <option value="">方向：全部</option>
-                    <option value="landscape">横向</option>
-                    <option value="portrait">竖向</option>
-                    <option value="square">方形</option>
+                    <option value="">{t("方向：全部")}</option>
+                    <option value="landscape">{t("横向")}</option>
+                    <option value="portrait">{t("竖向")}</option>
+                    <option value="square">{t("方形")}</option>
                   </select>
                 ) : null}
                 {showDurationFilter ? (
                   <select
-                    aria-label="时长范围"
+                    aria-label={t("时长范围")}
                     className="border-divider bg-surface-overlay text-text-secondary h-6 rounded-md border px-1.5 text-[10px]"
                     onChange={(event) =>
                       changeDuration(event.target.value as DurationFilter)
                     }
                     value={duration}
                   >
-                    <option value="">时长：全部</option>
-                    <option value="short">15 秒内</option>
-                    <option value="medium">15–60 秒</option>
-                    <option value="long">60 秒以上</option>
+                    <option value="">{t("时长：全部")}</option>
+                    <option value="short">{t("15 秒内")}</option>
+                    <option value="medium">{t("15–60 秒")}</option>
+                    <option value="long">{t("60 秒以上")}</option>
                   </select>
                 ) : null}
                 {(kind === "all" || kind === "image" || kind === "video") ? (
-                  <div className="flex items-center gap-1" title="按主色调筛选（Pexels / Pixabay / Unsplash 支持）">
+                  <div className="flex items-center gap-1" title={t("按主色调筛选（Pexels / Pixabay / Unsplash 支持）")}>
                     {COLOR_FILTERS.map((swatch) => {
                       const active = colorFilter === swatch.id;
+                      const colorName = localizeColorLabel(swatch.id, swatch.label, t);
                       return (
                         <button
-                          aria-label={`颜色：${swatch.label}`}
+                          aria-label={t("颜色：{color}", { color: colorName })}
                           className={
                             active
                               ? "ring-primary h-4 w-4 shrink-0 rounded-full ring-2 ring-offset-1"
@@ -3320,7 +3420,7 @@ export function apply(ctx: PluginClientContext) {
                                 ? "conic-gradient(#e5484d, #f5d90a, #30a46c, #0090ff, #8e4ec6, #e5484d)"
                                 : swatch.hex,
                           }}
-                          title={`主色调：${swatch.label}`}
+                          title={t("主色调：{color}", { color: colorName })}
                           type="button"
                         />
                       );
@@ -3329,12 +3429,12 @@ export function apply(ctx: PluginClientContext) {
                 ) : null}
                 <span className="text-text-tertiary ml-auto text-[10px] tabular-nums">
                   {searchMeta
-                    ? `约 ${searchMeta.total} 条结果`
+                    ? t("约 {n} 条结果", { n: searchMeta.total })
                     : isAllProviders
-                      ? `全部来源 · ${enabledProviders.length} 个已启用`
+                      ? t("全部来源 · {n} 个已启用", { n: enabledProviders.length })
                       : activeProvider
                         ? `${activeProvider.name} · ${activeProvider.kinds
-                            .map((item) => KIND_LABEL[item] ?? item)
+                            .map((item) => localizeKindLabel(item, t))
                             .join(" / ")}`
                         : ""}
                 </span>
@@ -3343,7 +3443,7 @@ export function apply(ctx: PluginClientContext) {
               {selectedKeys.size > 0 ? (
                 <div className="border-divider bg-surface-overlay mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]">
                   <span className="text-text-secondary">
-                    已选 <span className="text-text-primary font-semibold tabular-nums">{selectedKeys.size}</span> 项
+                    {t("已选 {n} 项", { n: selectedKeys.size })}
                   </span>
                   <button
                     className="text-text-tertiary hover:text-text-primary text-[10px] underline underline-offset-2"
@@ -3351,10 +3451,10 @@ export function apply(ctx: PluginClientContext) {
                     onClick={() => setSelectedKeys(new Set())}
                     type="button"
                   >
-                    清空
+                    {t("清空")}
                   </button>
                   <span className="text-text-tertiary ml-auto hidden text-[10px] sm:inline">
-                    默认规格 · 最多 4 路并发
+                    {t("默认规格 · 最多 4 路并发")}
                   </span>
                   <Button
                     disabled={bulkBusy}
@@ -3363,7 +3463,7 @@ export function apply(ctx: PluginClientContext) {
                     variant="secondary"
                   >
                     <Icon name="download" size={12} />
-                    {bulkBusy ? "并行导入中…" : "并行导入"}
+                    {bulkBusy ? t("并行导入中…") : t("并行导入")}
                   </Button>
                 </div>
               ) : null}
@@ -3384,7 +3484,7 @@ export function apply(ctx: PluginClientContext) {
                       onClick={() => setView("settings")}
                       type="button"
                     >
-                      去设置
+                      {t("去设置")}
                     </button>
                   ) : null}
                 </div>
@@ -3399,11 +3499,11 @@ export function apply(ctx: PluginClientContext) {
                   <div className="space-y-1">
                     <div className="text-sm font-medium">
                       {isAllProviders
-                        ? `搜索全部来源素材（${enabledProviders.length} 个已启用）`
-                        : `搜索 ${activeProvider?.name ?? ""} 素材`}
+                        ? t("搜索全部来源素材（{n} 个已启用）", { n: enabledProviders.length })
+                        : t("搜索 {name} 素材", { name: activeProvider?.name ?? "" })}
                     </div>
                     <div className="text-text-tertiary text-[11px] leading-relaxed">
-                      输入关键词，查看预览、许可与署名信息后导入素材池
+                      {t("输入关键词，查看预览、许可与署名信息后导入素材池")}
                     </div>
                   </div>
                   <div className="flex flex-wrap justify-center gap-1.5">
@@ -3453,10 +3553,10 @@ export function apply(ctx: PluginClientContext) {
               {!loading && searchMeta && results.length === 0 && (
                 <div className="border-divider bg-surface-overlay mt-3 rounded-xl border px-4 py-8 text-center">
                   <div className="text-text-secondary text-xs font-medium">
-                    没有找到匹配的素材
+                    {t("没有找到匹配的素材")}
                   </div>
                   <div className="text-text-tertiary mt-1 text-[11px]">
-                    换个关键词或放宽筛选条件试试
+                    {t("换个关键词或放宽筛选条件试试")}
                   </div>
                 </div>
               )}
@@ -3506,11 +3606,13 @@ export function apply(ctx: PluginClientContext) {
                           kind={item.kind}
                           onBlockedDragStart={() =>
                             setToast(
-                              "先点「导入」加入素材池，导入后可直接把卡片拖到时间线",
+                              t("先点「导入」加入素材池，导入后可直接把卡片拖到时间线"),
                             )
                           }
                           poster={item.thumbnailUrl}
                           previewUrl={item.previewUrl}
+                          tDragNeedImport={t("先点「导入」加入素材池，再拖到时间线")}
+                          tDragReady={t("拖到时间线轨道即可加入；悬停可预览")}
                           style={{
                             border: selectedCard
                               ? "2px solid var(--primary, #2563eb)"
@@ -3537,14 +3639,14 @@ export function apply(ctx: PluginClientContext) {
                                 height={88}
                               />
                               <button
-                                aria-label={audioPreviewKey === key && audioPlaying ? "暂停试听" : "试听音频"}
+                                aria-label={audioPreviewKey === key && audioPlaying ? t("暂停试听") : t("试听音频")}
                                 className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white shadow"
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   toggleAudioPreview(item);
                                 }}
                                 style={{ backgroundColor: "rgba(37,99,235,0.88)" }}
-                                title="面板内直接试听音频"
+                                title={t("面板内直接试听音频")}
                                 type="button"
                               >
                                 {audioPreviewKey === key && audioPlaying ? "❚❚" : "▶"}
@@ -3605,10 +3707,10 @@ export function apply(ctx: PluginClientContext) {
                             className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium text-white backdrop-blur-sm"
                             style={{ backgroundColor: "rgba(15,23,42,0.62)" }}
                           >
-                            {KIND_LABEL[item.kind] ?? item.kind}
+                            {localizeKindLabel(item.kind, t)}
                           </span>
                           <input
-                            aria-label={`选择 ${item.title}`}
+                            aria-label={t("选择 {title}", { title: item.title })}
                             checked={selectedCard}
                             className="absolute right-1.5 top-1.5 h-3.5 w-3.5 cursor-pointer accent-blue-600"
                             onChange={() => toggleSelect(key)}
@@ -3619,7 +3721,7 @@ export function apply(ctx: PluginClientContext) {
                             const favorite = Boolean(favorites[key]);
                             return (
                               <button
-                                aria-label={favorite ? "取消收藏" : "收藏"}
+                                aria-label={favorite ? t("取消收藏") : t("收藏")}
                                 className="absolute bottom-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full shadow-sm"
                                 onClick={(event) => {
                                   event.stopPropagation();
@@ -3629,7 +3731,7 @@ export function apply(ctx: PluginClientContext) {
                                   backgroundColor: "rgba(15,23,42,0.62)",
                                   color: favorite ? "#fb7185" : "#ffffff",
                                 }}
-                                title={favorite ? "取消收藏" : "收藏"}
+                                title={favorite ? t("取消收藏") : t("收藏")}
                                 type="button"
                               >
                                 <svg
@@ -3658,13 +3760,13 @@ export function apply(ctx: PluginClientContext) {
                             {item.title}
                           </div>
                           <div className="text-text-tertiary truncate text-[10px]">
-                            {item.creator || KIND_LABEL[item.kind] || item.kind}
+                            {item.creator || localizeKindLabel(item.kind, t)}
                             {item.width > 0 && item.height > 0
                               ? ` · ${formatDimensions(item.width, item.height)}`
                               : ""}
                           </div>
                           <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
-                            <LicenseBadge compact license={item.license} />
+                            <LicenseBadge compact license={item.license} t={t} />
                             <div className="flex shrink-0 items-center gap-1">
                               <button
                                 className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
@@ -3673,16 +3775,16 @@ export function apply(ctx: PluginClientContext) {
                                   event.stopPropagation();
                                   void insertItemToPlayhead(item);
                                 }}
-                                title="导入并直接插入当前播放头位置"
+                                title={t("导入并直接插入当前播放头位置")}
                                 type="button"
                               >
-                                {insertingKey === key ? "…" : "⬇ 插头"}
+                                {insertingKey === key ? "…" : t("⬇ 插头")}
                               </button>
                               {quickDone && importState?.assetId ? (
                                 <DragToTimelineHandle
                                   assetId={importState.assetId}
                                   compact
-                                  label="拖入"
+                                  label={t("拖入")}
                                 />
                               ) : (
                                 <button
@@ -3698,8 +3800,10 @@ export function apply(ctx: PluginClientContext) {
                                   }}
                                   title={
                                     quickFailed
-                                      ? `导入失败：${importState?.error ?? "未知错误"}，点击重试`
-                                      : "使用默认规格直接导入素材池"
+                                      ? t("导入失败：{msg}，点击重试", {
+                                          msg: localizeHostMessage(importState?.error ?? "", t) || t("未知错误"),
+                                        })
+                                      : t("使用默认规格直接导入素材池")
                                   }
                                   type="button"
                                 >
@@ -3707,8 +3811,8 @@ export function apply(ctx: PluginClientContext) {
                                   {quickBusy
                                     ? "…"
                                     : quickFailed
-                                      ? "重试"
-                                      : "导入"}
+                                      ? t("重试")
+                                      : t("导入")}
                                 </button>
                               )}
                             </div>
@@ -3740,20 +3844,20 @@ export function apply(ctx: PluginClientContext) {
                         size="compact"
                         variant="outline"
                       >
-                        {loadingMore ? "加载中…" : "加载更多"}
+                        {loadingMore ? t("加载中…") : t("加载更多")}
                       </Button>
                     </div>
                     </>
                   ) : searchMeta ? (
                     <div className="text-text-tertiary mt-4 text-center text-[10px]">
-                      已显示全部结果
+                      {t("已显示全部结果")}
                     </div>
                   ) : null}
                 </>
               )}
 
               <div className="text-text-tertiary mt-5 text-center text-[10px] leading-relaxed">
-                素材来自第三方开放资源库；导入前请确认许可与署名要求，来源与许可记录会随项目保存。
+                {t("素材来自第三方开放资源库；导入前请确认许可与署名要求，来源与许可记录会随项目保存。")}
               </div>
             </div>
           </>
@@ -3774,11 +3878,11 @@ export function apply(ctx: PluginClientContext) {
                 <div className="min-w-0">
                   <div className="truncate text-xs font-semibold">{selected.title}</div>
                   <div className="text-text-tertiary truncate text-[10px]">
-                    {selected.provider} · {KIND_LABEL[selected.kind] ?? selected.kind}
+                    {selected.provider} · {localizeKindLabel(selected.kind, t)}
                   </div>
                 </div>
                 <button
-                  aria-label="关闭"
+                  aria-label={t("关闭")}
                   className="text-text-tertiary hover:text-text-primary flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-surface-elevated"
                   onClick={() => setSelected(null)}
                   type="button"
@@ -3839,7 +3943,7 @@ export function apply(ctx: PluginClientContext) {
                         />
                       ) : (
                         <span className="text-[11px] text-white/60">
-                          该素材没有可试听预览
+                          {t("该素材没有可试听预览")}
                         </span>
                       )}
                     </div>
@@ -3860,10 +3964,10 @@ export function apply(ctx: PluginClientContext) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <LicenseBadge license={selected.license} />
+                  <LicenseBadge license={selected.license} t={t} />
                   {selected.creator ? (
                     <span className="text-text-secondary text-[11px]">
-                      作者：
+                      {t("作者：")}
                       {selected.creatorUrl ? (
                         <a
                           className="underline decoration-dotted underline-offset-2"
@@ -3885,7 +3989,7 @@ export function apply(ctx: PluginClientContext) {
                       rel="noreferrer"
                       target="_blank"
                     >
-                      来源页
+                      {t("来源页")}
                       <Icon name="external" size={10} />
                     </a>
                   ) : null}
@@ -3899,14 +4003,14 @@ export function apply(ctx: PluginClientContext) {
 
                 <div className="text-text-tertiary flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
                   {formatDimensions(selected.width, selected.height) ? (
-                    <span>尺寸 {formatDimensions(selected.width, selected.height)}</span>
+                    <span>{t("尺寸 {val}", { val: formatDimensions(selected.width, selected.height) })}</span>
                   ) : null}
                   {selected.durationMs > 0 ? (
-                    <span>时长 {formatDuration(selected.durationMs)}</span>
+                    <span>{t("时长 {val}", { val: formatDuration(selected.durationMs) })}</span>
                   ) : null}
-                  {selected.format ? <span>格式 {selected.format.toUpperCase()}</span> : null}
+                  {selected.format ? <span>{t("格式 {val}", { val: selected.format.toUpperCase() })}</span> : null}
                   {selectedVariant && formatBytes(selectedVariant.fileSizeBytes) ? (
-                    <span>大小约 {formatBytes(selectedVariant.fileSizeBytes)}</span>
+                    <span>{t("大小约 {val}", { val: formatBytes(selectedVariant.fileSizeBytes) })}</span>
                   ) : null}
                 </div>
 
@@ -3925,7 +4029,7 @@ export function apply(ctx: PluginClientContext) {
 
                 {selected.variants.length > 1 ? (
                   <label className="block space-y-1">
-                    <span className="text-text-tertiary text-[10px]">导入规格</span>
+                    <span className="text-text-tertiary text-[10px]">{t("导入规格")}</span>
                     <select
                       className="border-divider bg-surface-overlay text-text-primary h-8 w-full rounded-lg border px-2 text-xs"
                       onChange={(event) => setVariantIndex(Number(event.target.value))}
@@ -3933,7 +4037,7 @@ export function apply(ctx: PluginClientContext) {
                     >
                       {selected.variants.map((variant, index) => (
                         <option key={`${variant.url}-${index}`} value={index}>
-                          {variant.label}
+                          {localizeVariantLabel(variant.label, t)}
                           {formatBytes(variant.fileSizeBytes)
                             ? ` · ${formatBytes(variant.fileSizeBytes)}`
                             : ""}
@@ -3948,17 +4052,17 @@ export function apply(ctx: PluginClientContext) {
                   <div className="border-divider bg-surface-overlay rounded-lg border p-2">
                     <div className="mb-1 flex items-center justify-between gap-2">
                       <span className="text-text-secondary text-[10px] font-medium">
-                        建议署名
+                        {t("建议署名")}
                       </span>
                       <button
                         className="text-text-tertiary hover:text-text-primary inline-flex items-center gap-1 text-[10px]"
                         onClick={() =>
-                          void copyText(selected.license.attributionText, "已复制署名文本")
+                          void copyText(selected.license.attributionText, t("已复制署名文本"))
                         }
                         type="button"
                       >
                         <Icon name="copy" size={10} />
-                        复制
+                        {t("复制")}
                       </button>
                     </div>
                     <div className="text-text-secondary select-text text-[11px] leading-relaxed">
@@ -3972,7 +4076,7 @@ export function apply(ctx: PluginClientContext) {
                         rel="noreferrer"
                         target="_blank"
                       >
-                        查看许可原文 {selected.license.name}
+                        {t("查看许可原文 {name}", { name: selected.license.name })}
                         <Icon name="external" size={10} />
                       </a>
                     ) : null}
@@ -3988,13 +4092,13 @@ export function apply(ctx: PluginClientContext) {
                       color: "rgb(180,83,9)",
                     }}
                   >
-                    {selected.importNote}
+                    {localizeImportNote(selected.provider, selected.importNote, t)}
                   </div>
                 ) : null}
 
                 {importError ? (
                   <div className="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed">
-                    导入失败：{importError}
+                    {t("导入失败：{msg}", { msg: localizeHostMessage(importError, t) })}
                   </div>
                 ) : null}
                 {importedId ? (
@@ -4007,15 +4111,15 @@ export function apply(ctx: PluginClientContext) {
                     }}
                   >
                     {importedReused
-                      ? `已在当前项目素材池中，直接复用（assetId: ${importedId}），未重复下载。`
-                      : `已导入到素材池（assetId: ${importedId}），来源与许可记录已保存。`}
+                      ? t("已在当前项目素材池中，直接复用（assetId: {id}），未重复下载。", { id: importedId })
+                      : t("已导入到素材池（assetId: {id}），来源与许可记录已保存。", { id: importedId })}
                   </div>
                 ) : null}
               </div>
               <div className="border-divider bg-surface-overlay flex items-center justify-between gap-2 border-t px-3 py-2.5">
                 <div className="text-text-tertiary truncate text-[10px]">
                   {selectedVariant
-                    ? `${selectedVariant.label}${formatBytes(selectedVariant.fileSizeBytes) ? ` · ${formatBytes(selectedVariant.fileSizeBytes)}` : ""}`
+                    ? `${localizeVariantLabel(selectedVariant.label, t)}${formatBytes(selectedVariant.fileSizeBytes) ? ` · ${formatBytes(selectedVariant.fileSizeBytes)}` : ""}`
                     : ""}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -4046,11 +4150,11 @@ export function apply(ctx: PluginClientContext) {
                       <path d={ICON_PATHS.heart} />
                     </svg>
                     {favorites[`${selected.provider}:${selected.id}`]
-                      ? "已收藏"
-                      : "收藏"}
+                      ? t("已收藏")
+                      : t("收藏")}
                   </Button>
                   {importedId ? (
-                    <DragToTimelineHandle assetId={importedId} label="拖入时间线" />
+                    <DragToTimelineHandle assetId={importedId} label={t("拖入时间线")} />
                   ) : null}
                   <Button
                     disabled={insertingKey === `${selected.provider}:${selected.id}` || !selectedVariant}
@@ -4058,14 +4162,14 @@ export function apply(ctx: PluginClientContext) {
                     size="compact"
                     variant="secondary"
                   >
-                    {insertingKey === `${selected.provider}:${selected.id}` ? "插入中…" : "⬇ 插到播放头"}
+                    {insertingKey === `${selected.provider}:${selected.id}` ? t("插入中…") : t("⬇ 插到播放头")}
                   </Button>
                   <Button
                     onClick={() => setSelected(null)}
                     size="compact"
                     variant="ghost"
                   >
-                    关闭
+                    {t("关闭")}
                   </Button>
                   <Button
                     disabled={importing || !selectedVariant}

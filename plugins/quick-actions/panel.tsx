@@ -350,9 +350,9 @@ export function QuickActionsWorkspacePanel({
               severity: "error",
               kind: "host-builtin",
               conflictWithId: "delete",
-              conflictWithLabel: "删除",
-              summary: "与 ChatCut 原生「删除」冲突",
-              detail: "退格/删除键是默认剪辑删除键，请配合 ⌥ / ⇧ / ⌘ 组合测试",
+              conflictWithLabel: tr("native.delete"),
+              summary: tr("与 ChatCut 原生「删除」冲突"),
+              detail: tr("退格/删除键是默认剪辑删除键，请配合 ⌥ / ⇧ / ⌘ 组合测试"),
             },
           });
           setRecordingTarget(null);
@@ -371,7 +371,7 @@ export function QuickActionsWorkspacePanel({
       if (!isSupportedShortcutCode(e.code)) {
         setToast({
           ok: false,
-          message: `不支持绑定按键 ${e.code}，请使用字母 / 数字 / F键 / 方向键`,
+          message: tr("conflict.unsupported.detail"),
         });
         return;
       }
@@ -395,7 +395,7 @@ export function QuickActionsWorkspacePanel({
       if (mods.length === 0 && !isFnKey) {
         setToast({
           ok: false,
-          message: "为避免与单键播放/剪辑冲突，请至少配合 ⌥ / ⇧ / ⌘ / ⌃ 一起按下",
+          message: tr("为避免与单键播放/剪辑冲突，请至少配合 ⌥ / ⇧ / ⌘ / ⌃ 一起按下"),
         });
         return;
       }
@@ -431,7 +431,10 @@ export function QuickActionsWorkspacePanel({
     if (!item.applicable) {
       setToast({
         ok: false,
-        message: `请先在下方时间线点选片段（${item.disabledReason ?? "不满足条件"}），再执行「${item.title}」`,
+        message: tr("请先在下方时间线点选片段（{reason}），再执行「{title}」", {
+          reason: tr(item.disabledReason ?? "不满足条件"),
+          title: item.title,
+        }),
       });
       return;
     }
@@ -448,7 +451,10 @@ export function QuickActionsWorkspacePanel({
     if (!applicable) {
       setToast({
         ok: false,
-        message: `请先在下方时间线点选片段（${disabledReason ?? "不满足条件"}），再执行「${title ?? id}」`,
+        message: tr("请先在下方时间线点选片段（{reason}），再执行「{title}」", {
+          reason: tr(disabledReason ?? "不满足条件"),
+          title: title ?? id,
+        }),
       });
       return;
     }
@@ -472,7 +478,7 @@ export function QuickActionsWorkspacePanel({
   async function handleCapturePreset() {
     if (busy) return;
     if (!firstSelectedItemId) {
-      setToast({ ok: false, message: "请先在下方时间线点选一个片段，再吸取它的样式" });
+      setToast({ ok: false, message: tr("请先在下方时间线点选一个片段，再吸取它的样式") });
       return;
     }
     setBusy(true);
@@ -480,9 +486,9 @@ export function QuickActionsWorkspacePanel({
       const created = await onCapturePreset(presetNameInput.trim() || undefined);
       if (created) {
         setPresetNameInput("");
-        setToast({ ok: true, message: `已吸取样式预设「${created.name}」` });
+        setToast({ ok: true, message: tr("已吸取样式预设「{name}」", { name: created.name }) });
       } else {
-        setToast({ ok: false, message: "吸取样式预设失败，请确认选中了有效片段" });
+        setToast({ ok: false, message: tr("吸取样式预设失败，请确认选中了有效片段") });
       }
     } finally {
       setBusy(false);
@@ -493,9 +499,9 @@ export function QuickActionsWorkspacePanel({
     const now = Date.now();
     const fresh: UserMacro = {
       id: makeId("macro"),
-      name: "自定义组合宏",
+      name: tr("自定义组合宏"),
       alias: "",
-      description: "多步动作一次完成，支持 ⌘Z 一次撤销",
+      description: tr("多步动作一次完成，支持 ⌘Z 一次撤销"),
       color: "#0ea5e9",
       steps: [
         { id: makeId("st"), commandId: "fill-frame" },
@@ -515,13 +521,13 @@ export function QuickActionsWorkspacePanel({
     if (!draftMacro) return null;
     const cleaned: UserMacro = {
       ...draftMacro,
-      name: draftMacro.name.trim() || "未命名宏",
+      name: draftMacro.name.trim() || tr("未命名宏"),
       alias: draftMacro.alias.trim(),
       description: draftMacro.description.trim(),
       updatedAt: Date.now(),
     };
     await onSaveMacro(cleaned);
-    setToast({ ok: true, message: `已保存宏「${cleaned.name}」` });
+    setToast({ ok: true, message: tr("已保存宏「{name}」", { name: cleaned.name }) });
     return cleaned;
   }
 
@@ -594,7 +600,7 @@ export function QuickActionsWorkspacePanel({
       },
       fileActions.canSaveAs ? "saveAs" : "download",
     );
-    setToast({ ok: true, message: "已导出配置与宏 JSON 文件" });
+    setToast({ ok: true, message: tr("已导出配置与宏JSON文件") });
   }
 
   async function submitImport() {
@@ -604,7 +610,7 @@ export function QuickActionsWorkspacePanel({
       setBundleModal(null);
       setToast({
         ok: true,
-        message: `已导入 ${res.macrosCount} 个宏、${res.presetsCount} 个样式预设`,
+        message: tr("已导入 {m} 个宏、{p} 个样式预设", { m: res.macrosCount, p: res.presetsCount }),
       });
     } catch (err) {
       setToast({
@@ -735,15 +741,16 @@ export function QuickActionsWorkspacePanel({
 
   const auditRows = useMemo(() => {
     const labelFor = (uid: string) => {
-      if (uid === "launcher") return "主命令台唤起键";
+      if (uid === "launcher") return tr("主命令台唤起键");
       if (uid.startsWith("cmd:")) {
-        return ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId]?.title ?? uid;
+        const def = ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId];
+        return def ? tr(def.title) : uid;
       }
       if (uid.startsWith("macro:")) {
-        return `宏：${state.macros.find((m) => m.id === uid.slice(6))?.name ?? uid}`;
+        return tr("宏：{name}", { name: state.macros.find((m) => m.id === uid.slice(6))?.name ?? uid });
       }
       if (uid.startsWith("preset:")) {
-        return `预设：${state.presets.find((p) => p.id === uid.slice(7))?.name ?? uid}`;
+        return tr("预设：{name}", { name: state.presets.find((p) => p.id === uid.slice(7))?.name ?? uid });
       }
       return uid;
     };
@@ -758,13 +765,13 @@ export function QuickActionsWorkspacePanel({
     if (shortcutReports.launcher || state.config.launcherShortcut) {
       rows.push({
         uid: "launcher",
-        label: "主命令台唤起键",
+        label: tr("主命令台唤起键"),
         spec: state.config.launcherShortcut,
         keyText: keyDisplay,
         report: shortcutReports.launcher ?? {
           severity: "ok",
           kind: "none",
-          summary: "无冲突，已生效",
+          summary: tr("无冲突，已生效"),
           detail: "",
         },
       });
@@ -781,8 +788,8 @@ export function QuickActionsWorkspacePanel({
           kind: shortcutStatuses[uid]?.ok === false ? "host-builtin" : "none",
           summary:
             shortcutStatuses[uid]?.ok === false
-              ? shortcutStatuses[uid]?.error ?? "注册冲突"
-              : "无冲突，已生效",
+              ? shortcutStatuses[uid]?.error ?? tr("注册冲突")
+              : tr("无冲突，已生效"),
           detail: shortcutStatuses[uid]?.error ?? "",
         },
       });
@@ -951,10 +958,10 @@ export function QuickActionsWorkspacePanel({
                     ok: res.errorCount === 0,
                     message:
                       res.errorCount > 0
-                        ? `检测完成：发现 ${res.errorCount} 个冲突、${res.warningCount} 个系统键风险`
+                        ? tr("检测完成：发现 {e} 个冲突、{w} 个系统键风险", { e: res.errorCount, w: res.warningCount })
                         : res.warningCount > 0
-                          ? `检测完成：无硬冲突，但有 ${res.warningCount} 个系统键易被抢占`
-                          : `检测完成：${res.totalBound} 个快捷键全部无冲突`,
+                          ? tr("检测完成：无硬冲突，但有 {w} 个系统键易被抢占", { w: res.warningCount })
+                          : tr("检测完成：{n} 个快捷键全部无冲突", { n: res.totalBound }),
                   });
                 }}
                 type="button"
@@ -1346,13 +1353,13 @@ export function QuickActionsWorkspacePanel({
                       </div>
                       {card.kind === "command" && (
                         <button
-                          aria-label={card.favorite ? "取消收藏" : "收藏到推荐"}
+                          aria-label={card.favorite ? tr("取消收藏") : tr("收藏到推荐")}
                           className={`qa-pal-star ${card.favorite ? "is-fav" : ""}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             void toggleFavorite(card.uid);
                           }}
-                          title={card.favorite ? "从推荐移除" : "加入推荐常用"}
+                          title={card.favorite ? tr("从推荐移除") : tr("加入推荐常用")}
                           type="button"
                         >
                           {card.favorite ? "★" : "☆"}
@@ -1368,7 +1375,7 @@ export function QuickActionsWorkspacePanel({
                           className="qa-recorder is-active"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          按下组合键…（Esc取消 / 退格清除）
+                          {tr("按下组合键…（Esc取消 / 退格清除）")}
                         </span>
                       ) : (
                         <div
@@ -1380,7 +1387,7 @@ export function QuickActionsWorkspacePanel({
                               <button
                                 className="qa-btn is-sm"
                                 onClick={() => setRecordingTarget(card.uid)}
-                                title="点击修改快捷键"
+                                title={tr("点击修改快捷键")}
                                 type="button"
                               >
                                 <span className="qa-kbd" style={{ border: 0, padding: 0, height: "auto", background: "transparent" }}>
@@ -1396,11 +1403,11 @@ export function QuickActionsWorkspacePanel({
                                   title={
                                     shortcutReports[card.uid]?.summary ??
                                     status?.error ??
-                                    "点击查看冲突详情"
+                                    tr("点击查看冲突详情")
                                   }
                                   type="button"
                                 >
-                                  冲突
+                                  {tr("冲突")}
                                 </button>
                               ) : shortcutReports[card.uid]?.severity === "warning" ? (
                                 <button
@@ -1410,7 +1417,7 @@ export function QuickActionsWorkspacePanel({
                                   title={shortcutReports[card.uid]?.summary}
                                   type="button"
                                 >
-                                  易抢占
+                                  {tr("易抢占")}
                                 </button>
                               ) : null}
                             </>
@@ -1418,10 +1425,10 @@ export function QuickActionsWorkspacePanel({
                             <button
                               className="qa-btn is-sm"
                               onClick={() => setRecordingTarget(card.uid)}
-                              title="为该动作录制全局快捷键"
+                              title={tr("为该动作录制全局快捷键")}
                               type="button"
                             >
-                              + 绑键
+                              {tr("+ 绑键")}
                             </button>
                           )}
                         </div>
@@ -1429,7 +1436,7 @@ export function QuickActionsWorkspacePanel({
 
                       <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                         {!card.applicable && card.disabledReason && (
-                          <span className="qa-pal-badge is-warn">{card.disabledReason}</span>
+                          <span className="qa-pal-badge is-warn">{tr(card.disabledReason)}</span>
                         )}
                         <button
                           className={`qa-btn is-sm ${card.applicable ? "is-primary" : ""}`}
@@ -1440,7 +1447,7 @@ export function QuickActionsWorkspacePanel({
                           }}
                           type="button"
                         >
-                          运行
+                          {tr("运行")}
                         </button>
                       </div>
                     </div>
@@ -1453,7 +1460,7 @@ export function QuickActionsWorkspacePanel({
           {/* Compact Quick Clip Color & Playhead Marker Strip */}
           <div className="qa-section">
             <div className="qa-section-head">
-              <span className="qa-section-title">一键色标 & 播放头打标</span>
+              <span className="qa-section-title">{tr("一键色标 & 播放头打标")}</span>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button
                   className="qa-btn is-sm"
@@ -1466,7 +1473,7 @@ export function QuickActionsWorkspacePanel({
                   }
                   type="button"
                 >
-                  + 播放头黄标
+                  {tr("+ 播放头黄标")}
                 </button>
                 <button
                   className="qa-btn is-sm"
@@ -1479,7 +1486,7 @@ export function QuickActionsWorkspacePanel({
                   }
                   type="button"
                 >
-                  + 播放头红标
+                  {tr("+ 播放头红标")}
                 </button>
               </div>
             </div>
@@ -1493,8 +1500,8 @@ export function QuickActionsWorkspacePanel({
                     void runCmd(
                       "set-clip-color",
                       { clipColor: c },
-                      `设为${CLIP_COLOR_META[c].label}色标`,
-                      "需选中片段",
+                      tr("设为{color}色标", { color: tr(`color.${c}`) }),
+                      tr("需选中片段"),
                       selectionCtx.totalSelected > 0,
                     )
                   }
@@ -1508,7 +1515,7 @@ export function QuickActionsWorkspacePanel({
                       backgroundColor: CLIP_COLOR_META[c].hex,
                     }}
                   />
-                  {CLIP_COLOR_META[c].label}
+                  {tr(`color.${c}`)}
                 </button>
               ))}
               <button
@@ -1518,14 +1525,14 @@ export function QuickActionsWorkspacePanel({
                   void runCmd(
                     "set-clip-color",
                     { clipColor: "clear" },
-                    "清除色标",
-                    "需选中片段",
+                    tr("清除色标"),
+                    tr("需选中片段"),
                     selectionCtx.totalSelected > 0,
                   )
                 }
                 type="button"
               >
-                清除色标
+                {tr("清除色标")}
               </button>
             </div>
           </div>
@@ -1729,14 +1736,14 @@ export function QuickActionsWorkspacePanel({
                         }}
                         type="button"
                       >
-                        ▶ 测试运行
+                        {tr("▶ 测试运行")}
                       </button>
                       <button
                         className="qa-btn is-sm is-primary"
                         onClick={() => void saveDraftMacro()}
                         type="button"
                       >
-                        保存宏
+                        {tr("保存宏")}
                       </button>
                       <button
                         className="qa-btn is-sm is-danger"
@@ -1748,12 +1755,12 @@ export function QuickActionsWorkspacePanel({
                           }
                           setConfirmKey(null);
                           void onDeleteMacro(draftMacro.id).then(() =>
-                            setToast({ ok: true, message: "已删除宏" }),
+                            setToast({ ok: true, message: tr("已删除宏") }),
                           );
                         }}
                         type="button"
                       >
-                        {confirmKey === `macro:${draftMacro.id}` ? "确认?" : tr("删除")}
+                        {confirmKey === `macro:${draftMacro.id}` ? tr("确认?") : tr("删除")}
                       </button>
                     </div>
                   </div>
@@ -1761,7 +1768,7 @@ export function QuickActionsWorkspacePanel({
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 8 }}>
                     <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                       <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                        宏名称
+                        {tr("宏名称")}
                       </span>
                       <input
                         className="qa-input"
@@ -1773,14 +1780,14 @@ export function QuickActionsWorkspacePanel({
                     </label>
                     <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                       <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                        快速别名
+                        {tr("快速别名")}
                       </span>
                       <input
                         className="qa-input"
                         onChange={(e) =>
                           setDraftMacro({ ...draftMacro, alias: e.target.value })
                         }
-                        placeholder="如 pip"
+                        placeholder={tr("如 pip")}
                         value={draftMacro.alias}
                       />
                     </label>
@@ -1788,7 +1795,7 @@ export function QuickActionsWorkspacePanel({
 
                   <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                     <span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                      说明
+                      {tr("说明")}
                     </span>
                     <input
                       className="qa-input"
@@ -1831,7 +1838,7 @@ export function QuickActionsWorkspacePanel({
                           }
                           type="checkbox"
                         />
-                        推荐到常用
+                        {tr("推荐到常用")}
                       </label>
                       <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
                         <input
@@ -1844,17 +1851,17 @@ export function QuickActionsWorkspacePanel({
                           }
                           type="checkbox"
                         />
-                        显示在右键菜单
+                        {tr("显示在右键菜单")}
                       </label>
                     </div>
                   </div>
 
                   <div className="qa-section-head" style={{ marginTop: 4 }}>
                     <span className="qa-section-title">
-                      执行步骤 ({draftMacro.steps.length})
+                      {tr("执行步骤 ({n})", { n: draftMacro.steps.length })}
                     </span>
                     <button className="qa-btn is-sm" onClick={addStep} type="button">
-                      + 添加步骤
+                      {tr("+ 添加步骤")}
                     </button>
                   </div>
 
@@ -2043,17 +2050,17 @@ export function QuickActionsWorkspacePanel({
           {/* Timeline Toolbar Pins & Backup */}
           <div className="qa-section">
             <div className="qa-section-head">
-              <span className="qa-section-title">时间线工具栏固定按钮（最多 2 个） & 配置备份</span>
+              <span className="qa-section-title">{tr("时间线工具栏固定按钮（最多 2 个） & 配置备份")}</span>
               <div style={{ display: "flex", gap: 6 }}>
                 <button className="qa-btn is-sm" onClick={() => void openExportModal()} type="button">
-                  导出配置
+                  {tr("导出配置")}
                 </button>
                 <button
                   className="qa-btn is-sm"
                   onClick={() => setBundleModal({ mode: "import", text: "" })}
                   type="button"
                 >
-                  导入配置
+                  {tr("导入配置")}
                 </button>
               </div>
             </div>
@@ -2068,25 +2075,25 @@ export function QuickActionsWorkspacePanel({
                     onChange={(e) => void updateToolbarPin(slotIdx, e.target.value)}
                     value={current}
                   >
-                    <option value="">槽位 #{slotIdx + 1}：空（不显示）</option>
-                    <optgroup label="多步组合宏">
+                    <option value="">{tr("槽位 #{n}：空（不显示）", { n: slotIdx + 1 })}</option>
+                    <optgroup label={tr("多步组合宏")}>
                       {state.macros.map((m) => (
                         <option key={m.id} value={`macro::${m.id}`}>
-                          宏：{m.name}
+                          {tr("宏：{name}", { name: tr(`macro.${m.id}.name`) === `macro.${m.id}.name` ? m.name : tr(`macro.${m.id}.name`) })}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="样式预设">
+                    <optgroup label={tr("样式预设")}>
                       {state.presets.map((p) => (
                         <option key={p.id} value={`preset::${p.id}`}>
-                          预设：{p.name}
+                          {tr("预设：{name}", { name: p.name })}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="单个动作">
+                    <optgroup label={tr("单个动作")}>
                       {ATOMIC_COMMANDS.map((c) => (
                         <option key={c.id} value={`command::${c.id}`}>
-                          {c.title}
+                          {tr(c.title)}
                         </option>
                       ))}
                     </optgroup>
@@ -2114,15 +2121,15 @@ export function QuickActionsWorkspacePanel({
             <div className="qa-section-head">
               <strong style={{ fontSize: 13 }}>
                 {bundleModal.mode === "export"
-                  ? "导出全部宏、样式预设与快捷键配置"
-                  : "导入宏、样式预设与快捷键配置"}
+                  ? tr("导出全部宏、样式预设与快捷键配置")
+                  : tr("导入宏、样式预设与快捷键配置")}
               </strong>
               <button
                 className="qa-btn is-sm"
                 onClick={() => setBundleModal(null)}
                 type="button"
               >
-                关闭
+                {tr("关闭")}
               </button>
             </div>
             <textarea
@@ -2132,7 +2139,7 @@ export function QuickActionsWorkspacePanel({
               }
               placeholder={
                 bundleModal.mode === "import"
-                  ? "在此粘贴之前导出的 JSON 内容…"
+                  ? tr("在此粘贴之前导出的 JSON 内容…")
                   : ""
               }
               readOnly={bundleModal.mode === "export"}
@@ -2147,7 +2154,7 @@ export function QuickActionsWorkspacePanel({
                       onClick={() => void downloadBundleFile()}
                       type="button"
                     >
-                      保存为 JSON 文件
+                      {tr("保存为 JSON 文件")}
                     </button>
                   )}
                   <button
@@ -2159,7 +2166,7 @@ export function QuickActionsWorkspacePanel({
                             throw new Error("clipboard unavailable");
                           }
                           await navigator.clipboard.writeText(bundleModal.text);
-                          setToast({ ok: true, message: "已复制配置 JSON 到剪贴板" });
+                          setToast({ ok: true, message: tr("已复制配置 JSON 到剪贴板") });
                         } catch (err) {
                           setToast({
                             ok: false,

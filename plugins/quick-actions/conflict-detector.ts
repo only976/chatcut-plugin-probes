@@ -87,9 +87,33 @@ export function normalizeSpecSignature(spec: ShortcutSpec, isMac: boolean): stri
   return `${mods.join("+")}+${spec.code}`;
 }
 
+export type ConflictTranslator = (
+  key: string,
+  params?: Record<string, string | number>,
+) => string;
+
 export function parseRegistrationConflictError(
   error: unknown,
+  t?: ConflictTranslator,
 ): Omit<ShortcutConflictReport, "severity" | "suggestedSpec"> {
+  const tr = t ?? ((key: string, params?: Record<string, string | number>) => {
+    const fallbacks: Record<string, string> = {
+      "conflict.otherPlugin.summary": "与其他插件快捷键冲突",
+      "conflict.otherPlugin.detail": "冲突插件命令：{id}",
+      "conflict.builtin.summary": "与 ChatCut 原生「{label}」冲突",
+      "conflict.builtin.detail": "ChatCut 当前快捷键方案已将该键分配给「{label}」({id})",
+      "conflict.reserved.summary": "系统保留快捷键，禁止绑定",
+      "conflict.reserved.detail": "该组合键属于操作系统或应用级保留热键",
+      "conflict.unsupported.summary": "不支持该快捷键组合",
+      "conflict.unsupported.detail": "请选择字母、数字、F 键或方向键组合",
+      "conflict.generic.summary": "快捷键注册冲突",
+      "conflict.generic.detail": "无法向宿主注册该快捷键",
+    };
+    const tmpl = fallbacks[key] ?? key;
+    return params
+      ? tmpl.replace(/\{(\w+)\}/g, (_, k: string) => String(params[k] ?? ""))
+      : tmpl;
+  });
   const msg = error instanceof Error ? error.message : String(error ?? "");
   const conflictMatch = msg.match(
     /Conflicting shortcut defaults:\s*\S+\s+and\s+([^\s(]+)/i,
@@ -101,62 +125,89 @@ export function parseRegistrationConflictError(
         kind: "other-plugin",
         conflictWithId: otherId,
         conflictWithLabel: otherId,
-        summary: "与其他插件快捷键冲突",
-        detail: `冲突插件命令：${otherId}`,
+        summary: tr("conflict.otherPlugin.summary"),
+        detail: tr("conflict.otherPlugin.detail", { id: otherId }),
       };
     }
-    const label = BUILTIN_ACTION_LABELS[otherId] ?? otherId;
+    const nativeKey = `native.${otherId}`;
+    const translated = t ? t(nativeKey) : nativeKey;
+    const label =
+      translated !== nativeKey
+        ? translated
+        : (BUILTIN_ACTION_LABELS[otherId] ?? otherId);
     return {
       kind: "host-builtin",
       conflictWithId: otherId,
       conflictWithLabel: label,
-      summary: `与 ChatCut 原生「${label}」冲突`,
-      detail: `ChatCut 当前快捷键方案已将该键分配给「${label}」(${otherId})`,
+      summary: tr("conflict.builtin.summary", { label }),
+      detail: tr("conflict.builtin.detail", { label, id: otherId }),
     };
   }
   if (/Reserved shortcut default/i.test(msg)) {
     return {
       kind: "os-reserved",
-      summary: "系统保留快捷键，禁止绑定",
-      detail: "该组合键属于操作系统或应用级保留热键",
+      summary: tr("conflict.reserved.summary"),
+      detail: tr("conflict.reserved.detail"),
     };
   }
   if (/Unsupported|Invalid/i.test(msg)) {
     return {
       kind: "unsupported",
-      summary: "不支持该快捷键组合",
-      detail: msg || "请选择字母、数字、F 键或方向键组合",
+      summary: tr("conflict.unsupported.summary"),
+      detail: msg || tr("conflict.unsupported.detail"),
     };
   }
   return {
     kind: "host-builtin",
-    summary: "快捷键注册冲突",
-    detail: msg || "无法向宿主注册该快捷键",
+    summary: tr("conflict.generic.summary"),
+    detail: msg || tr("conflict.generic.detail"),
   };
 }
 
 export function detectOsHotkeyRisk(
   spec: ShortcutSpec,
   isMac: boolean,
+  t?: ConflictTranslator,
 ): { summary: string; detail: string } | null {
+  const tr = t ?? ((key: string) => {
+    const fallbacks: Record<string, string> = {
+      "risk.macSpotlight.summary": "易被 macOS 聚焦搜索 / 输入法拦截",
+      "risk.macSpotlight.detail": "⌘Space 通常由系统 Spotlight 或输入法占用，按键可能不会传给 ChatCut",
+      "risk.macIme.summary": "易被 macOS 输入法切换拦截",
+      "risk.macIme.detail": "⌃Space 常用于切换中英文输入法，建议改用 ⌘⇧P 或 ⌥⇧+数字",
+      "risk.macAltSpace.summary": "易被 Raycast / Alfred / 输入法拦截",
+      "risk.macAltSpace.detail": "⌥Space 常被桌面启动器或输入法抢占，按下可能无响应",
+      "risk.macWindow.summary": "属于 macOS 系统窗口热键",
+      "risk.macWindow.detail": "该按键会被 macOS 优先用于退出/隐藏/关闭/最小化窗口或切换应用",
+      "risk.macScreenshot.summary": "与 macOS 系统截屏快捷键冲突",
+      "risk.macScreenshot.detail": "系统会在应用收到按键前直接触发截屏，建议改用 ⌥⇧+数字",
+      "risk.winAltSpace.summary": "易被系统窗口菜单拦截",
+      "risk.winAltSpace.detail": "Alt+Space 通常打开窗口系统菜单，可能无法稳定传给 ChatCut",
+      "risk.winAltF4.summary": "属于系统关闭窗口快捷键",
+      "risk.winAltF4.detail": "Alt+F4 会直接关闭当前窗口，请勿用作插件快捷键",
+      "risk.winClose.summary": "属于系统/应用关闭热键",
+      "risk.winClose.detail": "该按键可能被桌面环境或应用优先捕获",
+    };
+    return fallbacks[key] ?? key;
+  });
   const sig = normalizeSpecSignature(spec, isMac);
   if (isMac) {
     if (sig === "meta+Space") {
       return {
-        summary: "易被 macOS 聚焦搜索 / 输入法拦截",
-        detail: "⌘Space 通常由系统 Spotlight 或输入法占用，按键可能不会传给 ChatCut",
+        summary: tr("risk.macSpotlight.summary"),
+        detail: tr("risk.macSpotlight.detail"),
       };
     }
     if (sig === "control+Space") {
       return {
-        summary: "易被 macOS 输入法切换拦截",
-        detail: "⌃Space 常用于切换中英文输入法，建议改用 ⌘⇧P 或 ⌥⇧+数字",
+        summary: tr("risk.macIme.summary"),
+        detail: tr("risk.macIme.detail"),
       };
     }
     if (sig === "alt+Space") {
       return {
-        summary: "易被 Raycast / Alfred / 输入法拦截",
-        detail: "⌥Space 常被桌面启动器或输入法抢占，按下可能无响应",
+        summary: tr("risk.macAltSpace.summary"),
+        detail: tr("risk.macAltSpace.detail"),
       };
     }
     if (
@@ -167,8 +218,8 @@ export function detectOsHotkeyRisk(
       sig === "meta+Tab"
     ) {
       return {
-        summary: "属于 macOS 系统窗口热键",
-        detail: "该按键会被 macOS 优先用于退出/隐藏/关闭/最小化窗口或切换应用",
+        summary: tr("risk.macWindow.summary"),
+        detail: tr("risk.macWindow.detail"),
       };
     }
     if (
@@ -177,8 +228,8 @@ export function detectOsHotkeyRisk(
       sig === "meta+shift+Digit5"
     ) {
       return {
-        summary: "与 macOS 系统截屏快捷键冲突",
-        detail: "系统会在应用收到按键前直接触发截屏，建议改用 ⌥⇧+数字",
+        summary: tr("risk.macScreenshot.summary"),
+        detail: tr("risk.macScreenshot.detail"),
       };
     }
     return null;
@@ -186,20 +237,20 @@ export function detectOsHotkeyRisk(
 
   if (sig === "alt+Space") {
     return {
-      summary: "易被系统窗口菜单拦截",
-      detail: "Alt+Space 通常打开窗口系统菜单，可能无法稳定传给 ChatCut",
+      summary: tr("risk.winAltSpace.summary"),
+      detail: tr("risk.winAltSpace.detail"),
     };
   }
   if (sig === "alt+F4") {
     return {
-      summary: "属于系统关闭窗口快捷键",
-      detail: "Alt+F4 会直接关闭当前窗口，请勿用作插件快捷键",
+      summary: tr("risk.winAltF4.summary"),
+      detail: tr("risk.winAltF4.detail"),
     };
   }
   if (sig === "control+KeyW" || sig === "control+KeyQ") {
     return {
-      summary: "属于系统/应用关闭热键",
-      detail: "该按键可能被桌面环境或应用优先捕获",
+      summary: tr("risk.winClose.summary"),
+      detail: tr("risk.winClose.detail"),
     };
   }
   return null;

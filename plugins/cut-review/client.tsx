@@ -588,7 +588,7 @@ export function apply(ctx: PluginClientContext) {
       if (busy || counts.resolved === 0) return;
       if (
         !window.confirm(
-          `确认清理当前时间线上的 ${counts.resolved} 条已处理审阅批注？（待处理批注与其他标记不受影响）`,
+          t("确认清理当前时间线上的 {n} 条已处理审阅批注？（待处理批注与其他标记不受影响）", { n: counts.resolved }),
         )
       ) {
         return;
@@ -599,7 +599,7 @@ export function apply(ctx: PluginClientContext) {
       try {
         const res = await remote.cutReview.clearResolved({ timelineId });
         if (!res.ok) setError(res.error.message);
-        else setStatus(`已清理 ${res.value.deleted} 条已处理批注`);
+        else setStatus(t("已清理 {n} 条已处理批注", { n: res.value.deleted }));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -886,7 +886,7 @@ export function apply(ctx: PluginClientContext) {
         if (!res.ok) setError(res.error.message);
         else {
           setEditingId(null);
-          setStatus("批注已保存");
+          setStatus(t("批注已保存"));
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -917,7 +917,7 @@ export function apply(ctx: PluginClientContext) {
         }
         setImportOpen(false);
         setImportText("");
-        setStatus(`已批量导入 ${res.value.added} 条审片意见`);
+        setStatus(t("已批量导入 {n} 条审片意见", { n: res.value.added }));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -938,15 +938,15 @@ export function apply(ctx: PluginClientContext) {
         durationFrames: item.durationFrames,
         anchorLabel:
           item.anchor === "item"
-            ? `跟随片段(${item.itemLabel || "片段"})`
-            : "时间点",
+            ? t("跟随片段({label})", { label: item.itemLabel || t("片段") })
+            : t("时间点"),
         category: item.category,
         shapeLabel: item.arrow
-          ? `箭头(${Math.round(item.arrow.x1 * 100)}%,${Math.round(item.arrow.y1 * 100)}%→${Math.round(item.arrow.x2 * 100)}%,${Math.round(item.arrow.y2 * 100)}%)`
+          ? t("箭头({x1}%,{y1}%→{x2}%,{y2}%)", { x1: Math.round(item.arrow.x1 * 100), y1: Math.round(item.arrow.y1 * 100), x2: Math.round(item.arrow.x2 * 100), y2: Math.round(item.arrow.y2 * 100) })
           : item.box
-            ? `矩形框(${Math.round(item.box.x * 100)}%,${Math.round(item.box.y * 100)}%)`
+            ? t("矩形框({x}%,{y}%)", { x: Math.round(item.box.x * 100), y: Math.round(item.box.y * 100) })
             : item.pin
-              ? `点(${Math.round(item.pin.x * 100)}%,${Math.round(item.pin.y * 100)}%)`
+              ? t("点({x}%,{y}%)", { x: Math.round(item.pin.x * 100), y: Math.round(item.pin.y * 100) })
               : "",
         text: item.text,
       }));
@@ -954,19 +954,19 @@ export function apply(ctx: PluginClientContext) {
 
     async function copyExport(format: "md" | "csv") {
       const meta = {
-        title: `成片审阅清单 · ${timeline?.name || "未命名时间线"}`,
+        title: t("成片审阅清单 · {name}", { name: timeline?.name || t("未命名时间线") }),
         subtitle: `${fps}fps`,
       };
       const content =
         format === "md"
-          ? formatReviewMarkdown(buildExportRows(), meta)
-          : formatReviewCsv(buildExportRows(), meta);
+          ? formatReviewMarkdown(buildExportRows(), meta, t)
+          : formatReviewCsv(buildExportRows(), meta, t);
       try {
         await navigator.clipboard.writeText(content);
-        setStatus(format === "md" ? "已复制 Markdown 审片单" : "已复制 CSV 表格内容");
+        setStatus(format === "md" ? t("已复制 Markdown 审片单") : t("已复制 CSV 表格内容"));
         setExportOpen(false);
       } catch {
-        setError("剪贴板复制失败");
+        setError(t("剪贴板复制失败"));
       }
     }
 
@@ -976,13 +976,13 @@ export function apply(ctx: PluginClientContext) {
         return;
       }
       const meta = {
-        title: `成片审阅清单 · ${timeline?.name || "未命名时间线"}`,
+        title: t("成片审阅清单 · {name}", { name: timeline?.name || t("未命名时间线") }),
         subtitle: `${fps}fps`,
       };
       const content =
         format === "md"
-          ? formatReviewMarkdown(buildExportRows(), meta)
-          : formatReviewCsv(buildExportRows(), meta);
+          ? formatReviewMarkdown(buildExportRows(), meta, t)
+          : formatReviewCsv(buildExportRows(), meta, t);
       const ext = format === "md" ? "md" : "csv";
       const res = await fileActions.save(
         {
@@ -999,7 +999,7 @@ export function apply(ctx: PluginClientContext) {
         "saveAs",
       );
       if (res.status === "saved") {
-        setStatus(`已导出 ${ext.toUpperCase()} 文件`);
+        setStatus(t("已导出 {ext} 文件", { ext: ext.toUpperCase() }));
         setExportOpen(false);
       }
     }
@@ -1019,7 +1019,7 @@ export function apply(ctx: PluginClientContext) {
         else {
           if (!item.resolved && autoAdvanceResolved) {
             const jumped = jumpNextOpen(item.markerId);
-            setStatus(jumped ? "已处理并跳转到下一条待处理" : "已处理全部待处理批注");
+            setStatus(jumped ? t("已处理并跳转到下一条待处理") : t("已处理全部待处理批注"));
           } else {
             setStatus(t("状态已更新"));
           }
@@ -1123,13 +1123,13 @@ export function apply(ctx: PluginClientContext) {
         if (!result.ok) throw result.error;
         setAiOpen(false);
         setStatus(
-          `已把 ${openItems.length} 条待处理批注发送给 AI，它修改后会回写「已处理」状态。`,
+          t("已把 {n} 条待处理批注发送给 AI，它修改后会回写「已处理」状态。", { n: openItems.length }),
         );
       } catch (err) {
         if (ctrl.signal.aborted) {
           const reason = ctrl.signal.reason;
           if (reason instanceof Error && reason.message === "timeout") {
-            setError("发送超时：当前聊天窗口未连接到插件会话（可点右侧「复制指令」手动粘贴给 AI）");
+            setError(t("发送超时：当前聊天窗口未连接到插件会话（可点右侧「复制指令」手动粘贴给 AI）"));
           } else if (!(reason instanceof Error && reason.message === "unmount")) {
             setStatus(t("已取消发送"));
           }
@@ -1151,7 +1151,7 @@ export function apply(ctx: PluginClientContext) {
       try {
         await navigator.clipboard.writeText(buildCutReviewPrompt(openItems));
         setError(null);
-        setStatus(`已复制 ${openItems.length} 条待处理批注指令，可直接粘贴到左侧 AI 对话框`);
+        setStatus(t("已复制 {n} 条待处理批注指令，可直接粘贴到左侧 AI 对话框", { n: openItems.length }));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -1190,7 +1190,7 @@ export function apply(ctx: PluginClientContext) {
               title={
                 counts.open === 0
                   ? t("没有待处理标注")
-                  : "把当前时间线的待处理批注发送给 AI 修改"
+                  : t("把当前时间线的待处理批注发送给 AI 修改")
               }
               type="button"
             >
@@ -1212,7 +1212,7 @@ export function apply(ctx: PluginClientContext) {
             className="cr-btn"
             disabled={counts.open === 0}
             onClick={() => jumpNextOpen()}
-            title="按时间顺序跳转到下一条待处理批注"
+            title={t("按时间顺序跳转到下一条待处理批注")}
             type="button"
           >
             {t("下一条待处理")}
@@ -1223,7 +1223,7 @@ export function apply(ctx: PluginClientContext) {
               setImportOpen((p) => !p);
               setExportOpen(false);
             }}
-            title="粘贴时间码批注一键导入"
+            title={t("粘贴时间码批注一键导入")}
             type="button"
           >
             {t("导入意见")}
@@ -1235,7 +1235,7 @@ export function apply(ctx: PluginClientContext) {
               setExportOpen((p) => !p);
               setImportOpen(false);
             }}
-            title="导出 Markdown / CSV 审片清单"
+            title={t("导出 Markdown / CSV 审片清单")}
             type="button"
           >
             {t("导出审片单")}
@@ -1248,7 +1248,7 @@ export function apply(ctx: PluginClientContext) {
       aiOpen && counts.open > 0 ? (
         <div className="cr-aibar">
           <span className="cr-aibar-text">
-            AI 将按 {counts.open} 条待处理批注修改当前时间线，并把对应批注回写为已处理
+            {t("AI 将按 {n} 条待处理批注修改当前时间线，并把对应批注回写为已处理", { n: counts.open })}
           </span>
           <select
             aria-label={t("目标对话")}
@@ -1262,7 +1262,7 @@ export function apply(ctx: PluginClientContext) {
           >
             {sessionsSnap.chats.map((chat, index) => (
               <option key={chat.chatId} value={chat.chatId}>
-                {chat.label?.trim() || `项目对话 #${index + 1}`}
+                {chat.label?.trim() || t("项目对话 #{n}", { n: index + 1 })}
               </option>
             ))}
             <option value="__new__">{t("新建对话")}</option>
@@ -1473,18 +1473,18 @@ export function apply(ctx: PluginClientContext) {
           <button
             className={`cr-btn ${rangeInFrame !== null ? "is-active" : ""}`}
             onClick={() => setRangeInFrame(playFrame)}
-            title="把当前播放头设为区间入点"
+            title={t("把当前播放头设为区间入点")}
             type="button"
           >
-            {rangeInFrame !== null ? `入 ${formatTimelineTimecode(rangeInFrame, fps)}` : "设入点"}
+            {rangeInFrame !== null ? t("入 {tc}", { tc: formatTimelineTimecode(rangeInFrame, fps) }) : t("设入点")}
           </button>
           <button
             className={`cr-btn ${rangeOutFrame !== null ? "is-active" : ""}`}
             onClick={() => setRangeOutFrame(playFrame)}
-            title="把当前播放头设为区间出点"
+            title={t("把当前播放头设为区间出点")}
             type="button"
           >
-            {rangeOutFrame !== null ? `出 ${formatTimelineTimecode(rangeOutFrame, fps)}` : "设出点"}
+            {rangeOutFrame !== null ? t("出 {tc}", { tc: formatTimelineTimecode(rangeOutFrame, fps) }) : t("设出点")}
           </button>
           {(rangeInFrame !== null || rangeOutFrame !== null) ? (
             <button
@@ -1521,7 +1521,7 @@ export function apply(ctx: PluginClientContext) {
                 : cut.arrowMode
                   ? t("箭头提示")
                   : effectiveRange && effectiveRange.durationFrames > 0
-                    ? `区间 ${formatTimelineTimecode(effectiveRange.startFrame, fps)} - ${formatTimelineTimecode(effectiveRange.startFrame + effectiveRange.durationFrames, fps)} (${effectiveRange.durationFrames}帧)`
+                    ? t("区间 {start} - {end} ({n}帧)", { start: formatTimelineTimecode(effectiveRange.startFrame, fps), end: formatTimelineTimecode(effectiveRange.startFrame + effectiveRange.durationFrames, fps), n: effectiveRange.durationFrames })
                     : cut.pendingArrow
                       ? t("已画箭头区域")
                       : cut.pendingPin
@@ -1720,7 +1720,7 @@ export function apply(ctx: PluginClientContext) {
                 <div className="cr-note-meta">
                   {formatTimelineTimecode(item.frame, fps)}
                   {item.durationFrames > 0
-                    ? ` – ${formatTimelineTimecode(item.frame + item.durationFrames, fps)} (${item.durationFrames}帧)`
+                    ? t(" – {end} ({n}帧)", { end: formatTimelineTimecode(item.frame + item.durationFrames, fps), n: item.durationFrames })
                     : ` · ${t("第几帧")} ${item.frame} ${t("帧")}`}
                   {item.hidden ? ` · ${t("当前裁剪后不可见")}` : ""}
                 </div>
@@ -1800,19 +1800,19 @@ export function apply(ctx: PluginClientContext) {
         {importOpen ? (
           <div className="cr-aibar" style={{ flexDirection: "column", alignItems: "stretch" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-              <strong style={{ fontSize: 11 }}>粘贴时间码批注（支持 MM:SS / HH:MM:SS / 区间如 00:12-00:18 [分类] 内容）</strong>
-              <button className="cr-btn is-ghost" onClick={() => setImportOpen(false)} type="button">关闭</button>
+              <strong style={{ fontSize: 11 }}>{t("粘贴时间码批注（支持 MM:SS / HH:MM:SS / 区间如 00:12-00:18 [分类] 内容）")}</strong>
+              <button className="cr-btn is-ghost" onClick={() => setImportOpen(false)} type="button">{t("关闭")}</button>
             </div>
             <textarea
               className="cr-input"
               onChange={(e) => setImportText(e.target.value)}
-              placeholder={"示例：\n00:12 [画面] 右上角 Logo 稍微偏暗\n00:25-00:31 [字幕] 这一段字幕节奏偏快"}
+              placeholder={t("示例：\n00:12 [画面] 右上角 Logo 稍微偏暗\n00:25-00:31 [字幕] 这一段字幕节奏偏快")}
               rows={3}
               value={importText}
             />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
-                已识别 {parseTimecodeBatchImport(importText, fps).length} 条有效意见
+                {t("已识别 {n} 条有效意见", { n: parseTimecodeBatchImport(importText, fps).length })}
               </span>
               <button
                 className="cr-btn is-primary"
@@ -1827,7 +1827,7 @@ export function apply(ctx: PluginClientContext) {
         ) : null}
         {exportOpen ? (
           <div className="cr-aibar">
-            <span className="cr-aibar-text">导出当前时间线 {items.length} 条审片单：</span>
+            <span className="cr-aibar-text">{t("导出当前时间线 {n} 条审片单：", { n: items.length })}</span>
             <button className="cr-btn" onClick={() => void copyExport("md")} type="button">{t("复制Markdown")}</button>
             <button className="cr-btn" onClick={() => void copyExport("csv")} type="button">{t("复制CSV")}</button>
             {fileActions ? (
