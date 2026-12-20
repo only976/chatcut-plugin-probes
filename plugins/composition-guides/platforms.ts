@@ -113,7 +113,195 @@ export type PlatformProfile = {
   safeZone: NormRect;
   zones: OcclusionZone[];
   uiElements: UiMockElement[];
+  fitMode?: "contain" | "cover";
 };
+
+export type DeviceCutout =
+  | "none"
+  | "dynamic-island"
+  | "punch-hole"
+  | "fold-crease"
+  | "browser-bar";
+
+export type DeviceProfile = {
+  id: string;
+  name: string;
+  shortName: string;
+  resolutionLabel: string;
+  portraitRatio: number | null;
+  landscapeRatio: number | null;
+  portraitRatioLabel: string;
+  landscapeRatioLabel: string;
+  portraitFit: "contain" | "cover";
+  cutout: DeviceCutout;
+  hasHomeBar: boolean;
+  hasAndroidNav: boolean;
+  borderRadius: number;
+  bezelPx: number;
+  /** Minimum top safe inset (or additive bump when topInsetMode === "add"). */
+  topInset: number;
+  topInsetMode?: "min" | "add";
+  /** Extra bottom safe-zone reduction for hardware home bar / small screen. */
+  bottomExtra: number;
+  /** Extra right safe-zone reduction for narrow/small screens. */
+  rightExtra: number;
+  /** Relative UI icon scale vs standard 1080px reference. */
+  uiScale: number;
+};
+
+export const DEFAULT_DEVICE_ID = "standard";
+
+export const DEVICE_PROFILES: DeviceProfile[] = [
+  {
+    id: "standard",
+    name: "平台标准基准",
+    shortName: "标准",
+    resolutionLabel: "1080×1920",
+    portraitRatio: null,
+    landscapeRatio: null,
+    portraitRatioLabel: "",
+    landscapeRatioLabel: "",
+    portraitFit: "contain",
+    cutout: "none",
+    hasHomeBar: false,
+    hasAndroidNav: false,
+    borderRadius: 12,
+    bezelPx: 1,
+    topInset: 0,
+    bottomExtra: 0,
+    rightExtra: 0,
+    uiScale: 1,
+  },
+  {
+    id: "iphone-16-pro",
+    name: "iPhone 16 Pro / 15 Pro",
+    shortName: "iPhone 16 Pro",
+    resolutionLabel: "1179×2556",
+    portraitRatio: 9 / 19.5,
+    landscapeRatio: 19.5 / 9,
+    portraitRatioLabel: "19.5:9",
+    landscapeRatioLabel: "19.5:9",
+    portraitFit: "cover",
+    cutout: "dynamic-island",
+    hasHomeBar: true,
+    hasAndroidNav: false,
+    borderRadius: 24,
+    bezelPx: 3,
+    topInset: 0.165,
+    topInsetMode: "min",
+    bottomExtra: 0.02,
+    rightExtra: 0,
+    uiScale: 1,
+  },
+  {
+    id: "android-flagship",
+    name: "安卓旗舰直屏（20:9）",
+    shortName: "安卓 20:9",
+    resolutionLabel: "1080×2400",
+    portraitRatio: 9 / 20,
+    landscapeRatio: 20 / 9,
+    portraitRatioLabel: "20:9",
+    landscapeRatioLabel: "20:9",
+    portraitFit: "cover",
+    cutout: "punch-hole",
+    hasHomeBar: false,
+    hasAndroidNav: true,
+    borderRadius: 18,
+    bezelPx: 2,
+    topInset: 0.16,
+    topInsetMode: "min",
+    bottomExtra: 0.035,
+    rightExtra: 0,
+    uiScale: 1,
+  },
+  {
+    id: "iphone-se",
+    name: "iPhone SE / 小屏直屏",
+    shortName: "iPhone SE",
+    resolutionLabel: "750×1334",
+    portraitRatio: 9 / 16,
+    landscapeRatio: 16 / 9,
+    portraitFit: "contain",
+    portraitRatioLabel: "16:9",
+    landscapeRatioLabel: "16:9",
+    cutout: "none",
+    hasHomeBar: false,
+    hasAndroidNav: false,
+    borderRadius: 10,
+    bezelPx: 3,
+    topInset: 0.015,
+    topInsetMode: "add",
+    bottomExtra: 0.045,
+    rightExtra: 0.03,
+    uiScale: 1.14,
+  },
+  {
+    id: "fold-unfolded",
+    name: "折叠屏展开（6:7）",
+    shortName: "折叠屏",
+    resolutionLabel: "1812×2176",
+    portraitRatio: 6 / 7,
+    landscapeRatio: 7 / 6,
+    portraitRatioLabel: "6:7",
+    landscapeRatioLabel: "7:6",
+    portraitFit: "contain",
+    cutout: "fold-crease",
+    hasHomeBar: false,
+    hasAndroidNav: false,
+    borderRadius: 16,
+    bezelPx: 2,
+    topInset: 0,
+    bottomExtra: 0,
+    rightExtra: 0,
+    uiScale: 0.92,
+  },
+  {
+    id: "ipad",
+    name: "iPad 平板（4:3）",
+    shortName: "iPad",
+    resolutionLabel: "2048×1536",
+    portraitRatio: 3 / 4,
+    landscapeRatio: 4 / 3,
+    portraitRatioLabel: "3:4",
+    landscapeRatioLabel: "4:3",
+    portraitFit: "contain",
+    cutout: "none",
+    hasHomeBar: true,
+    hasAndroidNav: false,
+    borderRadius: 16,
+    bezelPx: 4,
+    topInset: 0,
+    bottomExtra: 0.015,
+    rightExtra: 0,
+    uiScale: 0.85,
+  },
+  {
+    id: "desktop-web",
+    name: "桌面网页端（16:9）",
+    shortName: "桌面网页",
+    resolutionLabel: "1920×1080",
+    portraitRatio: 16 / 9,
+    landscapeRatio: 16 / 9,
+    portraitRatioLabel: "16:9",
+    landscapeRatioLabel: "16:9",
+    portraitFit: "contain",
+    cutout: "browser-bar",
+    hasHomeBar: false,
+    hasAndroidNav: false,
+    borderRadius: 8,
+    bezelPx: 1,
+    topInset: 0,
+    bottomExtra: 0,
+    rightExtra: 0,
+    uiScale: 0.86,
+  },
+];
+
+export function resolveDeviceProfile(id?: string | null): DeviceProfile {
+  return (
+    DEVICE_PROFILES.find((item) => item.id === id) ?? DEVICE_PROFILES[0]!
+  );
+}
 
 /** Simple 24x24 outline paths drawn with dashed strokes as platform UI placeholders. */
 export const ICON_PATHS: Record<UiIconName, string> = {
@@ -563,95 +751,255 @@ export const UNIVERSAL_VERTICAL_ID = "universal-vertical";
 
 export function getAdjustedPlatformProfile(
   profile: PlatformProfile,
-  options: { expandedCaption?: boolean; commerceCart?: boolean; adMode?: boolean },
+  options: {
+    expandedCaption?: boolean;
+    commerceCart?: boolean;
+    adMode?: boolean;
+    device?: string | DeviceProfile;
+  },
 ): PlatformProfile {
-  if (profile.id === NO_OCCLUSION_ID || profile.ratio > 1) {
+  if (profile.id === NO_OCCLUSION_ID) {
     return profile;
   }
+
+  let adjusted = profile;
+  const isVertical = profile.ratio <= 1;
   const expandedCaption = Boolean(options.expandedCaption);
   const commerceCart = Boolean(options.commerceCart);
   const adMode = Boolean(options.adMode);
-  if (!expandedCaption && !commerceCart && !adMode) return profile;
 
-  const extraZones: PlatformProfile["zones"][number][] = [...profile.zones];
-  const extraUi: PlatformProfile["uiElements"][number][] = [...profile.uiElements];
-  let safeTop = profile.safeZone.y;
-  let safeBottom = profile.safeZone.y + profile.safeZone.h;
+  if (isVertical && (expandedCaption || commerceCart || adMode)) {
+    const extraZones: PlatformProfile["zones"][number][] = [...profile.zones];
+    const extraUi: PlatformProfile["uiElements"][number][] = [...profile.uiElements];
+    let safeTop = profile.safeZone.y;
+    let safeBottom = profile.safeZone.y + profile.safeZone.h;
 
-  if (adMode) {
-    safeTop = Math.max(safeTop, 0.14);
-    safeBottom = Math.min(safeBottom, 0.62);
-    extraZones.push({
-      id: "ad-cta",
-      label: "信息流广告转化条 / 推广标签",
-      description: "付费信息流广告顶部推广标识与底部「了解详情 / 立即下载」转化条叠加遮挡。",
-      severity: "blocking",
-      rect: { x: 0.03, y: 0.62, w: 0.78, h: 0.18 },
-    });
-    extraUi.push({
-      id: "ui-ad-cta",
-      kind: "pill",
-      x: 0.42,
-      y: 0.71,
-      w: 0.74,
-      h: 0.075,
-      label: "📢 了解详情 · 广告转化按钮",
-      zoneId: "ad-cta",
-    });
+    if (adMode) {
+      safeTop = Math.max(safeTop, 0.14);
+      safeBottom = Math.min(safeBottom, 0.62);
+      extraZones.push({
+        id: "ad-cta",
+        label: "信息流广告转化条 / 推广标签",
+        description: "付费信息流广告顶部推广标识与底部「了解详情 / 立即下载」转化条叠加遮挡。",
+        severity: "blocking",
+        rect: { x: 0.03, y: 0.62, w: 0.78, h: 0.18 },
+      });
+      extraUi.push({
+        id: "ui-ad-cta",
+        kind: "pill",
+        x: 0.42,
+        y: 0.71,
+        w: 0.74,
+        h: 0.075,
+        label: "📢 了解详情 · 广告转化按钮",
+        zoneId: "ad-cta",
+      });
+    }
+
+    if (commerceCart) {
+      safeBottom = Math.min(safeBottom, 0.66);
+      extraZones.push({
+        id: "commerce-cart",
+        label: "电商挂车 / 商品橱窗卡片",
+        description: "左下角常驻商品挂链卡片与转化 CTA，会遮挡中下部左侧约 14% 高度。",
+        severity: "blocking",
+        rect: { x: 0.03, y: 0.66, w: 0.58, h: 0.14 },
+      });
+      extraUi.push({
+        id: "ui-cart-card",
+        kind: "pill",
+        x: 0.32,
+        y: 0.73,
+        w: 0.54,
+        h: 0.065,
+        label: "🛒 立即购买 · 优惠商品卡片",
+        zoneId: "commerce-cart",
+      });
+    }
+
+    if (expandedCaption) {
+      safeBottom = Math.min(safeBottom, 0.58);
+      extraZones.push({
+        id: "expanded-caption",
+        label: "文案展开 / 多行话题区",
+        description: "用户点开「展开」或长文案/多话题视频时，底部文字区向上延伸至约 58% 高度。",
+        severity: "caution",
+        rect: { x: 0.03, y: 0.58, w: 0.76, h: 0.22 },
+      });
+      extraUi.push({
+        id: "ui-expanded-cap",
+        kind: "pill",
+        x: 0.38,
+        y: 0.64,
+        w: 0.66,
+        h: 0.09,
+        label: "展开后的多行文案与 #话题标签 遮挡预览…",
+        zoneId: "expanded-caption",
+        role: "expanded-caption",
+      });
+    }
+
+    adjusted = {
+      ...profile,
+      safeZone: {
+        ...profile.safeZone,
+        y: safeTop,
+        h: Math.max(0.15, Number((safeBottom - safeTop).toFixed(4))),
+      },
+      zones: extraZones,
+      uiElements: extraUi,
+    };
   }
 
-  if (commerceCart) {
-    safeBottom = Math.min(safeBottom, 0.66);
-    extraZones.push({
-      id: "commerce-cart",
-      label: "电商挂车 / 商品橱窗卡片",
-      description: "左下角常驻商品挂链卡片与转化 CTA，会遮挡中下部左侧约 14% 高度。",
-      severity: "blocking",
-      rect: { x: 0.03, y: 0.66, w: 0.58, h: 0.14 },
-    });
-    extraUi.push({
-      id: "ui-cart-card",
-      kind: "pill",
-      x: 0.32,
-      y: 0.73,
-      w: 0.54,
-      h: 0.065,
-      label: "🛒 立即购买 · 优惠商品卡片",
-      zoneId: "commerce-cart",
-    });
+  const device =
+    typeof options.device === "string" || !options.device
+      ? resolveDeviceProfile(options.device)
+      : options.device;
+  if (device.id === DEFAULT_DEVICE_ID) {
+    return adjusted;
   }
 
-  if (expandedCaption) {
-    safeBottom = Math.min(safeBottom, 0.58);
-    extraZones.push({
-      id: "expanded-caption",
-      label: "文案展开 / 多行话题区",
-      description: "用户点开「展开」或长文案/多话题视频时，底部文字区向上延伸至约 58% 高度。",
+  const effectiveRatio = isVertical
+    ? (device.portraitRatio ?? adjusted.ratio)
+    : (device.landscapeRatio ?? adjusted.ratio);
+  const effectiveRatioLabel = isVertical
+    ? device.portraitRatioLabel || adjusted.ratioLabel
+    : device.landscapeRatioLabel || adjusted.ratioLabel;
+  // Tall modern phones (19.5:9 / 20:9) fill height & crop sides on 9:16 feeds;
+  // wider platforms (3:4 Xiaohongshu) and tablets/desktop remain contain-fitted.
+  const fitMode: "contain" | "cover" =
+    adjusted.ratio < 0.7 && device.portraitFit === "cover"
+      ? "cover"
+      : "contain";
+
+  const zones: OcclusionZone[] = adjusted.zones.map((zone) => {
+    if (device.id !== "iphone-se" || !isVertical) return zone;
+    const isTop = zone.rect.y < 0.12 && zone.rect.h < 0.3;
+    const isBottom = zone.rect.y + zone.rect.h > 0.88 && zone.rect.h < 0.45;
+    const isRight = zone.rect.x + zone.rect.w > 0.92 && zone.rect.w < 0.4;
+    if (isTop) {
+      return {
+        ...zone,
+        rect: {
+          ...zone.rect,
+          h: Math.min(0.45, Number((zone.rect.h + 0.015).toFixed(4))),
+        },
+      };
+    }
+    if (isBottom) {
+      const nextY = Math.max(0.35, Number((zone.rect.y - 0.035).toFixed(4)));
+      return {
+        ...zone,
+        rect: {
+          ...zone.rect,
+          y: nextY,
+          h: Number((zone.rect.y + zone.rect.h - nextY).toFixed(4)),
+        },
+      };
+    }
+    if (isRight) {
+      const nextX = Math.max(0.5, Number((zone.rect.x - 0.03).toFixed(4)));
+      return {
+        ...zone,
+        rect: {
+          ...zone.rect,
+          x: nextX,
+          w: Number((zone.rect.x + zone.rect.w - nextX).toFixed(4)),
+        },
+      };
+    }
+    return zone;
+  });
+
+  if (device.cutout === "dynamic-island" && isVertical) {
+    zones.push({
+      id: "device-island",
+      label: "灵动岛 / 状态栏",
+      description: "iPhone 15/16 Pro 顶部灵动岛硬件挖孔及系统状态栏区域。",
+      severity: "blocking",
+      rect: { x: 0.34, y: 0.012, w: 0.32, h: 0.036 },
+    });
+  } else if (device.cutout === "punch-hole" && isVertical) {
+    zones.push({
+      id: "device-punchhole",
+      label: "居中挖孔摄像头",
+      description: "安卓旗舰直屏顶部居中前摄挖孔区域。",
       severity: "caution",
-      rect: { x: 0.03, y: 0.58, w: 0.76, h: 0.22 },
+      rect: { x: 0.45, y: 0.01, w: 0.1, h: 0.035 },
     });
-    extraUi.push({
-      id: "ui-expanded-cap",
-      kind: "pill",
-      x: 0.38,
-      y: 0.64,
-      w: 0.66,
-      h: 0.09,
-      label: "展开后的多行文案与 #话题标签 遮挡预览…",
-      zoneId: "expanded-caption",
-      role: "expanded-caption",
+  } else if (device.cutout === "browser-bar") {
+    zones.push({
+      id: "device-browser-bar",
+      label: "浏览器顶栏 / 标签页",
+      description: "桌面网页端顶部地址栏与窗口控制条区域。",
+      severity: "caution",
+      rect: { x: 0, y: 0, w: 1, h: 0.048 },
     });
+  }
+
+  if (device.hasAndroidNav && isVertical) {
+    zones.push({
+      id: "device-navbar",
+      label: "底部导航手势条",
+      description: "安卓系统底部三键或全面屏手势导航栏区域。",
+      severity: "blocking",
+      rect: { x: 0, y: 0.935, w: 1, h: 0.065 },
+    });
+  } else if (device.hasHomeBar) {
+    zones.push({
+      id: "device-home",
+      label: "底部 Home 指示条",
+      description: "iOS 全面屏底部手势指示条区域。",
+      severity: "caution",
+      rect: { x: 0.3, y: 0.965, w: 0.4, h: 0.028 },
+    });
+  }
+
+  let safeLeft = adjusted.safeZone.x;
+  let safeTop = adjusted.safeZone.y;
+  let safeRight = adjusted.safeZone.x + adjusted.safeZone.w;
+  let safeBottom = adjusted.safeZone.y + adjusted.safeZone.h;
+
+  if (isVertical) {
+    if (device.topInsetMode === "add") {
+      safeTop = Math.min(0.4, Number((safeTop + device.topInset).toFixed(4)));
+    } else if (device.topInset > 0) {
+      safeTop = Math.max(safeTop, device.topInset);
+    }
+    if (device.bottomExtra > 0) {
+      safeBottom = Math.max(
+        safeTop + 0.15,
+        Number((safeBottom - device.bottomExtra).toFixed(4)),
+      );
+    }
+    if (device.hasAndroidNav) {
+      safeBottom = Math.min(safeBottom, 0.92);
+    } else if (device.hasHomeBar) {
+      safeBottom = Math.min(safeBottom, 0.94);
+    }
+    if (device.rightExtra > 0) {
+      safeRight = Math.max(
+        safeLeft + 0.25,
+        Number((safeRight - device.rightExtra).toFixed(4)),
+      );
+    }
+  } else if (device.cutout === "browser-bar") {
+    safeTop = Math.max(safeTop, 0.06);
   }
 
   return {
-    ...profile,
+    ...adjusted,
+    ratio: effectiveRatio,
+    ratioLabel: effectiveRatioLabel,
+    referenceFrame: device.resolutionLabel,
+    fitMode,
     safeZone: {
-      ...profile.safeZone,
-      y: safeTop,
+      x: Number(safeLeft.toFixed(4)),
+      y: Number(safeTop.toFixed(4)),
+      w: Math.max(0.25, Number((safeRight - safeLeft).toFixed(4))),
       h: Math.max(0.15, Number((safeBottom - safeTop).toFixed(4))),
     },
-    zones: extraZones,
-    uiElements: extraUi,
+    zones,
   };
 }
 

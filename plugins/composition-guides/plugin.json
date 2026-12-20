@@ -2,7 +2,7 @@
   "id": "chatcut.composition-guides",
   "name": "平台安全区参考台",
   "description": "平台播放预览与安全区/遮挡检查：支持通用竖屏四平台交集、文案展开/电商挂车遮挡模拟、2×2 多平台同屏对比，以及小红书/B站/抖音主页/YouTube 信息流封面与标题截断预览。",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

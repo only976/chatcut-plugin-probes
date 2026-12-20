@@ -1,4 +1,10 @@
-# composition-guides（平台安全区参考台 v0.6.2）
+# composition-guides（平台安全区参考台 v0.7.0）
+
+- **0.7.0 Top 设备切换与真机预览**：
+  - 内置 7 款主流设备/视口切换条（`标准` / `iPhone 16 Pro` / `安卓 20:9` / `iPhone SE` / `折叠屏 6:7` / `iPad` / `桌面网页 16:9`），切换时保持 `<Player />` 连续播放不中断。
+  - 真机外观叠加（灵动岛 + 状态栏、居中挖孔、底部导航条 / Home 指示条、折叠屏折痕、桌面浏览器顶栏）并按工程持久化所选设备（向后兼容旧记录默认 `standard`）。
+  - 精准区分 `cover` 边裁切与 `contain` 留黑边：`iPhone 16 Pro`（19.5:9）和 `安卓 20:9` 播放 9:16 竖屏时左右分别裁切约 9% / 10%，主 Viewer 与碰撞检查同步标出「设备裁切区」；`iPhone SE` 小屏按比例扩大 App UI 占屏风险。
+  - 同屏对比 Tab 与 AI 遮挡审查 Prompt 均同步应用当前所选设备，并补齐全部 5 语言词条。
 
 - **0.6.2 新增窗内全屏 / 取消全屏按钮（`⤢ 全屏` / `⤡ 取消全屏`）**：
   - 基于 Chromium Top Layer（`popover="manual"` + `showPopover()`/`hidePopover()`，支持不支持环境回退 `requestFullscreen`），保留顶部 40px 标题栏覆盖主工作区，并支持 `Esc` 退出与 5 语言文案。

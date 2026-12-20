@@ -3,7 +3,13 @@ import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 import type { PluginHostContext } from "@chatcut/plugin";
 import { z } from "zod";
-import { DEFAULT_PLATFORM_ID, NO_OCCLUSION_ID, PLATFORM_PROFILES } from "./platforms";
+import {
+  DEFAULT_DEVICE_ID,
+  DEFAULT_PLATFORM_ID,
+  DEVICE_PROFILES,
+  NO_OCCLUSION_ID,
+  PLATFORM_PROFILES,
+} from "./platforms";
 
 export const inject = ["project", "storageDomain", "typert", "capture"];
 
@@ -11,7 +17,9 @@ const PLATFORM_IDS = [
   ...PLATFORM_PROFILES.map((platform) => platform.id),
   NO_OCCLUSION_ID,
 ];
+const DEVICE_IDS = DEVICE_PROFILES.map((device) => device.id);
 const platformSchema = z.enum(PLATFORM_IDS as [string, ...string[]]);
+const deviceSchema = z.enum(DEVICE_IDS as [string, ...string[]]);
 
 const prefsSchema = z.object({
   configured: z.boolean(),
@@ -29,6 +37,7 @@ const prefsSchema = z.object({
   mockCaption: z.string().max(400).optional().default(""),
   mockBio: z.string().max(200).optional().default(""),
   mockAvatarUrl: z.string().max(120_000).optional().default(""),
+  device: deviceSchema.optional().default(DEFAULT_DEVICE_ID),
 });
 
 // Permissive stored schema keeps older records (from the 4-aspect version)
@@ -39,6 +48,7 @@ const storedPrefsSchema = z.object({
   enabled: z.boolean().optional(),
   platform: z.string().optional(),
   preset: z.string().optional(),
+  device: z.string().optional(),
   showZones: z.boolean().optional(),
   showSafe: z.boolean().optional(),
   showGrid: z.boolean().optional(),
@@ -75,6 +85,7 @@ type Prefs = {
   mockCaption: string;
   mockBio: string;
   mockAvatarUrl: string;
+  device: string;
 };
 
 const DEFAULT_PREFS: Prefs = {
@@ -93,6 +104,7 @@ const DEFAULT_PREFS: Prefs = {
   mockCaption: "",
   mockBio: "",
   mockAvatarUrl: "",
+  device: DEFAULT_DEVICE_ID,
 };
 
 function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Prefs {
@@ -124,6 +136,10 @@ function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Pre
     mockCaption: typeof raw.mockCaption === "string" ? raw.mockCaption : "",
     mockBio: typeof raw.mockBio === "string" ? raw.mockBio : "",
     mockAvatarUrl: typeof raw.mockAvatarUrl === "string" ? raw.mockAvatarUrl : "",
+    device:
+      typeof raw.device === "string" && DEVICE_IDS.includes(raw.device)
+        ? raw.device
+        : DEFAULT_DEVICE_ID,
   };
 }
 
@@ -178,6 +194,7 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockCaption: string;
       mockBio: string;
       mockAvatarUrl: string;
+      device: string;
     };
   }> {
     return this.withStorageLock(async () => {
@@ -208,6 +225,7 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockCaption?: string;
       mockBio?: string;
       mockAvatarUrl?: string;
+      device?: string;
     };
   }): Promise<{
     prefs: {
@@ -226,6 +244,7 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockCaption: string;
       mockBio: string;
       mockAvatarUrl: string;
+      device: string;
     };
   }> {
     const parsed = prefsSchema.parse(input.prefs);
@@ -238,6 +257,7 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockCaption: parsed.mockCaption ?? "",
       mockBio: parsed.mockBio ?? "",
       mockAvatarUrl: parsed.mockAvatarUrl ?? "",
+      device: parsed.device ?? DEFAULT_DEVICE_ID,
     };
     return this.withStorageLock(async () => {
       const db = await (this.host as any).storageDomain.open(spec);

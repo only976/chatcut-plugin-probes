@@ -9,7 +9,9 @@ import { Button } from "@chatcut/ui/button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CATALOGS } from "./i18n";
 import {
+  DEFAULT_DEVICE_ID,
   DEFAULT_PLATFORM_ID,
+  DEVICE_PROFILES,
   FEED_MOCKUPS,
   getAdjustedPlatformProfile,
   hasMockPreviewContent,
@@ -17,9 +19,11 @@ import {
   MOCK_PREVIEW_PRESETS,
   NO_OCCLUSION_ID,
   PLATFORM_PROFILES,
+  resolveDeviceProfile,
   resolvePlatformProfile,
   resolveUiElementDisplay,
   UNIVERSAL_VERTICAL_ID,
+  type DeviceProfile,
   type MockPreviewContent,
   type NormRect,
   type PlatformProfile,
@@ -50,6 +54,7 @@ type Prefs = {
   mockCaption: string;
   mockBio: string;
   mockAvatarUrl: string;
+  device: string;
 };
 
 function extractMockContent(state: Prefs): MockPreviewContent {
@@ -122,7 +127,9 @@ type PlaybackLayout = {
   video: { x: number; y: number; w: number; h: number };
   /** Letterbox thickness as a fraction of viewport height (top/bottom) or width (left/right). */
   letterbox: { top: number; bottom: number; left: number; right: number };
-  kind: "none" | "letterbox" | "pillarbox";
+  /** Cropped fraction of the source video per edge when fitMode === "cover". */
+  crop: { top: number; bottom: number; left: number; right: number };
+  kind: "none" | "letterbox" | "pillarbox" | "crop-x" | "crop-y";
 };
 
 function gcdInt(a: number, b: number): number {
@@ -244,9 +251,23 @@ function computePlaybackLayout(
   const viewportW = profile.ratio;
   const viewportH = 1;
   const compRatio = compW / compH;
+  const isCover = profile.fitMode === "cover";
   let video = { x: 0, y: 0, w: viewportW, h: viewportH };
+  let crop = { top: 0, bottom: 0, left: 0, right: 0 };
   if (Math.abs(compRatio - profile.ratio) > 1e-4) {
-    if (compRatio > profile.ratio) {
+    if (isCover) {
+      if (compRatio > profile.ratio) {
+        const w = viewportH * compRatio;
+        video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
+        const side = (w - viewportW) / (2 * w);
+        crop = { top: 0, bottom: 0, left: side, right: side };
+      } else {
+        const h = viewportW / compRatio;
+        video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
+        const tb = (h - viewportH) / (2 * h);
+        crop = { top: tb, bottom: tb, left: 0, right: 0 };
+      }
+    } else if (compRatio > profile.ratio) {
       const h = viewportW / compRatio;
       video = { x: 0, y: (viewportH - h) / 2, w: viewportW, h };
     } else {
@@ -254,17 +275,21 @@ function computePlaybackLayout(
       video = { x: (viewportW - w) / 2, y: 0, w, h: viewportH };
     }
   }
-  const top = video.y / viewportH;
-  const bottom = (viewportH - video.y - video.h) / viewportH;
-  const left = video.x / viewportW;
-  const right = (viewportW - video.x - video.w) / viewportW;
-  const kind =
-    top > 1e-4 || bottom > 1e-4
-      ? "letterbox"
-      : left > 1e-4 || right > 1e-4
-        ? "pillarbox"
-        : "none";
-  return { viewportW, viewportH, video, letterbox: { top, bottom, left, right }, kind };
+  const top = Math.max(0, video.y / viewportH);
+  const bottom = Math.max(0, (viewportH - video.y - video.h) / viewportH);
+  const left = Math.max(0, video.x / viewportW);
+  const right = Math.max(0, (viewportW - video.x - video.w) / viewportW);
+  const kind: PlaybackLayout["kind"] =
+    crop.left > 1e-4 || crop.right > 1e-4
+      ? "crop-x"
+      : crop.top > 1e-4 || crop.bottom > 1e-4
+        ? "crop-y"
+        : top > 1e-4 || bottom > 1e-4
+          ? "letterbox"
+          : left > 1e-4 || right > 1e-4
+            ? "pillarbox"
+            : "none";
+  return { viewportW, viewportH, video, letterbox: { top, bottom, left, right }, crop, kind };
 }
 
 /** Map a viewport-normalized rect into source composition pixels, clipped to video content. */
@@ -307,6 +332,24 @@ function playbackSummary(
     profile.id === NO_OCCLUSION_ID ? t("原始画幅") : profile.ratioLabel;
   if (layout.kind === "none") {
     return t("summary.none", { source, platform: platformName, ratio: ratioLabel });
+  }
+  if (layout.kind === "crop-x") {
+    return t("summary.crop-x", {
+      source,
+      platform: platformName,
+      ratio: ratioLabel,
+      pct: ((1 - layout.crop.left - layout.crop.right) * 100).toFixed(1),
+      crop: (layout.crop.left * 100).toFixed(1),
+    });
+  }
+  if (layout.kind === "crop-y") {
+    return t("summary.crop-y", {
+      source,
+      platform: platformName,
+      ratio: ratioLabel,
+      pct: ((1 - layout.crop.top - layout.crop.bottom) * 100).toFixed(1),
+      crop: (layout.crop.top * 100).toFixed(1),
+    });
   }
   if (layout.kind === "letterbox") {
     return t("summary.letterbox", {
@@ -490,18 +533,70 @@ function computeWarnings(
   const compW = Number(timeline.compositionWidth) || 1920;
   const compH = Number(timeline.compositionHeight) || 1080;
   const layout = computePlaybackLayout(compW, compH, profile);
-  const zones = profile.zones
-    .map((zone) => ({
-      ...zone,
-      compRect: mapViewportRectToComp(zone.rect, layout, compW, compH),
-    }))
-    .filter(
-      (
-        zone,
-      ): zone is typeof zone & {
-        compRect: { x: number; y: number; w: number; h: number };
-      } => Boolean(zone.compRect),
-    );
+  const zones = [
+    ...profile.zones
+      .map((zone) => ({
+        ...zone,
+        compRect: mapViewportRectToComp(zone.rect, layout, compW, compH),
+      }))
+      .filter(
+        (
+          zone,
+        ): zone is typeof zone & {
+          compRect: { x: number; y: number; w: number; h: number };
+        } => Boolean(zone.compRect),
+      ),
+    ...(layout.crop.left > 1e-4
+      ? [
+          {
+            id: "device-crop-left",
+            label: "设备左侧裁切区",
+            description: "窄长屏 cover 适配裁切左侧画面。",
+            severity: "blocking" as const,
+            rect: { x: 0, y: 0, w: layout.crop.left, h: 1 },
+            compRect: { x: 0, y: 0, w: layout.crop.left * compW, h: compH },
+          },
+          {
+            id: "device-crop-right",
+            label: "设备右侧裁切区",
+            description: "窄长屏 cover 适配裁切右侧画面。",
+            severity: "blocking" as const,
+            rect: { x: 1 - layout.crop.right, y: 0, w: layout.crop.right, h: 1 },
+            compRect: {
+              x: (1 - layout.crop.right) * compW,
+              y: 0,
+              w: layout.crop.right * compW,
+              h: compH,
+            },
+          },
+        ]
+      : []),
+    ...(layout.crop.top > 1e-4
+      ? [
+          {
+            id: "device-crop-top",
+            label: "设备顶部裁切区",
+            description: "设备 cover 适配裁切顶部画面。",
+            severity: "blocking" as const,
+            rect: { x: 0, y: 0, w: 1, h: layout.crop.top },
+            compRect: { x: 0, y: 0, w: compW, h: layout.crop.top * compH },
+          },
+          {
+            id: "device-crop-bottom",
+            label: "设备底部裁切区",
+            description: "设备 cover 适配裁切底部画面。",
+            severity: "blocking" as const,
+            rect: { x: 0, y: 1 - layout.crop.bottom, w: 1, h: layout.crop.bottom },
+            compRect: {
+              x: 0,
+              y: (1 - layout.crop.bottom) * compH,
+              w: compW,
+              h: layout.crop.bottom * compH,
+            },
+          },
+        ]
+      : []),
+  ];
   const safeCompRect =
     profile.id === NO_OCCLUSION_ID
       ? null
@@ -591,6 +686,7 @@ export function apply(ctx: PluginClientContext) {
     mockCaption: "",
     mockBio: "",
     mockAvatarUrl: "",
+    device: DEFAULT_DEVICE_ID,
   };
   const subscribePrefs = (fn: () => void) => {
     listeners.add(fn);
@@ -604,7 +700,12 @@ export function apply(ctx: PluginClientContext) {
   };
 
   void remote.compositionGuides.loadPrefs().then((res) => {
-    if (res.ok) setPrefs(res.value.prefs as Prefs);
+    if (res.ok) {
+      setPrefs({
+        ...(res.value.prefs as Prefs),
+        device: (res.value.prefs as Partial<Prefs>).device || DEFAULT_DEVICE_ID,
+      });
+    }
   });
 
   function persistPrefs(next: Prefs) {
@@ -710,6 +811,8 @@ export function apply(ctx: PluginClientContext) {
   function PlatformStage({
     active,
     profile,
+    device,
+    fullscreen,
     layout,
     compW,
     compH,
@@ -720,6 +823,8 @@ export function apply(ctx: PluginClientContext) {
   }: {
     active: boolean;
     profile: PlatformProfile;
+    device: DeviceProfile;
+    fullscreen: boolean;
     layout: PlaybackLayout;
     compW: number;
     compH: number;
@@ -881,7 +986,7 @@ export function apply(ctx: PluginClientContext) {
               {t("播放预览")}
             </span>
             <span className="text-text-tertiary truncate text-[11px]">
-              {profile.name} · {profile.ratioLabel}
+              {profile.name} · {t(`device.${device.id}.short`)} · {profile.ratioLabel}
             </span>
           </div>
           <span className="text-text-tertiary bg-surface-elevated shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
@@ -892,7 +997,9 @@ export function apply(ctx: PluginClientContext) {
           className="flex items-center justify-center overflow-hidden rounded-xl"
           ref={stageRef}
           style={{
-            height: "clamp(240px, 40vh, 360px)",
+            height: fullscreen
+              ? "clamp(340px, 56vh, 620px)"
+              : "clamp(240px, 40vh, 360px)",
             width: "100%",
             padding: stagePad,
             boxSizing: "border-box",
@@ -909,9 +1016,9 @@ export function apply(ctx: PluginClientContext) {
               flexShrink: 0,
               backgroundColor: "#000",
               overflow: "hidden",
-              borderRadius: 12,
-              border: "1px solid rgba(15,23,42,0.32)",
-              boxShadow: "0 8px 22px rgba(15,23,42,0.2)",
+              borderRadius: device.borderRadius,
+              border: `${device.bezelPx}px solid rgba(15,23,42,${device.id === DEFAULT_DEVICE_ID ? 0.32 : 0.85})`,
+              boxShadow: "0 10px 26px rgba(15,23,42,0.24)",
               boxSizing: "border-box",
               opacity: screenW > 0 ? 1 : 0,
             }}
@@ -1322,6 +1429,183 @@ export function apply(ctx: PluginClientContext) {
                 />
               );
             })}
+            {/* Realistic hardware bezel/cutout chrome */}
+            {device.cutout === "dynamic-island" && profile.ratio <= 1 && (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 10,
+                    top: 6,
+                    fontSize: 8,
+                    fontWeight: 700,
+                    color: "rgba(255,255,255,0.88)",
+                    letterSpacing: "0.02em",
+                    pointerEvents: "none",
+                    zIndex: 25,
+                    textShadow: "0 1px 2px rgba(0,0,0,0.6)",
+                  }}
+                >
+                  9:41
+                </div>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "50%",
+                    top: "1.4%",
+                    width: "30%",
+                    height: "3.2%",
+                    minHeight: 8,
+                    maxHeight: 16,
+                    transform: "translateX(-50%)",
+                    borderRadius: 999,
+                    backgroundColor: "#050507",
+                    boxShadow: "0 0 0 1px rgba(255,255,255,0.12)",
+                    pointerEvents: "none",
+                    zIndex: 26,
+                  }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    right: 10,
+                    top: 8,
+                    width: 12,
+                    height: 6,
+                    borderRadius: 2,
+                    border: "1px solid rgba(255,255,255,0.75)",
+                    backgroundColor: "rgba(255,255,255,0.3)",
+                    pointerEvents: "none",
+                    zIndex: 25,
+                  }}
+                />
+              </>
+            )}
+            {device.cutout === "punch-hole" && profile.ratio <= 1 && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  top: "1.6%",
+                  width: 8,
+                  height: 8,
+                  transform: "translateX(-50%)",
+                  borderRadius: 999,
+                  backgroundColor: "#050507",
+                  boxShadow: "0 0 0 1.5px rgba(255,255,255,0.22)",
+                  pointerEvents: "none",
+                  zIndex: 26,
+                }}
+              />
+            )}
+            {device.cutout === "fold-crease" && (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "50%",
+                    top: 0,
+                    bottom: 0,
+                    width: 3,
+                    transform: "translateX(-50%)",
+                    background:
+                      "linear-gradient(90deg, transparent, rgba(255,255,255,0.18), transparent)",
+                    pointerEvents: "none",
+                    zIndex: 24,
+                  }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    right: "8%",
+                    top: "2%",
+                    width: 6,
+                    height: 6,
+                    borderRadius: 999,
+                    backgroundColor: "#050507",
+                    boxShadow: "0 0 0 1px rgba(255,255,255,0.25)",
+                    pointerEvents: "none",
+                    zIndex: 26,
+                  }}
+                />
+              </>
+            )}
+            {device.cutout === "browser-bar" && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: "4.8%",
+                  minHeight: 14,
+                  maxHeight: 22,
+                  backgroundColor: "rgba(15,23,42,0.92)",
+                  borderBottom: "1px solid rgba(148,163,184,0.25)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "0 7px",
+                  pointerEvents: "none",
+                  zIndex: 26,
+                }}
+              >
+                <span style={{ width: 5, height: 5, borderRadius: 999, background: "#ef4444" }} />
+                <span style={{ width: 5, height: 5, borderRadius: 999, background: "#f59e0b" }} />
+                <span style={{ width: 5, height: 5, borderRadius: 999, background: "#10b981" }} />
+                <div
+                  style={{
+                    flex: 1,
+                    height: "62%",
+                    marginLeft: 6,
+                    borderRadius: 4,
+                    backgroundColor: "rgba(255,255,255,0.12)",
+                  }}
+                />
+              </div>
+            )}
+            {device.hasAndroidNav && profile.ratio <= 1 && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: "6.5%",
+                  minHeight: 12,
+                  maxHeight: 20,
+                  backgroundColor: "rgba(0,0,0,0.58)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-around",
+                  color: "rgba(255,255,255,0.7)",
+                  fontSize: 8,
+                  pointerEvents: "none",
+                  zIndex: 25,
+                }}
+              >
+                <span>◁</span>
+                <span>○</span>
+                <span>▢</span>
+              </div>
+            )}
+            {device.hasHomeBar && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  bottom: "1.4%",
+                  width: "36%",
+                  height: 3.5,
+                  transform: "translateX(-50%)",
+                  borderRadius: 999,
+                  backgroundColor: "rgba(255,255,255,0.82)",
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.5)",
+                  pointerEvents: "none",
+                  zIndex: 25,
+                }}
+              />
+            )}
           </div>
         </div>
         <PreviewTransport fps={fps} />
@@ -1343,10 +1627,12 @@ export function apply(ctx: PluginClientContext) {
       compW > 0 ? compW : 16,
       compH > 0 ? compH : 9,
     );
+    const device = resolveDeviceProfile(state.device);
     const profile = getAdjustedPlatformProfile(baseProfile, {
       expandedCaption: state.expandedCaption,
       commerceCart: state.commerceCart,
       adMode: state.adMode,
+      device,
     });
     const warnings = useMemo(
       () => computeWarnings(snap, profile),
@@ -1478,6 +1764,84 @@ export function apply(ctx: PluginClientContext) {
       >
         {/* Platform UI occlusion zones clipped to the actual video content
             (UI on letterbox/pillarbox black bars does not cover the video). */}
+        {state.showZones && layout.crop.left > 1e-4 && (
+          <>
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: `${layout.crop.left * 100}%`,
+                height: "100%",
+                background:
+                  "repeating-linear-gradient(-45deg, rgba(239,68,68,0.34), rgba(239,68,68,0.34) 8px, rgba(15,23,42,0.42) 8px, rgba(15,23,42,0.42) 16px)",
+                borderRight: `${Math.max(2, fs(2))}px dashed rgba(248,113,113,0.95)`,
+                boxSizing: "border-box",
+              }}
+            >
+              <span
+                style={{
+                  position: "absolute",
+                  left: fs(6),
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  padding: `${fs(3)}px ${fs(6)}px`,
+                  borderRadius: fs(6),
+                  backgroundColor: "rgba(127,29,29,0.92)",
+                  color: "#fecaca",
+                  fontSize: fs(24),
+                  fontWeight: 700,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {t("设备裁切")}
+              </span>
+            </div>
+            <div
+              style={{
+                position: "absolute",
+                right: 0,
+                top: 0,
+                width: `${layout.crop.right * 100}%`,
+                height: "100%",
+                background:
+                  "repeating-linear-gradient(-45deg, rgba(239,68,68,0.34), rgba(239,68,68,0.34) 8px, rgba(15,23,42,0.42) 8px, rgba(15,23,42,0.42) 16px)",
+                borderLeft: `${Math.max(2, fs(2))}px dashed rgba(248,113,113,0.95)`,
+                boxSizing: "border-box",
+              }}
+            />
+          </>
+        )}
+        {state.showZones && layout.crop.top > 1e-4 && (
+          <>
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: 0,
+                height: `${layout.crop.top * 100}%`,
+                background:
+                  "repeating-linear-gradient(-45deg, rgba(239,68,68,0.34), rgba(239,68,68,0.34) 8px, rgba(15,23,42,0.42) 8px, rgba(15,23,42,0.42) 16px)",
+                borderBottom: `${Math.max(2, fs(2))}px dashed rgba(248,113,113,0.95)`,
+                boxSizing: "border-box",
+              }}
+            />
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: `${layout.crop.bottom * 100}%`,
+                background:
+                  "repeating-linear-gradient(-45deg, rgba(239,68,68,0.34), rgba(239,68,68,0.34) 8px, rgba(15,23,42,0.42) 8px, rgba(15,23,42,0.42) 16px)",
+                borderTop: `${Math.max(2, fs(2))}px dashed rgba(248,113,113,0.95)`,
+                boxSizing: "border-box",
+              }}
+            />
+          </>
+        )}
         {state.showZones &&
           mappedZones.map(({ zone, rect }) => (
             <div
@@ -2200,10 +2564,12 @@ export function apply(ctx: PluginClientContext) {
     const compW = Number(timeline?.compositionWidth) || 1920;
     const compH = Number(timeline?.compositionHeight) || 1080;
     const baseProfile = resolvePlatformProfile(state.platform, compW, compH);
+    const activeDevice = resolveDeviceProfile(state.device);
     const profile = getAdjustedPlatformProfile(baseProfile, {
       expandedCaption: state.expandedCaption,
       commerceCart: state.commerceCart,
       adMode: state.adMode,
+      device: activeDevice,
     });
     const layout = computePlaybackLayout(compW, compH, profile);
     const playbackText = playbackSummary(layout, compW, compH, profile, t);
@@ -2405,10 +2771,11 @@ export function apply(ctx: PluginClientContext) {
           // playback may be unavailable while switching projects
         }
         const promptLines = [
-          `请对当前时间线发布到「${profile.name} ${profile.ratioLabel}」做平台遮挡审查，并直接执行安全的调整。`,
+          `请对当前时间线发布到「${profile.name} ${profile.ratioLabel}（${activeDevice.name} ${activeDevice.resolutionLabel}）」做平台遮挡审查，并直接执行安全的调整。`,
           "",
           "【平台与播放策略】",
           `- 屏幕：${profile.name} ${profile.ratioLabel}（${profile.referenceFrame}）`,
+          `- 预览设备：${activeDevice.name}（${activeDevice.resolutionLabel}，${profile.fitMode === "cover" ? "cover 裁切" : "contain 适配"}）`,
           `- 播放适配：${playbackText}`,
           `- 视频内容在平台视口中的区域（0..1）：${JSON.stringify(videoViewport)}`,
           `- 安全区（视口 0..1）：${JSON.stringify(profile.safeZone)}`,
@@ -2666,6 +3033,41 @@ export function apply(ctx: PluginClientContext) {
             </Button>
           ) : null}
         </div>
+        {(panelTab === "stage" || panelTab === "compare") && (
+          <div className="flex flex-col gap-1">
+            <div
+              className="flex items-center gap-1 overflow-x-auto pb-0.5"
+              style={{ scrollbarWidth: "none" }}
+            >
+              <span className="text-text-tertiary shrink-0 pr-0.5 text-[10px]">
+                {t("预览设备")}
+              </span>
+              {DEVICE_PROFILES.map((item) => {
+                const isSelected = activeDevice.id === item.id;
+                return (
+                  <button
+                    aria-pressed={isSelected}
+                    className={
+                      isSelected
+                        ? "border-primary bg-primary/12 text-primary shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
+                        : "border-divider bg-surface-overlay text-text-secondary hover:text-text-primary shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] whitespace-nowrap"
+                    }
+                    key={item.id}
+                    onClick={() => void update({ ...state, device: item.id })}
+                    title={t(`device.${item.id}.hint`)}
+                    type="button"
+                  >
+                    {t(`device.${item.id}.short`)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-text-tertiary truncate text-[10px]">
+              {activeDevice.resolutionLabel} · {t(`device.${activeDevice.id}.hint`)}
+            </div>
+          </div>
+        )}
+
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
@@ -2687,6 +3089,7 @@ export function apply(ctx: PluginClientContext) {
                   expandedCaption: state.expandedCaption,
                   commerceCart: state.commerceCart,
                   adMode: state.adMode,
+                  device: activeDevice,
                 });
                 const pWarnings = computeWarnings(snap, p);
                 const selected = state.platform === pid;
@@ -2718,7 +3121,11 @@ export function apply(ctx: PluginClientContext) {
                       {capturedImg ? (
                         <img
                           alt=""
-                          className="h-full w-full object-contain"
+                          className={
+                            p.fitMode === "cover"
+                              ? "h-full w-full object-cover"
+                              : "h-full w-full object-contain"
+                          }
                           src={capturedImg.src}
                         />
                       ) : (
@@ -3005,7 +3412,9 @@ export function apply(ctx: PluginClientContext) {
               active={panelActive}
               compH={compH}
               compW={compW}
+              device={activeDevice}
               fps={fps}
+              fullscreen={fullscreen}
               layout={layout}
               profile={profile}
               snap={snap}
