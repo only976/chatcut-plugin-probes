@@ -120,34 +120,6 @@ type SearchMeta = {
   total: number;
 };
 
-const EXTERNAL_RESOURCE_LINKS = [
-  {
-    id: "mixkit",
-    name: "Mixkit",
-    url: "https://mixkit.co/",
-  },
-  {
-    id: "coverr",
-    name: "Coverr",
-    url: "https://coverr.co/",
-  },
-  {
-    id: "videvo",
-    name: "Videvo",
-    url: "https://www.videvo.net/",
-  },
-  {
-    id: "bbc-sfx",
-    name: "BBC Sound Effects",
-    url: "https://sound-effects.bbcrewind.co.uk/",
-  },
-  {
-    id: "fma",
-    name: "Free Music Archive",
-    url: "https://freemusicarchive.org/",
-  },
-];
-
 const ALL_PROVIDERS_ID = "__all__";
 const PAUSED_KEY_PROVIDERS = new Set(["pexels"]);
 const PROVIDER_KEY_HINT_KEYS: Record<string, string> = {
@@ -2458,52 +2430,6 @@ export function apply(ctx: PluginClientContext) {
                 );
               })}
             </div>
-            <div className="border-divider bg-surface-overlay mt-3 space-y-2 rounded-control border p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">{t("更多素材站（外链直达）")}</span>
-                <span className="text-text-tertiary text-[10px]">
-                  {t("无公开API或条款受限的来源")}
-                </span>
-              </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
-                  gap: 8,
-                }}
-              >
-                {EXTERNAL_RESOURCE_LINKS.map((link) => (
-                  <a
-                    className="border-divider bg-background hover:bg-surface-elevated group flex items-start justify-between gap-2 rounded-control border px-2.5 py-2 transition-colors"
-                    href={link.url}
-                    key={link.name}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5">
-                        <span className="text-text-primary text-xs font-medium">
-                          {link.name}
-                        </span>
-                        <span className="text-text-tertiary bg-surface-elevated rounded px-1 py-0.5 text-[9px]">
-                          {t(`more.${link.id}.kinds`)}
-                        </span>
-                      </span>
-                      <span className="text-text-tertiary mt-1 block text-[10px] leading-relaxed">
-                        {t(`more.${link.id}.note`)}
-                      </span>
-                    </span>
-                    <span className="text-text-tertiary group-hover:text-text-primary shrink-0">
-                      <Icon name="external" size={12} />
-                    </span>
-                  </a>
-                ))}
-              </div>
-              <div className="text-text-tertiary text-[10px] leading-relaxed">
-                {t("这些站点需跳转官网检索与下载；如需长期自动检索，请使用上方已接入的 API 提供商。")}
-              </div>
-            </div>
-
             <div className="border-divider bg-surface-overlay mt-3 space-y-4 rounded-control border p-3">
               <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
