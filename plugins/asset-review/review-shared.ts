@@ -48,7 +48,15 @@ export type ReviewMarkerItem = {
   enabled?: boolean;
 };
 
-export const REVIEW_TAGS = ["画面", "字幕", "声音", "节奏", "其他"] as const;
+export const REVIEW_TAGS = [
+  "运镜/构图",
+  "局部修改",
+  "画面",
+  "字幕",
+  "声音",
+  "节奏",
+  "其他",
+] as const;
 
 export function normalizeFps(value: unknown): number {
   const n = Number(value);
@@ -560,4 +568,146 @@ export function formatReviewCsv(
     );
   }
   return `\uFEFF${rows.join("\n")}`;
+}
+
+export type AssetReviewPromptItem = {
+  markerId: string;
+  general: boolean;
+  sourceFrame: number;
+  durationFrames: number;
+  pin?: ReviewPin | null;
+  box?: ReviewBox | null;
+  arrow?: ReviewArrow | null;
+  category?: string | null;
+  text: string;
+  timelineId: string;
+  timelineName: string;
+};
+
+export type AssetReviewPromptMeta = {
+  asset?: {
+    id: string;
+    label: string;
+    meta?: string | null;
+  } | null;
+  timelineId: string;
+  timelineName?: string | null;
+  fps: number;
+  clips?: ReadonlyArray<{
+    id?: string | null;
+    startFrame: number;
+    durationFrames: number;
+  }>;
+};
+
+const COORD_LEGEND_LINE =
+  "坐标说明：整帧归一化坐标 0~1，左上角为原点，x 向右、y 向下；box=(x,y,w,h) 以 (x,y) 为左上角、w/h 为宽高；pin=(x,y) 为画面点；arrow=(x1,y1 -> x2,y2) 从起点指向目标。矩形框默认不限定为局部蒙版，请按分类与文字意图决定是运镜/构图还是局部处理。";
+
+function formatPromptBox(box: ReviewBox, category?: string | null): string {
+  const coords = `box=(x=${box.x.toFixed(2)}, y=${box.y.toFixed(2)}, w=${box.w.toFixed(2)}, h=${box.h.toFixed(2)})`;
+  if (category === "运镜/构图") {
+    return `镜头构图框 ${coords}（目标取景构图范围，可缩放/平移整幅画面对齐该框）`;
+  }
+  if (category === "局部修改") {
+    return `局部修改框 ${coords}（仅作用于该框内区域的局部处理，避免误伤框外）`;
+  }
+  return `画面矩形框 ${coords}（以批注文字为准，可能是镜头构图框或局部关注区）`;
+}
+
+function buildMultiNoteGuidance(
+  timedItems: ReadonlyArray<{
+    box?: ReviewBox | null;
+    category?: string | null;
+  }>,
+): string | null {
+  const framingItems = timedItems.filter(
+    (item) => item.category === "运镜/构图",
+  );
+  if (framingItems.length >= 2) {
+    return "运镜/构图序列：同属「运镜/构图」分类的标注已按时间顺序排列，请视为同一组连续镜头关键帧——带框标注作为该时间点的目标构图框，相邻关键帧之间平滑过渡（默认缓入缓出 ease-in-out；若文字注明匀速、跳切或其他缓动则以文字为准）；同序列中的无框标注（如恢复全景/全画幅）表示平滑回到全画幅（scale=1、居中）。";
+  }
+  if (timedItems.length >= 2 && timedItems.some((item) => Boolean(item.box))) {
+    return "多条标注关系：以上按时间顺序排列的标注若针对同一镜头/主体的连续变化（如推拉摇移、构图切换、缩放关键帧），请按时间顺序作为连续关键帧平滑过渡（默认缓入缓出 ease-in-out，若文字另有指定则以文字为准），其中无框标注若意图恢复全景则回到全画幅；若各条标注彼此独立，则逐条分别处理。";
+  }
+  return null;
+}
+
+export function buildAssetReviewPrompt(
+  items: readonly AssetReviewPromptItem[],
+  meta: AssetReviewPromptMeta,
+): string {
+  const safeFps = normalizeFps(meta.fps);
+  const lines: string[] = [
+    "请根据「素材审阅」中的人工标注修改当前项目成片。",
+    "",
+  ];
+  if (meta.asset) {
+    lines.push(
+      `审阅素材：${meta.asset.label}（assetId=${meta.asset.id}${meta.asset.meta ? `，${meta.asset.meta}` : ""}，${safeFps}fps）`,
+    );
+    const clips = meta.clips ?? [];
+    if (clips.length > 0) {
+      lines.push(
+        `当前时间线「${meta.timelineName || "当前时间线"}」引用该素材的片段：${clips
+          .map(
+            (item) =>
+              `${item.id ?? "?"}（时间线第 ${item.startFrame} 帧起，持续 ${item.durationFrames} 帧）`,
+          )
+          .join("；")}`,
+      );
+    } else {
+      lines.push("当前时间线暂未引用该素材（如已放入时间线请在修改前自行确认）。");
+    }
+  }
+  const timedItems = items.filter((item) => !item.general);
+  const hasShapes = timedItems.some(
+    (item) => Boolean(item.box || item.pin || item.arrow),
+  );
+  lines.push("", `待处理标注共 ${items.length} 条：`);
+  if (hasShapes) lines.push(COORD_LEGEND_LINE);
+  items.forEach((item, index) => {
+    const parts: string[] = [`${index + 1}.`];
+    if (item.general) {
+      parts.push("[整条素材意见]");
+    } else {
+      parts.push(
+        item.durationFrames > 0
+          ? `[源素材 ${formatSourceTimecode(item.sourceFrame, safeFps)}-${formatSourceTimecode(item.sourceFrame + item.durationFrames, safeFps)} / 源帧 ${item.sourceFrame} 起共 ${item.durationFrames} 帧]`
+          : `[源素材 ${formatSourceTimecode(item.sourceFrame, safeFps)} / 源帧 ${item.sourceFrame}]`,
+      );
+      if (item.arrow) {
+        parts.push(
+          `画面箭头 arrow=(x1=${item.arrow.x1.toFixed(2)}, y1=${item.arrow.y1.toFixed(2)} -> x2=${item.arrow.x2.toFixed(2)}, y2=${item.arrow.y2.toFixed(2)})`,
+        );
+      }
+      if (item.pin) {
+        parts.push(
+          `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})`,
+        );
+      }
+      if (item.box) {
+        parts.push(formatPromptBox(item.box, item.category));
+      }
+    }
+    if (item.category) parts.push(`分类：${item.category}`);
+    parts.push(`内容：${item.text || "（无文字）"}`);
+    parts.push(`markerId=${item.markerId}`);
+    if (item.timelineId !== meta.timelineId) {
+      parts.push(`（该 marker 存于时间线 ${item.timelineName}）`);
+    }
+    lines.push(parts.join(" "));
+  });
+  const requirements: string[] = [
+    "先用原生工具查看当前时间线及引用该素材的片段，按源帧 ↔ 时间线帧换算定位到对应画面后再修改；同一素材被多处引用时逐处检查。",
+    "按每条标注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除标注。",
+  ];
+  const sequenceRule = buildMultiNoteGuidance(timedItems);
+  if (sequenceRule) requirements.push(sequenceRule);
+  requirements.push(
+    "批注 marker 的 note 是自描述结构：「【素材审阅·待处理】审阅v3｜对象=素材(...)｜位置=源帧f(时间码@fps)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「@时间码 #pin=… / #box=x,y,w,h」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【素材审阅·已处理】），其余字段（对象/位置/标注/标注说明/分类/内容，或旧格式的 @时间码/#pin/#box/正文）保持原样，marker 颜色同步改为 green。若 marker 不在当前时间线而工具无法直接更新，请在对应片段所在时间线处理或明确说明。",
+    "完成后用中文逐条汇报处理结果。",
+  );
+  lines.push("", "执行要求：");
+  requirements.forEach((rule, idx) => lines.push(`${idx + 1}. ${rule}`));
+  return lines.join("\n");
 }

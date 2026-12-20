@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  buildCutReviewPrompt as buildCutReviewPromptShared,
   canFollowItemAtFrame,
   formatReviewCsv,
   formatReviewMarkdown,
@@ -213,7 +214,7 @@ const CUT_REVIEW_CSS = `
 .cr-map-note { position: absolute; top: 2px; width: 18px; height: 18px; padding: 0; transform: translateX(-50%); border-radius: 999px; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; color: #111111; font: inherit; font-size: 9px; font-weight: 700; line-height: 1; cursor: pointer; z-index: 5; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); }
 .cr-map-note:hover { filter: brightness(0.95); }
 .cr-map-note.is-active { outline: 2px solid #3b82f6; outline-offset: 1px; z-index: 6; }
-.cr-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 10px; overflow: hidden; }
+.cr-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 44%, 330px); gap: 8px; overflow: hidden; }
 .cr-grid-wide .cr-comments-list { min-height: 88px; }
 .cr-stack { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
 .cr-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -334,6 +335,7 @@ export function apply(ctx: PluginClientContext) {
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [panelWidth, setPanelWidth] = useState(0);
+    const [panelHeight, setPanelHeight] = useState(0);
     const [aiOpen, setAiOpen] = useState(false);
     const [aiChatId, setAiChatId] = useState("");
     const [aiBusy, setAiBusy] = useState(false);
@@ -369,10 +371,15 @@ export function apply(ctx: PluginClientContext) {
     useEffect(() => {
       const el = rootRef.current;
       if (!el) return;
-      setPanelWidth(el.getBoundingClientRect().width);
+      const rect = el.getBoundingClientRect();
+      setPanelWidth(rect.width);
+      setPanelHeight(rect.height);
       const observer = new ResizeObserver((entries) => {
-        const next = entries[0]?.contentRect.width;
-        if (typeof next === "number") setPanelWidth(next);
+        const nextRect = entries[0]?.contentRect;
+        if (nextRect) {
+          setPanelWidth(nextRect.width);
+          setPanelHeight(nextRect.height);
+        }
       });
       observer.observe(el);
       return () => observer.disconnect();
@@ -965,54 +972,11 @@ export function apply(ctx: PluginClientContext) {
     }
 
     function buildCutReviewPrompt(pending: CutReviewItem[]): string {
-      const lines: string[] = [
-        "请根据「成片审阅」中的人工批注修改当前时间线成片。",
-        "",
-        `时间线：${timeline?.name || "当前时间线"}（timelineId=${timelineId}，${fps}fps）`,
-        `待处理批注共 ${pending.length} 条：`,
-      ];
-      pending.forEach((item, index) => {
-        const parts = [`${index + 1}.`];
-        if (item.anchor === "item") {
-          parts.push(`[跟随片段${item.itemLabel ? `：${item.itemLabel}` : ""}]`);
-        } else {
-          parts.push("[时间点]");
-        }
-        parts.push(
-          item.durationFrames > 0
-            ? `时间线 ${formatTimelineTimecode(item.frame, fps)} - ${formatTimelineTimecode(item.frame + item.durationFrames, fps)}（第 ${item.frame} 帧起，共 ${item.durationFrames} 帧）`
-            : `时间线 ${formatTimelineTimecode(item.frame, fps)}（第 ${item.frame} 帧）`,
-        );
-        if (item.arrow) {
-          parts.push(
-            `画面箭头 arrow=(x1=${item.arrow.x1.toFixed(2)}, y1=${item.arrow.y1.toFixed(2)} -> x2=${item.arrow.x2.toFixed(2)}, y2=${item.arrow.y2.toFixed(2)})（定义：整帧归一化坐标 0~1，从起点(x1,y1)指向问题目标(x2,y2)）`,
-          );
-        }
-        if (item.pin) {
-          parts.push(
-            `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})（定义：x/y 为画面整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1）`,
-          );
-        }
-        if (item.box) {
-          parts.push(
-            `画面矩形框 box=(x=${item.box.x.toFixed(2)}, y=${item.box.y.toFixed(2)}, w=${item.box.w.toFixed(2)}, h=${item.box.h.toFixed(2)})（定义：整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1；(x,y) 是矩形框左上角，w/h 是框的宽高；只修改框内区域）`,
-          );
-        }
-        if (item.hidden) parts.push("（当前片段裁剪/变速后该批注位置不可见）");
-        if (item.category) parts.push(`分类：${item.category}`);
-        parts.push(`内容：${item.text || "（无文字）"}`);
-        parts.push(`markerId=${item.markerId}`);
-        lines.push(parts.join(" "));
+      return buildCutReviewPromptShared(pending, {
+        timelineId,
+        timelineName: timeline?.name,
+        fps,
       });
-      lines.push(
-        "",
-        "执行要求：",
-        "1. 先用 manage_markers list / preview_timeline 读取当前时间线的最新 markers 与每条批注当前的 startFrame、itemId 后再定位画面；不要沿用任何旧帧号。跟随片段(item)批注挂在片段上，片段移动/裁剪/分割时会自动跟随（分割可能复制出新的 marker id，片段被删除则批注消失）；时间点(timeline)批注会随 ripple 编辑平移或移除。",
-        "2. 按每条批注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除 marker。每次对时间线做了会改变时长的编辑后，重新读一次 markers 确认批注位置/归属是否变化。",
-        "3. 每条批注的 marker note 是自描述结构：「【成片审阅·待处理】审阅v3｜对象=成片时间线(timelineId,名称)｜位置=时间线帧(动态：实际位置以工具当前返回的 startFrame 为准)｜锚点=跟随片段(itemId,名称,...) 或 时间点(时间线绝对帧,...)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「#pin=x,y」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【成片审阅·已处理】），其余字段（对象/位置/锚点/标注/标注说明/分类/内容，或旧格式的 #pin 与正文）保持原样，marker 颜色同步改为 green。",
-        "4. 如果编辑过程中某条待处理批注被宿主随片段/区间删除或移动，请在汇报中说明；完成后用中文逐条汇报处理结果。",
-      );
-      return lines.join("\n");
     }
 
     async function sendCutReviewToAi() {
@@ -1089,7 +1053,8 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    const wide = panelWidth >= 760;
+    const wide = panelWidth >= 540;
+    const showShortcuts = panelHeight >= 560;
     const durationFrames = Math.max(
       1,
       Number(editorSnap.durationFrames) || 0,
@@ -1427,7 +1392,7 @@ export function apply(ctx: PluginClientContext) {
             <option value="">{t("分类")}…</option>
             {REVIEW_TAGS.map((tag) => (
               <option key={tag} value={tag}>
-                {tag}
+                {t(tag)}
               </option>
             ))}
           </select>
@@ -1515,7 +1480,7 @@ export function apply(ctx: PluginClientContext) {
             </option>
             {REVIEW_TAGS.map((tag) => (
               <option key={tag} value={tag}>
-                {tag}
+                {t(tag)}
               </option>
             ))}
           </select>
@@ -1569,7 +1534,7 @@ export function apply(ctx: PluginClientContext) {
                 <div className="cr-note-head">
                   <span className="cr-num">#{ordinal ?? "-"}</span>
                   {item.category ? (
-                    <span className="cr-chip">{item.category}</span>
+                    <span className="cr-chip">{t(item.category)}</span>
                   ) : null}
                   {item.arrow ? (
                     <span className="cr-chip">↗ {t("已画箭头")}</span>
@@ -1610,7 +1575,7 @@ export function apply(ctx: PluginClientContext) {
                       >
                         <option value="">{t("分类")}…</option>
                         {REVIEW_TAGS.map((tag) => (
-                          <option key={tag} value={tag}>{tag}</option>
+                          <option key={tag} value={tag}>{t(tag)}</option>
                         ))}
                       </select>
                       <button
@@ -1754,7 +1719,7 @@ export function apply(ctx: PluginClientContext) {
                 <button className="cr-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">{t("保存 .csv")}</button>
               </>
             ) : null}
-            <button className="cr-btn is-ghost" onClick={() => setExportOpen(false)} type="button">取消</button>
+            <button className="cr-btn is-ghost" onClick={() => setExportOpen(false)} type="button">{t("取消")}</button>
           </div>
         ) : null}
         {aiBar}
@@ -1769,7 +1734,7 @@ export function apply(ctx: PluginClientContext) {
             </div>
             <div className="cr-side">
               {composer}
-              <div className="cr-shortcuts">{t("快捷键")}</div>
+              {showShortcuts ? <div className="cr-shortcuts">{t("快捷键")}</div> : null}
             </div>
           </div>
         ) : (
@@ -1779,7 +1744,7 @@ export function apply(ctx: PluginClientContext) {
               {filters}
               <div className="cr-comments-list">{list}</div>
             </div>
-            <div className="cr-shortcuts">{t("快捷键")}</div>
+            {showShortcuts ? <div className="cr-shortcuts">{t("快捷键")}</div> : null}
           </div>
         )}
       </div>

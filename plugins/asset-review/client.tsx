@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  buildAssetReviewPrompt as buildAssetReviewPromptShared,
   formatReviewCsv,
   formatReviewMarkdown,
   formatSourceTimecode,
@@ -374,23 +375,28 @@ const ASSET_REVIEW_CSS = `
 .ar-select { height: 26px; max-width: 170px; border: 1px solid var(--divider); border-radius: 6px; background: var(--background); color: var(--text-primary); font: inherit; font-size: 11px; padding: 0 6px; }
 .ar-toast { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 60; max-width: 86%; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--divider); background: var(--surface-overlay); color: var(--text-secondary); font-size: 11px; line-height: 1.45; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); pointer-events: none; text-align: center; }
 .ar-toast.is-error { border-color: color-mix(in oklab, #ef4444 35%, transparent); background: color-mix(in oklab, #ef4444 10%, var(--surface-overlay)); color: #dc2626; }
-.ar-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 212px minmax(0, 1fr) 322px; gap: 10px; overflow: hidden; }
-.ar-grid-two { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; overflow: hidden; }
-.ar-two { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.ar-grid-wide { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 196px minmax(0, 1fr) clamp(260px, 32%, 340px); gap: 8px; overflow: hidden; }
+.ar-grid-two { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 40%, 330px); gap: 8px; overflow: hidden; }
+.ar-two { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
 .ar-compact { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
 .ar-center { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ar-compact .ar-center { flex: 0 0 auto; overflow: visible; }
 .ar-compact .ar-comments { flex: 0 0 auto; min-height: auto; overflow: visible; }
 .ar-compact .ar-comments-list { flex: 0 0 auto; min-height: 0; overflow: visible; }
-.ar-grid-wide .ar-comments-list, .ar-grid-two .ar-comments-list { min-height: 88px; }
+.ar-comments.is-short { overflow-y: auto; }
+.ar-comments.is-short .ar-comments-list { flex: 0 0 auto; min-height: 0; overflow: visible; }
+.ar-grid-wide .ar-comments:not(.is-short) .ar-comments-list, .ar-grid-two .ar-comments:not(.is-short) .ar-comments-list { min-height: 88px; }
 .ar-assets, .ar-comments, .ar-viewer { border: 1px solid var(--divider); border-radius: 10px; background: var(--surface-raised); overflow: hidden; }
 .ar-assets { min-height: 0; display: flex; flex-direction: column; }
 .ar-pane-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--divider); font-size: 11px; font-weight: 600; color: var(--text-secondary); }
 .ar-pane-count { font-weight: 500; font-size: 10.5px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .ar-assets-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
-.ar-strip { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 4px; }
-.ar-strip .ar-asset { flex: 0 0 112px; width: 112px; padding: 4px; gap: 3px; }
-.ar-strip .ar-asset-name { -webkit-line-clamp: 1; }
+.ar-strip { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 1px 1px 3px; }
+.ar-strip .ar-asset { flex: 0 0 168px; width: 168px; flex-direction: row; align-items: center; padding: 4px 6px; gap: 6px; }
+.ar-strip .ar-asset-thumb { flex: 0 0 56px; width: 56px; height: 32px; aspect-ratio: auto; }
+.ar-strip .ar-asset-dur { display: none; }
+.ar-strip .ar-asset-body { flex: 1 1 auto; min-width: 0; gap: 2px; padding: 0; }
+.ar-strip .ar-asset-name { -webkit-line-clamp: 1; font-size: 10.5px; line-height: 1.25; }
 .ar-asset { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; }
 .ar-asset:hover { background: var(--surface-overlay); }
 .ar-asset.is-active { background: color-mix(in oklab, var(--primary) 9%, var(--surface-overlay)); border-color: color-mix(in oklab, var(--primary) 46%, transparent); }
@@ -407,7 +413,7 @@ const ASSET_REVIEW_CSS = `
 .ar-status.is-idle { background: var(--surface-base); color: var(--text-tertiary); font-weight: 500; }
 .ar-viewer { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .ar-compact .ar-viewer { flex: 0 0 auto; }
-.ar-viewer-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 6px 10px; border-bottom: 1px solid var(--divider); }
+.ar-viewer-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 5px 9px; border-bottom: 1px solid var(--divider); }
 .ar-file { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ar-file-name { font-size: 12px; font-weight: 600; line-height: 1.3; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-file-meta { font-size: 10px; line-height: 1.3; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -427,7 +433,7 @@ const ASSET_REVIEW_CSS = `
 .ar-box.is-draft { z-index: 21; pointer-events: none; border-color: #3b82f6; background: rgba(59, 130, 246, 0.14); }
 .ar-box-tag { position: absolute; top: -9px; left: -9px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; color: #111111; font: inherit; font-size: 9.5px; font-weight: 700; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
 .ar-stage-hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; padding: 3px 9px; border-radius: 6px; background: rgba(0, 0, 0, 0.78); color: #ffffff; font-size: 11px; white-space: nowrap; pointer-events: none; }
-.ar-transport { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 9px; border-top: 1px solid var(--divider); background: var(--surface-raised); }
+.ar-transport { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; padding: 6px 9px 7px; border-top: 1px solid var(--divider); background: var(--surface-raised); }
 .ar-transport-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ar-transport-spacer { flex: 1 1 auto; }
 .ar-tc { margin-left: 4px; font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -865,9 +871,10 @@ export function apply(ctx: PluginClientContext) {
     );
     const panelWidth = panelSize.width;
     const panelHeight = panelSize.height;
-    const wide = panelWidth >= 920 && panelHeight >= 480;
-    const twoCol = !wide && panelWidth >= 680 && panelHeight >= 480;
+    const wide = panelWidth >= 960;
+    const twoCol = !wide && panelWidth >= 500;
     const compact = !wide && !twoCol;
+    const shortPane = panelHeight > 0 && panelHeight < 360;
     const baseTimeline =
       (snap.timelines as Record<string, { compositionWidth?: number; compositionHeight?: number } | undefined>)[
         snap.state.timelineId
@@ -1296,83 +1303,34 @@ export function apply(ctx: PluginClientContext) {
 
     function buildAssetReviewPrompt(items: AssetReviewItem[]): string {
       const asset = activeAsset;
-      const lines: string[] = [
-        "请根据「素材审阅」中的人工标注修改当前项目成片。",
-        "",
-      ];
-      if (asset) {
-        const meta = [
-          TYPE_LABEL[String(asset.type)] ?? asset.type,
-          asset.duration ? formatSeconds(Number(asset.duration)) : null,
-          asset.width && asset.height ? `${asset.width}×${asset.height}` : null,
-        ]
-          .filter(Boolean)
-          .join("，");
-        lines.push(
-          `审阅素材：${assetLabel(asset)}（assetId=${asset.id}${meta ? `，${meta}` : ""}，${fps}fps）`,
-        );
-        const clips = timeline?.items
+      const assetMeta = asset
+        ? [
+            TYPE_LABEL[String(asset.type)] ?? asset.type,
+            asset.duration ? formatSeconds(Number(asset.duration)) : null,
+            asset.width && asset.height ? `${asset.width}×${asset.height}` : null,
+          ]
+            .filter(Boolean)
+            .join("，")
+        : null;
+      const clips =
+        asset && timeline?.items
           ? Object.values(timeline.items).filter(
               (item) => item.assetId === asset.id,
             )
           : [];
-        if (clips.length > 0) {
-          lines.push(
-            `当前时间线「${timeline?.name || "当前时间线"}」引用该素材的片段：${clips
-              .map(
-                (item) =>
-                  `${item.id ?? "?"}（时间线第 ${item.startFrame} 帧起，持续 ${item.durationFrames} 帧）`,
-              )
-              .join("；")}`,
-          );
-        } else {
-          lines.push("当前时间线暂未引用该素材（如已放入时间线请在修改前自行确认）。");
-        }
-      }
-      lines.push("", `待处理标注共 ${items.length} 条：`);
-      items.forEach((item, index) => {
-        const parts: string[] = [`${index + 1}.`];
-        if (item.general) {
-          parts.push("[整条素材意见]");
-        } else {
-          parts.push(
-            item.durationFrames > 0
-              ? `[源素材 ${formatSourceTimecode(item.sourceFrame, fps)}-${formatSourceTimecode(item.sourceFrame + item.durationFrames, fps)} / 源帧 ${item.sourceFrame} 起共 ${item.durationFrames} 帧]`
-              : `[源素材 ${formatSourceTimecode(item.sourceFrame, fps)} / 源帧 ${item.sourceFrame}]`,
-          );
-          if (item.arrow) {
-            parts.push(
-              `画面箭头 arrow=(x1=${item.arrow.x1.toFixed(2)}, y1=${item.arrow.y1.toFixed(2)} -> x2=${item.arrow.x2.toFixed(2)}, y2=${item.arrow.y2.toFixed(2)})（定义：整帧归一化坐标 0~1，从起点(x1,y1)指向问题目标(x2,y2)）`,
-            );
-          }
-          if (item.pin) {
-            parts.push(
-              `画面位置点 pin=(x=${item.pin.x.toFixed(2)}, y=${item.pin.y.toFixed(2)})（定义：x/y 为画面整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1）`,
-            );
-          }
-          if (item.box) {
-            parts.push(
-              `画面矩形框 box=(x=${item.box.x.toFixed(2)}, y=${item.box.y.toFixed(2)}, w=${item.box.w.toFixed(2)}, h=${item.box.h.toFixed(2)})（定义：整帧归一化坐标，左上角为原点，x向右、y向下，取值范围 0~1；(x,y) 是矩形框左上角，w/h 是框的宽高；只修改框内区域）`,
-            );
-          }
-        }
-        if (item.category) parts.push(`分类：${item.category}`);
-        parts.push(`内容：${item.text || "（无文字）"}`);
-        parts.push(`markerId=${item.markerId}`);
-        if (item.timelineId !== timelineId) {
-          parts.push(`（该 marker 存于时间线 ${item.timelineName}）`);
-        }
-        lines.push(parts.join(" "));
+      return buildAssetReviewPromptShared(items, {
+        asset: asset
+          ? {
+              id: asset.id,
+              label: assetLabel(asset),
+              meta: assetMeta,
+            }
+          : null,
+        timelineId,
+        timelineName: timeline?.name,
+        fps,
+        clips,
       });
-      lines.push(
-        "",
-        "执行要求：",
-        "1. 先用原生工具查看当前时间线及引用该素材的片段，按源帧 ↔ 时间线帧换算定位到对应画面后再修改；同一素材被多处引用时逐处检查。",
-        "2. 按每条标注修改；无法直接完成的要说明原因，不要静默跳过，也不要删除标注。",
-        "3. 批注 marker 的 note 是自描述结构：「【素材审阅·待处理】审阅v3｜对象=素材(...)｜位置=源帧f(时间码@fps)｜[标注=点/矩形框(...)｜标注说明=坐标定义]｜[分类=...]｜内容=...｜状态更新=...」；旧批注可能仍是「@时间码 #pin=… / #box=x,y,w,h」格式。修改完成后用 manage_markers update 只把前缀中的「待处理」改为「已处理」（即【素材审阅·已处理】），其余字段（对象/位置/标注/标注说明/分类/内容，或旧格式的 @时间码/#pin/#box/正文）保持原样，marker 颜色同步改为 green。若 marker 不在当前时间线而工具无法直接更新，请在对应片段所在时间线处理或明确说明。",
-        "4. 完成后用中文逐条汇报处理结果。",
-      );
-      return lines.join("\n");
     }
 
     async function sendAssetReviewToAi() {
@@ -1465,7 +1423,7 @@ export function apply(ctx: PluginClientContext) {
 
     const scrubPercent =
       (previewFrame / Math.max(1, currentFrames - 1)) * 100;
-    const showShortcuts = panelHeight >= 660 || wide || twoCol;
+    const showShortcuts = panelHeight >= 560;
     const stageStyle = compact
       ? { flex: "0 0 auto", height: compactStageHeight }
       : undefined;
@@ -2274,7 +2232,7 @@ export function apply(ctx: PluginClientContext) {
             <option value="">{t("分类…")}</option>
             {REVIEW_TAGS.map((tag) => (
               <option key={tag} value={tag}>
-                {tag}
+                {t(tag)}
               </option>
             ))}
           </select>
@@ -2336,7 +2294,7 @@ export function apply(ctx: PluginClientContext) {
         ),
       );
       return (
-        <aside className="ar-comments">
+        <aside className={`ar-comments ${shortPane && !compact ? "is-short" : ""}`}>
           <div className="ar-comments-head">
             <div className="ar-comments-title-row">
               <span className="ar-comments-title">
@@ -2416,8 +2374,8 @@ export function apply(ctx: PluginClientContext) {
                         </button>
                       )}
                       {item.category ? (
-                        <span className="ar-chip" title="分类">
-                          {item.category}
+                        <span className="ar-chip" title={t("分类…")}>
+                          {t(item.category)}
                         </span>
                       ) : null}
                       {item.arrow ? (
@@ -2465,7 +2423,7 @@ export function apply(ctx: PluginClientContext) {
                           >
                             <option value="">{t("分类…")}</option>
                             {REVIEW_TAGS.map((tag) => (
-                              <option key={tag} value={tag}>{tag}</option>
+                              <option key={tag} value={tag}>{t(tag)}</option>
                             ))}
                           </select>
                           <button
@@ -2703,7 +2661,7 @@ export function apply(ctx: PluginClientContext) {
           <div className="ar-grid-wide">
             <aside className="ar-assets">
               <div className="ar-pane-head">
-                <span>素材</span>
+                <span>{t("素材")}</span>
                 <span className="ar-pane-count">{mediaAssets.length}</span>
               </div>
               <div className="ar-assets-list">

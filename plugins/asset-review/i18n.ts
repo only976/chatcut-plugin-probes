@@ -121,6 +121,13 @@ const MESSAGES: Record<string, Entry> = {
   "分类…": { en: "Tag…", "zh-hant": "分類…", ja: "分類…", es: "Etiqueta…" },
   复制指令: { en: "Copy prompt", "zh-hant": "複製指令", ja: "指示をコピー", es: "Copiar prompt" },
   已取消发送: { en: "Send cancelled", "zh-hant": "已取消傳送", ja: "送信をキャンセルしました", es: "Envío cancelado" },
+  "运镜/构图": { en: "Framing / Camera", "zh-hant": "運鏡/構圖", ja: "カメラ/構図", es: "Encuadre / Cámara" },
+  局部修改: { en: "Local edit", "zh-hant": "局部修改", ja: "部分修正", es: "Edición local" },
+  画面: { en: "Visual", "zh-hant": "畫面", ja: "映像", es: "Video" },
+  字幕: { en: "Captions", "zh-hant": "字幕", ja: "字幕", es: "Subtítulos" },
+  声音: { en: "Audio", "zh-hant": "聲音", ja: "音声", es: "Audio" },
+  节奏: { en: "Pacing", "zh-hant": "節奏", ja: "テンポ", es: "Ritmo" },
+  其他: { en: "Other", "zh-hant": "其他", ja: "その他", es: "Otro" },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

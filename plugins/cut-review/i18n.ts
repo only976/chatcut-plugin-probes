@@ -114,6 +114,8 @@ const MESSAGES: Record<string, Entry> = {
   复制CSV: { zh: "复制 CSV", en: "Copy CSV", "zh-hant": "複製 CSV", ja: "CSV コピー", es: "Copiar CSV" },
   "保存 .md": { en: "Save .md", "zh-hant": "儲存 .md", ja: ".md を保存", es: "Guardar .md" },
   "保存 .csv": { en: "Save .csv", "zh-hant": "儲存 .csv", ja: ".csv を保存", es: "Guardar .csv" },
+  "运镜/构图": { en: "Framing / Camera", "zh-hant": "運鏡/構圖", ja: "カメラ/構図", es: "Encuadre / Cámara" },
+  局部修改: { en: "Local edit", "zh-hant": "局部修改", ja: "部分修正", es: "Edición local" },
   画面: { en: "Visual", "zh-hant": "畫面", ja: "映像", es: "Video" },
   字幕: { en: "Captions", "zh-hant": "字幕", ja: "字幕", es: "Subtítulos" },
   声音: { en: "Audio", "zh-hant": "聲音", ja: "音声", es: "Audio" },
