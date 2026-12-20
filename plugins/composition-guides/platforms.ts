@@ -764,6 +764,17 @@ export const PLATFORM_PROFILES: PlatformProfile[] = [
 export const DEFAULT_PLATFORM_ID = "douyin";
 export const NO_OCCLUSION_ID = "none";
 export const UNIVERSAL_VERTICAL_ID = "universal-vertical";
+export const DEFAULT_COMPARE_PLATFORMS: readonly string[] = [
+  "douyin",
+  "xiaohongshu",
+  "instagram-reels",
+];
+export const DEFAULT_COMPARE_DEVICES: readonly string[] = [
+  "standard",
+  "iphone-16-pro",
+  "android-flagship",
+  "ipad",
+];
 
 export function getAdjustedPlatformProfile(
   profile: PlatformProfile,

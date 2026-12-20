@@ -4,6 +4,8 @@ import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 import type { PluginHostContext } from "@chatcut/plugin";
 import { z } from "zod";
 import {
+  DEFAULT_COMPARE_DEVICES,
+  DEFAULT_COMPARE_PLATFORMS,
   DEFAULT_DEVICE_ID,
   DEFAULT_PLATFORM_ID,
   DEVICE_PROFILES,
@@ -13,13 +15,32 @@ import {
 
 export const inject = ["project", "storageDomain", "typert", "capture"];
 
+const COMPARE_PLATFORM_IDS = PLATFORM_PROFILES.map((platform) => platform.id);
 const PLATFORM_IDS = [
-  ...PLATFORM_PROFILES.map((platform) => platform.id),
+  ...COMPARE_PLATFORM_IDS,
   NO_OCCLUSION_ID,
 ];
 const DEVICE_IDS = DEVICE_PROFILES.map((device) => device.id);
 const platformSchema = z.enum(PLATFORM_IDS as [string, ...string[]]);
 const deviceSchema = z.enum(DEVICE_IDS as [string, ...string[]]);
+
+function normalizeCompareList(
+  raw: unknown,
+  allowed: readonly string[],
+  fallback: readonly string[],
+): string[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const allowedSet = new Set(allowed);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    if (!allowedSet.has(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out.length > 0 ? out : [...fallback];
+}
 
 const prefsSchema = z.object({
   configured: z.boolean(),
@@ -38,6 +59,8 @@ const prefsSchema = z.object({
   mockBio: z.string().max(200).optional().default(""),
   mockAvatarUrl: z.string().max(120_000).optional().default(""),
   device: deviceSchema.optional().default(DEFAULT_DEVICE_ID),
+  comparePlatforms: z.array(z.string()).optional(),
+  compareDevices: z.array(z.string()).optional(),
 });
 
 // Permissive stored schema keeps older records (from the 4-aspect version)
@@ -61,6 +84,8 @@ const storedPrefsSchema = z.object({
   mockCaption: z.string().optional(),
   mockBio: z.string().optional(),
   mockAvatarUrl: z.string().optional(),
+  comparePlatforms: z.array(z.string()).optional(),
+  compareDevices: z.array(z.string()).optional(),
 });
 const stateSchema = z.object({ prefs: storedPrefsSchema });
 const spec = defineDomain({
@@ -86,6 +111,8 @@ type Prefs = {
   mockBio: string;
   mockAvatarUrl: string;
   device: string;
+  comparePlatforms: string[];
+  compareDevices: string[];
 };
 
 const DEFAULT_PREFS: Prefs = {
@@ -105,6 +132,8 @@ const DEFAULT_PREFS: Prefs = {
   mockBio: "",
   mockAvatarUrl: "",
   device: DEFAULT_DEVICE_ID,
+  comparePlatforms: [...DEFAULT_COMPARE_PLATFORMS],
+  compareDevices: [...DEFAULT_COMPARE_DEVICES],
 };
 
 function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Prefs {
@@ -140,6 +169,16 @@ function normalizePrefs(raw: z.infer<typeof storedPrefsSchema> | undefined): Pre
       typeof raw.device === "string" && DEVICE_IDS.includes(raw.device)
         ? raw.device
         : DEFAULT_DEVICE_ID,
+    comparePlatforms: normalizeCompareList(
+      raw.comparePlatforms,
+      COMPARE_PLATFORM_IDS,
+      DEFAULT_COMPARE_PLATFORMS,
+    ),
+    compareDevices: normalizeCompareList(
+      raw.compareDevices,
+      DEVICE_IDS,
+      DEFAULT_COMPARE_DEVICES,
+    ),
   };
 }
 
@@ -195,6 +234,8 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockBio: string;
       mockAvatarUrl: string;
       device: string;
+      comparePlatforms: string[];
+      compareDevices: string[];
     };
   }> {
     return this.withStorageLock(async () => {
@@ -226,6 +267,8 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockBio?: string;
       mockAvatarUrl?: string;
       device?: string;
+      comparePlatforms?: string[];
+      compareDevices?: string[];
     };
   }): Promise<{
     prefs: {
@@ -245,6 +288,8 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockBio: string;
       mockAvatarUrl: string;
       device: string;
+      comparePlatforms: string[];
+      compareDevices: string[];
     };
   }> {
     const parsed = prefsSchema.parse(input.prefs);
@@ -258,6 +303,16 @@ export class CompositionGuidesService extends TypertRemoteService {
       mockBio: parsed.mockBio ?? "",
       mockAvatarUrl: parsed.mockAvatarUrl ?? "",
       device: parsed.device ?? DEFAULT_DEVICE_ID,
+      comparePlatforms: normalizeCompareList(
+        parsed.comparePlatforms,
+        COMPARE_PLATFORM_IDS,
+        DEFAULT_COMPARE_PLATFORMS,
+      ),
+      compareDevices: normalizeCompareList(
+        parsed.compareDevices,
+        DEVICE_IDS,
+        DEFAULT_COMPARE_DEVICES,
+      ),
     };
     return this.withStorageLock(async () => {
       const db = await (this.host as any).storageDomain.open(spec);

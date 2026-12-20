@@ -6,10 +6,12 @@ import type {
   ViewerOverlayProps,
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CATALOGS } from "./i18n";
 import {
   computePlaybackLayout,
+  DEFAULT_COMPARE_DEVICES,
+  DEFAULT_COMPARE_PLATFORMS,
   DEFAULT_DEVICE_ID,
   DEFAULT_PLATFORM_ID,
   DEVICE_PROFILES,
@@ -23,7 +25,6 @@ import {
   resolveDeviceProfile,
   resolvePlatformProfile,
   resolveUiElementDisplay,
-  shouldUseCoverFit,
   UNIVERSAL_VERTICAL_ID,
   type DeviceProfile,
   type MockPreviewContent,
@@ -58,7 +59,29 @@ type Prefs = {
   mockBio: string;
   mockAvatarUrl: string;
   device: string;
+  comparePlatforms: string[];
+  compareDevices: string[];
 };
+
+function normalizeIdList(
+  raw: unknown,
+  allowed: readonly string[],
+  fallback: readonly string[],
+): string[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const allowedSet = new Set(allowed);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !allowedSet.has(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out.length > 0 ? out : [...fallback];
+}
+
+const COMPARE_PLATFORM_IDS = PLATFORM_PROFILES.map((p) => p.id);
+const COMPARE_DEVICE_IDS = DEVICE_PROFILES.map((d) => d.id);
 
 function extractMockContent(state: Prefs): MockPreviewContent {
   return {
@@ -677,6 +700,8 @@ export function apply(ctx: PluginClientContext) {
     mockBio: "",
     mockAvatarUrl: "",
     device: DEFAULT_DEVICE_ID,
+    comparePlatforms: [...DEFAULT_COMPARE_PLATFORMS],
+    compareDevices: [...DEFAULT_COMPARE_DEVICES],
   };
   const subscribePrefs = (fn: () => void) => {
     listeners.add(fn);
@@ -691,9 +716,20 @@ export function apply(ctx: PluginClientContext) {
 
   void remote.compositionGuides.loadPrefs().then((res) => {
     if (res.ok) {
+      const loaded = res.value.prefs as Partial<Prefs>;
       setPrefs({
-        ...(res.value.prefs as Prefs),
-        device: (res.value.prefs as Partial<Prefs>).device || DEFAULT_DEVICE_ID,
+        ...(loaded as Prefs),
+        device: loaded.device || DEFAULT_DEVICE_ID,
+        comparePlatforms: normalizeIdList(
+          loaded.comparePlatforms,
+          COMPARE_PLATFORM_IDS,
+          DEFAULT_COMPARE_PLATFORMS,
+        ),
+        compareDevices: normalizeIdList(
+          loaded.compareDevices,
+          COMPARE_DEVICE_IDS,
+          DEFAULT_COMPARE_DEVICES,
+        ),
       });
     }
   });
@@ -2950,6 +2986,58 @@ export function apply(ctx: PluginClientContext) {
       );
     }
 
+    const comparePlatforms = normalizeIdList(
+      state.comparePlatforms,
+      COMPARE_PLATFORM_IDS,
+      DEFAULT_COMPARE_PLATFORMS,
+    );
+    const compareDevices = normalizeIdList(
+      state.compareDevices,
+      COMPARE_DEVICE_IDS,
+      DEFAULT_COMPARE_DEVICES,
+    );
+    const availableComparePlatforms = PLATFORM_PROFILES.filter(
+      (p) => !comparePlatforms.includes(p.id),
+    );
+    const availableCompareDevices = DEVICE_PROFILES.filter(
+      (d) => !compareDevices.includes(d.id),
+    );
+    const isDefaultMatrix =
+      comparePlatforms.length === DEFAULT_COMPARE_PLATFORMS.length &&
+      comparePlatforms.every((id, idx) => id === DEFAULT_COMPARE_PLATFORMS[idx]) &&
+      compareDevices.length === DEFAULT_COMPARE_DEVICES.length &&
+      compareDevices.every((id, idx) => id === DEFAULT_COMPARE_DEVICES[idx]);
+
+    const addComparePlatform = (pid: string) => {
+      if (!COMPARE_PLATFORM_IDS.includes(pid) || comparePlatforms.includes(pid)) return;
+      void update({ ...state, comparePlatforms: [...comparePlatforms, pid] });
+    };
+    const removeComparePlatform = (pid: string) => {
+      if (comparePlatforms.length <= 1) return;
+      void update({
+        ...state,
+        comparePlatforms: comparePlatforms.filter((id) => id !== pid),
+      });
+    };
+    const addCompareDevice = (did: string) => {
+      if (!COMPARE_DEVICE_IDS.includes(did) || compareDevices.includes(did)) return;
+      void update({ ...state, compareDevices: [...compareDevices, did] });
+    };
+    const removeCompareDevice = (did: string) => {
+      if (compareDevices.length <= 1) return;
+      void update({
+        ...state,
+        compareDevices: compareDevices.filter((id) => id !== did),
+      });
+    };
+    const resetCompareMatrix = () => {
+      void update({
+        ...state,
+        comparePlatforms: [...DEFAULT_COMPARE_PLATFORMS],
+        compareDevices: [...DEFAULT_COMPARE_DEVICES],
+      });
+    };
+
     const visibleWarnings = showAllWarnings
       ? warnings.slice(0, 24)
       : warnings.slice(0, 5);
@@ -3117,205 +3205,534 @@ export function apply(ctx: PluginClientContext) {
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
         {panelTab === "compare" ? (
-          <div className="space-y-3">
-            <div className="text-text-tertiary text-[11px]">
-              {t("同屏对比 4 大竖屏平台遮挡区与安全框（点击任意卡片可切换主 Viewer 参考线；勾选「文案展开 / 电商挂车」时同步叠加模拟）。")}
-            </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
-                gap: 10,
-              }}
-            >
-              {["douyin", "xiaohongshu", "wechat-channels", "instagram-reels"].map((pid) => {
-                const rawP = resolvePlatformProfile(pid, compW, compH);
-                const p = getAdjustedPlatformProfile(rawP, {
-                  expandedCaption: state.expandedCaption,
-                  commerceCart: state.commerceCart,
-                  adMode: state.adMode,
-                  device: activeDevice,
-                });
-                const pWarnings = computeWarnings(snap, p);
-                const selected = state.platform === pid;
-                return (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-text-tertiary min-w-0 text-[11px]">
+                {t("compare.matrixHint")}
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {availableComparePlatforms.length > 0 && (
+                  <select
+                    aria-label={t("+ 添加平台行")}
+                    className="border-divider bg-surface-overlay text-text-primary h-7 rounded-md border px-2 text-[11px]"
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if (val) addComparePlatform(val);
+                    }}
+                    value=""
+                  >
+                    <option value="">{t("+ 添加平台行")}</option>
+                    {availableComparePlatforms.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {formatPlatformOptionLabel({
+                          id: item.id,
+                          name: t(`platform.${item.id}.name`),
+                          ratioLabel: item.ratioLabel,
+                        })}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {availableCompareDevices.length > 0 && (
+                  <select
+                    aria-label={t("+ 添加机型列")}
+                    className="border-divider bg-surface-overlay text-text-primary h-7 rounded-md border px-2 text-[11px]"
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if (val) addCompareDevice(val);
+                    }}
+                    value=""
+                  >
+                    <option value="">{t("+ 添加机型列")}</option>
+                    {availableCompareDevices.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {t(`device.${item.id}.short`)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {!isDefaultMatrix && (
                   <button
-                    className={`border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-colors ${selected ? "ring-primary ring-1" : "hover:bg-surface-elevated"}`}
-                    key={pid}
-                    onClick={() =>
-                      void update({ ...state, platform: pid, visible: true })
-                    }
+                    className="border-divider text-text-secondary hover:bg-surface-elevated hover:text-text-primary h-7 rounded-md border px-2 text-[11px]"
+                    onClick={resetCompareMatrix}
                     type="button"
                   >
-                    <div className="flex items-center justify-between gap-1 text-xs">
-                      <span className="font-medium">{t(`platform.${p.id}.name`)} ({p.ratioLabel})</span>
-                      <span
-                        className={
-                          pWarnings.length > 0
-                            ? "text-destructive text-[10px] font-medium"
-                            : "text-success text-[10px] font-medium"
-                        }
-                      >
-                        {pWarnings.length > 0 ? t("{n} 碰撞", { n: pWarnings.length }) : t("安全短")}
-                      </span>
-                    </div>
+                    {t("恢复默认")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="w-full overflow-x-auto pb-1">
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: `128px repeat(${compareDevices.length}, minmax(168px, 210px))`,
+                  gap: 8,
+                  alignItems: "stretch",
+                  minWidth: "max-content",
+                }}
+              >
+                {/* Top-left matrix corner */}
+                <div
+                  className="bg-background border-divider flex flex-col justify-center rounded-xl border px-2.5 py-2"
+                  style={{ position: "sticky", left: 0, zIndex: 10 }}
+                >
+                  <span className="text-text-secondary text-[11px] font-medium">
+                    {t("平台 \\ 机型")}
+                  </span>
+                  <span className="text-text-tertiary text-[10px] tabular-nums">
+                    {comparePlatforms.length}×{compareDevices.length}
+                  </span>
+                </div>
+
+                {/* Column headers (devices) */}
+                {compareDevices.map((did) => {
+                  const dev = resolveDeviceProfile(did);
+                  return (
                     <div
-                      className="relative w-full overflow-hidden rounded-lg bg-black"
-                      style={{ aspectRatio: `${p.ratio}` }}
+                      className="border-divider bg-surface-overlay flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2"
+                      key={`col-${did}`}
+                      title={t(`device.${dev.id}.hint`)}
                     >
-                      {capturedImg ? (
-                        <img
-                          alt=""
-                          className={
-                            shouldUseCoverFit(compW, compH, p)
-                              ? "h-full w-full object-cover"
-                              : "h-full w-full object-contain"
-                          }
-                          src={capturedImg.src}
-                        />
-                      ) : (
-                        <div className="text-text-tertiary flex h-full w-full items-center justify-center text-[10px]">
-                          {t("点击右上角捕获当前帧")}
-                        </div>
+                      <span className="text-text-primary min-w-0 truncate text-[11px] font-medium">
+                        {t(`device.${dev.id}.short`)}
+                      </span>
+                      {compareDevices.length > 1 && (
+                        <button
+                          aria-label={t("移除机型列")}
+                          className="text-text-tertiary hover:bg-surface-elevated hover:text-text-primary flex h-4 w-4 shrink-0 items-center justify-center rounded text-xs leading-none"
+                          onClick={() => removeCompareDevice(did)}
+                          title={t("移除机型列")}
+                          type="button"
+                        >
+                          ×
+                        </button>
                       )}
-                      {p.zones.map((z) => (
-                        <div
-                          key={z.id}
-                          style={{
-                            position: "absolute",
-                            left: `${z.rect.x * 100}%`,
-                            top: `${z.rect.y * 100}%`,
-                            width: `${z.rect.w * 100}%`,
-                            height: `${z.rect.h * 100}%`,
-                            backgroundColor:
-                              z.severity === "blocking"
-                                ? "rgba(239,68,68,0.28)"
-                                : "rgba(245,158,11,0.22)",
-                            border: `1px solid ${z.severity === "blocking" ? "rgba(239,68,68,0.7)" : "rgba(245,158,11,0.6)"}`,
-                            pointerEvents: "none",
-                          }}
-                        />
-                      ))}
+                    </div>
+                  );
+                })}
+
+                {/* Matrix rows (platforms) */}
+                {comparePlatforms.map((pid) => {
+                  const rawP = resolvePlatformProfile(pid, compW, compH);
+                  const rowMaxH = rawP.ratio > 1 ? 128 : 196;
+                  const rowMaxW = 160;
+                  return (
+                    <Fragment key={`row-${pid}`}>
+                      {/* Sticky left row header (platform) */}
                       <div
-                        style={{
-                          position: "absolute",
-                          left: `${p.safeZone.x * 100}%`,
-                          top: `${p.safeZone.y * 100}%`,
-                          width: `${p.safeZone.w * 100}%`,
-                          height: `${p.safeZone.h * 100}%`,
-                          border: "1.5px dashed rgba(16,185,129,0.92)",
-                          backgroundColor: "rgba(16,185,129,0.06)",
-                          pointerEvents: "none",
-                        }}
-                      />
-                      {mockEnabled &&
-                        p.uiElements.map((element) => {
-                          const resolved = resolveUiElementDisplay(
-                            element,
-                            p.id,
-                            mockContent,
-                          );
-                          if (!resolved.isCustom) return null;
-                          if (element.kind === "icon" && element.role === "avatar") {
-                            return (
-                              <div
-                                key={element.id}
-                                style={{
-                                  position: "absolute",
-                                  left: `${element.x * 100}%`,
-                                  top: `${element.y * 100}%`,
-                                  width: `${element.size * 100}%`,
-                                  aspectRatio: "1 / 1",
-                                  transform: "translate(-50%, -50%)",
-                                  borderRadius: "50%",
-                                  border: "1px solid rgba(255,255,255,0.92)",
-                                  overflow: "hidden",
-                                  background: "linear-gradient(135deg, #334155, #0f172a)",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  color: "#fff",
-                                  fontSize: 8,
-                                  fontWeight: 700,
-                                  pointerEvents: "none",
-                                }}
+                        className="border-divider bg-surface-overlay flex flex-col justify-between gap-2 rounded-xl border p-2.5"
+                        style={{ position: "sticky", left: 0, zIndex: 10 }}
+                      >
+                        <div className="flex items-start justify-between gap-1">
+                          <span className="text-text-primary text-xs font-medium leading-snug">
+                            {t(`platform.${pid}.name`)}
+                          </span>
+                          {comparePlatforms.length > 1 && (
+                            <button
+                              aria-label={t("移除平台行")}
+                              className="text-text-tertiary hover:bg-surface-elevated hover:text-text-primary flex h-4 w-4 shrink-0 items-center justify-center rounded text-xs leading-none"
+                              onClick={() => removeComparePlatform(pid)}
+                              title={t("移除平台行")}
+                              type="button"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-col gap-0.5 text-[10px]">
+                          <span className="bg-surface-elevated text-text-secondary w-fit rounded px-1.5 py-0.5 font-medium tabular-nums">
+                            {rawP.ratioLabel}
+                          </span>
+                          <span className="text-text-tertiary tabular-nums">
+                            {rawP.referenceFrame}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Cells (platform × device) */}
+                      {compareDevices.map((did) => {
+                        const dev = resolveDeviceProfile(did);
+                        const p = getAdjustedPlatformProfile(rawP, {
+                          expandedCaption: state.expandedCaption,
+                          commerceCart: state.commerceCart,
+                          adMode: state.adMode,
+                          device: dev,
+                        });
+                        const cellLayout = computePlaybackLayout(compW, compH, p);
+                        const pWarnings = computeWarnings(snap, p);
+                        const selected =
+                          state.platform === pid && state.device === did;
+                        const screenW =
+                          rowMaxW / rowMaxH > p.ratio
+                            ? rowMaxH * p.ratio
+                            : rowMaxW;
+                        const screenH =
+                          rowMaxW / rowMaxH > p.ratio
+                            ? rowMaxH
+                            : rowMaxW / p.ratio;
+                        return (
+                          <button
+                            className={`border-divider bg-surface-overlay flex flex-col gap-1.5 rounded-xl border p-2 text-left transition-colors ${selected ? "ring-primary ring-2" : "hover:bg-surface-elevated"}`}
+                            key={`${pid}::${did}`}
+                            onClick={() =>
+                              void update({
+                                ...state,
+                                platform: pid,
+                                device: did,
+                                visible: true,
+                              })
+                            }
+                            type="button"
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              <span className="text-text-tertiary tabular-nums">
+                                {p.ratioLabel}
+                              </span>
+                              <span
+                                className={
+                                  pWarnings.length > 0
+                                    ? "text-destructive font-medium"
+                                    : "text-success font-medium"
+                                }
                               >
-                                {resolved.avatarUrl ? (
-                                  <img
-                                    alt=""
-                                    src={resolved.avatarUrl}
-                                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                                  />
-                                ) : (
-                                  resolved.avatarInitial || t("avatar.me")
-                                )}
-                              </div>
-                            );
-                          }
-                          if (element.kind === "pill") {
-                            return (
+                                {pWarnings.length > 0
+                                  ? t("{n} 碰撞", { n: pWarnings.length })
+                                  : t("安全短")}
+                              </span>
+                            </div>
+                            <div
+                              className="flex w-full items-center justify-center overflow-hidden rounded-lg"
+                              style={{
+                                height: rowMaxH + 12,
+                                padding: 6,
+                                boxSizing: "border-box",
+                                background:
+                                  "linear-gradient(180deg, #f8fafc 0%, #e9eef4 100%)",
+                                border: "1px solid rgba(148,163,184,0.25)",
+                              }}
+                            >
                               <div
-                                key={element.id}
                                 style={{
-                                  position: "absolute",
-                                  left: `${(element.x - element.w / 2) * 100}%`,
-                                  top: `${(element.y - element.h / 2) * 100}%`,
-                                  width: `${element.w * 100}%`,
-                                  height: `${element.h * 100}%`,
-                                  borderRadius: 4,
-                                  backgroundColor: "rgba(15,23,42,0.74)",
-                                  color: "#fff",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 3,
-                                  padding: "0 3px",
+                                  position: "relative",
+                                  width: screenW,
+                                  height: screenH,
+                                  flexShrink: 0,
+                                  backgroundColor: "#000",
+                                  overflow: "hidden",
+                                  borderRadius: Math.max(
+                                    4,
+                                    Math.round(dev.borderRadius * 0.55),
+                                  ),
+                                  border: `${Math.max(1, Math.min(2, dev.bezelPx))}px solid rgba(15,23,42,${dev.id === DEFAULT_DEVICE_ID ? 0.3 : 0.82})`,
                                   boxSizing: "border-box",
-                                  overflow: "hidden",
-                                  whiteSpace: "nowrap",
-                                  textOverflow: "ellipsis",
-                                  fontSize: 7.5,
-                                  fontWeight: element.role === "author" ? 700 : 500,
-                                  pointerEvents: "none",
                                 }}
                               >
-                                {resolved.showInlineAvatar && (
-                                  <span
+                                {capturedImg ? (
+                                  <div
                                     style={{
-                                      width: 10,
-                                      height: 10,
-                                      borderRadius: "50%",
+                                      position: "absolute",
+                                      left: `${(cellLayout.video.x / cellLayout.viewportW) * 100}%`,
+                                      top: `${(cellLayout.video.y / cellLayout.viewportH) * 100}%`,
+                                      width: `${(cellLayout.video.w / cellLayout.viewportW) * 100}%`,
+                                      height: `${(cellLayout.video.h / cellLayout.viewportH) * 100}%`,
                                       overflow: "hidden",
-                                      background: "#334155",
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      justifyContent: "center",
-                                      fontSize: 6,
-                                      flexShrink: 0,
+                                      backgroundColor: "#000",
                                     }}
                                   >
-                                    {resolved.avatarUrl ? (
-                                      <img
-                                        alt=""
-                                        src={resolved.avatarUrl}
-                                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                                      />
-                                    ) : (
-                                      resolved.avatarInitial || t("avatar.me")
-                                    )}
-                                  </span>
+                                    <img
+                                      alt=""
+                                      src={capturedImg.src}
+                                      style={{
+                                        width: "100%",
+                                        height: "100%",
+                                        display: "block",
+                                      }}
+                                    />
+                                  </div>
+                                ) : (
+                                  <div className="text-text-tertiary flex h-full w-full items-center justify-center px-1 text-center text-[9px] leading-tight">
+                                    {t("点击右上角捕获当前帧")}
+                                  </div>
                                 )}
-                                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                                  {localizeResolvedAuthorSuffix(p.id, resolved.text)}
-                                </span>
+                                {p.zones.map((z) => (
+                                  <div
+                                    key={z.id}
+                                    style={{
+                                      position: "absolute",
+                                      left: `${z.rect.x * 100}%`,
+                                      top: `${z.rect.y * 100}%`,
+                                      width: `${z.rect.w * 100}%`,
+                                      height: `${z.rect.h * 100}%`,
+                                      backgroundColor:
+                                        z.severity === "blocking"
+                                          ? "rgba(239,68,68,0.28)"
+                                          : "rgba(245,158,11,0.22)",
+                                      border: `1px solid ${z.severity === "blocking" ? "rgba(239,68,68,0.7)" : "rgba(245,158,11,0.6)"}`,
+                                      pointerEvents: "none",
+                                    }}
+                                  />
+                                ))}
+                                <div
+                                  style={{
+                                    position: "absolute",
+                                    left: `${p.safeZone.x * 100}%`,
+                                    top: `${p.safeZone.y * 100}%`,
+                                    width: `${p.safeZone.w * 100}%`,
+                                    height: `${p.safeZone.h * 100}%`,
+                                    border: "1.5px dashed rgba(16,185,129,0.92)",
+                                    backgroundColor: "rgba(16,185,129,0.06)",
+                                    pointerEvents: "none",
+                                  }}
+                                />
+                                {mockEnabled &&
+                                  p.uiElements.map((element) => {
+                                    const resolved = resolveUiElementDisplay(
+                                      element,
+                                      p.id,
+                                      mockContent,
+                                    );
+                                    if (!resolved.isCustom) return null;
+                                    if (
+                                      element.kind === "icon" &&
+                                      element.role === "avatar"
+                                    ) {
+                                      return (
+                                        <div
+                                          key={element.id}
+                                          style={{
+                                            position: "absolute",
+                                            left: `${element.x * 100}%`,
+                                            top: `${element.y * 100}%`,
+                                            width: `${element.size * 100}%`,
+                                            aspectRatio: "1 / 1",
+                                            transform: "translate(-50%, -50%)",
+                                            borderRadius: "50%",
+                                            border:
+                                              "1px solid rgba(255,255,255,0.92)",
+                                            overflow: "hidden",
+                                            background:
+                                              "linear-gradient(135deg, #334155, #0f172a)",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            color: "#fff",
+                                            fontSize: 7,
+                                            fontWeight: 700,
+                                            pointerEvents: "none",
+                                          }}
+                                        >
+                                          {resolved.avatarUrl ? (
+                                            <img
+                                              alt=""
+                                              src={resolved.avatarUrl}
+                                              style={{
+                                                width: "100%",
+                                                height: "100%",
+                                                objectFit: "cover",
+                                                display: "block",
+                                              }}
+                                            />
+                                          ) : (
+                                            resolved.avatarInitial ||
+                                            t("avatar.me")
+                                          )}
+                                        </div>
+                                      );
+                                    }
+                                    if (element.kind === "pill") {
+                                      return (
+                                        <div
+                                          key={element.id}
+                                          style={{
+                                            position: "absolute",
+                                            left: `${(element.x - element.w / 2) * 100}%`,
+                                            top: `${(element.y - element.h / 2) * 100}%`,
+                                            width: `${element.w * 100}%`,
+                                            height: `${element.h * 100}%`,
+                                            borderRadius: 3,
+                                            backgroundColor:
+                                              "rgba(15,23,42,0.74)",
+                                            color: "#fff",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: 2,
+                                            padding: "0 2px",
+                                            boxSizing: "border-box",
+                                            overflow: "hidden",
+                                            whiteSpace: "nowrap",
+                                            textOverflow: "ellipsis",
+                                            fontSize: 6.5,
+                                            fontWeight:
+                                              element.role === "author"
+                                                ? 700
+                                                : 500,
+                                            pointerEvents: "none",
+                                          }}
+                                        >
+                                          {resolved.showInlineAvatar && (
+                                            <span
+                                              style={{
+                                                width: 8,
+                                                height: 8,
+                                                borderRadius: "50%",
+                                                overflow: "hidden",
+                                                background: "#334155",
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                justifyContent: "center",
+                                                fontSize: 5.5,
+                                                flexShrink: 0,
+                                              }}
+                                            >
+                                              {resolved.avatarUrl ? (
+                                                <img
+                                                  alt=""
+                                                  src={resolved.avatarUrl}
+                                                  style={{
+                                                    width: "100%",
+                                                    height: "100%",
+                                                    objectFit: "cover",
+                                                    display: "block",
+                                                  }}
+                                                />
+                                              ) : (
+                                                resolved.avatarInitial ||
+                                                t("avatar.me")
+                                              )}
+                                            </span>
+                                          )}
+                                          <span
+                                            style={{
+                                              overflow: "hidden",
+                                              textOverflow: "ellipsis",
+                                            }}
+                                          >
+                                            {localizeResolvedAuthorSuffix(
+                                              p.id,
+                                              resolved.text,
+                                            )}
+                                          </span>
+                                        </div>
+                                      );
+                                    }
+                                    return null;
+                                  })}
+                                {/* Miniature hardware chrome */}
+                                {dev.cutout === "dynamic-island" &&
+                                  p.ratio <= 1 && (
+                                    <div
+                                      style={{
+                                        position: "absolute",
+                                        left: "50%",
+                                        top: "1.6%",
+                                        width: "28%",
+                                        height: "3%",
+                                        minHeight: 4,
+                                        maxHeight: 8,
+                                        transform: "translateX(-50%)",
+                                        borderRadius: 999,
+                                        backgroundColor: "#050507",
+                                        pointerEvents: "none",
+                                        zIndex: 5,
+                                      }}
+                                    />
+                                  )}
+                                {dev.cutout === "punch-hole" &&
+                                  p.ratio <= 1 && (
+                                    <div
+                                      style={{
+                                        position: "absolute",
+                                        left: "50%",
+                                        top: "1.8%",
+                                        width: 4,
+                                        height: 4,
+                                        transform: "translateX(-50%)",
+                                        borderRadius: 999,
+                                        backgroundColor: "#050507",
+                                        boxShadow:
+                                          "0 0 0 1px rgba(255,255,255,0.22)",
+                                        pointerEvents: "none",
+                                        zIndex: 5,
+                                      }}
+                                    />
+                                  )}
+                                {dev.cutout === "fold-crease" && (
+                                  <div
+                                    style={{
+                                      position: "absolute",
+                                      left: "50%",
+                                      top: 0,
+                                      bottom: 0,
+                                      width: 2,
+                                      transform: "translateX(-50%)",
+                                      background:
+                                        "linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent)",
+                                      pointerEvents: "none",
+                                      zIndex: 4,
+                                    }}
+                                  />
+                                )}
+                                {dev.cutout === "browser-bar" && (
+                                  <div
+                                    style={{
+                                      position: "absolute",
+                                      left: 0,
+                                      right: 0,
+                                      top: 0,
+                                      height: "4.8%",
+                                      minHeight: 6,
+                                      maxHeight: 10,
+                                      backgroundColor: "rgba(15,23,42,0.9)",
+                                      borderBottom:
+                                        "1px solid rgba(148,163,184,0.25)",
+                                      pointerEvents: "none",
+                                      zIndex: 5,
+                                    }}
+                                  />
+                                )}
+                                {dev.hasAndroidNav && p.ratio <= 1 && (
+                                  <div
+                                    style={{
+                                      position: "absolute",
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      height: "6.5%",
+                                      minHeight: 6,
+                                      maxHeight: 10,
+                                      backgroundColor: "rgba(0,0,0,0.58)",
+                                      pointerEvents: "none",
+                                      zIndex: 5,
+                                    }}
+                                  />
+                                )}
+                                {dev.hasHomeBar && (
+                                  <div
+                                    style={{
+                                      position: "absolute",
+                                      left: "50%",
+                                      bottom: "1.6%",
+                                      width: "36%",
+                                      height: 2,
+                                      transform: "translateX(-50%)",
+                                      borderRadius: 999,
+                                      backgroundColor: "rgba(255,255,255,0.8)",
+                                      pointerEvents: "none",
+                                      zIndex: 5,
+                                    }}
+                                  />
+                                )}
                               </div>
-                            );
-                          }
-                          return null;
-                        })}
-                    </div>
-                  </button>
-                );
-              })}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </Fragment>
+                  );
+                })}
+              </div>
             </div>
           </div>
         ) : panelTab === "feed" ? (
