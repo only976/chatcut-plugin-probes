@@ -1,7 +1,10 @@
 import { translateFor } from "./i18n";
 import type { FileActions } from "@chatcut/plugin";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ShortcutConflictReport } from "./conflict-detector";
+import type {
+  AgentShortcutMatchResult,
+  ShortcutConflictReport,
+} from "./conflict-detector";
 import type { SelectionContextSummary } from "./palette";
 import { checkRequirement } from "./palette";
 import {
@@ -78,6 +81,7 @@ export type QuickActionsPanelProps = {
   shortcutStatuses: Readonly<Record<string, { ok: boolean; error?: string }>>;
   shortcutReports: Readonly<Record<string, ShortcutConflictReport>>;
   paletteLauncherKeys: string;
+  canAgentMatch?: boolean;
   fileActions?: FileActions;
   t?: (key: string, params?: Record<string, string | number>) => string;
   onOpenPalette: () => void;
@@ -114,6 +118,8 @@ export type QuickActionsPanelProps = {
     remaining: number;
     message: string;
   }>;
+  onAgentMatchShortcuts: () => Promise<AgentShortcutMatchResult>;
+  onCancelAgentMatch?: () => void;
   onExportBundle: () => Promise<string>;
   onImportBundle: (json: string) => Promise<{
     macrosCount: number;
@@ -128,6 +134,7 @@ export function QuickActionsWorkspacePanel({
   shortcutStatuses,
   shortcutReports,
   paletteLauncherKeys,
+  canAgentMatch = false,
   fileActions,
   t,
   onOpenPalette,
@@ -145,6 +152,8 @@ export function QuickActionsWorkspacePanel({
   onTestShortcut,
   onRunConflictAudit,
   onAutoFixConflicts,
+  onAgentMatchShortcuts,
+  onCancelAgentMatch,
   onExportBundle,
   onImportBundle,
 }: QuickActionsPanelProps) {
@@ -182,6 +191,9 @@ export function QuickActionsWorkspacePanel({
     spec: ShortcutSpec;
     report: ShortcutConflictReport;
   } | null>(null);
+  const [agentMatching, setAgentMatching] = useState(false);
+  const [agentMatchResult, setAgentMatchResult] =
+    useState<AgentShortcutMatchResult | null>(null);
 
   // Macro & preset studio state
   const [selectedMacroId, setSelectedMacroId] = useState<string>(
@@ -881,6 +893,50 @@ export function QuickActionsWorkspacePanel({
               >
                 {tr("重新检测")}
               </button>
+              {agentMatching ? (
+                <>
+                  <button
+                    className="qa-btn is-sm is-primary"
+                    disabled
+                    type="button"
+                  >
+                    {tr("✦ Agent 匹配中…")}
+                  </button>
+                  <button
+                    className="qa-btn is-sm"
+                    onClick={() => onCancelAgentMatch?.()}
+                    type="button"
+                  >
+                    {tr("取消")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  className={`qa-btn is-sm ${
+                    errorCount > 0 || warningCount > 0 ? "is-primary" : ""
+                  }`}
+                  disabled={busy || !canAgentMatch}
+                  onClick={async () => {
+                    setAgentMatching(true);
+                    setAgentMatchResult(null);
+                    try {
+                      const res = await onAgentMatchShortcuts();
+                      setAgentMatchResult(res);
+                      setToast({ ok: res.ok, message: res.message });
+                    } finally {
+                      setAgentMatching(false);
+                    }
+                  }}
+                  title={
+                    canAgentMatch
+                      ? tr("让 Agent 分析冲突与语义，自动匹配一套无冲突热键")
+                      : tr("当前宿主未提供 AI 对话服务")
+                  }
+                  type="button"
+                >
+                  {tr("✦ Agent 智能匹配")}
+                </button>
+              )}
               {errorCount > 0 && (
                 <button
                   className="qa-btn is-sm is-danger"
@@ -942,6 +998,77 @@ export function QuickActionsWorkspacePanel({
                   ? ` · 推荐改用 ${formatShortcutSpec(probeResult.report.suggestedSpec)}`
                   : ""}
               </span>
+            </div>
+          )}
+
+          {agentMatching && (
+            <div className="qa-probe-result is-wait">
+              <strong>{tr("Agent 正在分析当前热键冲突并匹配最优无冲突方案…")}</strong>
+            </div>
+          )}
+
+          {agentMatchResult && !agentMatching && (
+            <div
+              className={`qa-probe-result ${
+                agentMatchResult.ok
+                  ? agentMatchResult.skippedCount > 0
+                    ? "is-warn"
+                    : "is-ok"
+                  : "is-err"
+              }`}
+              style={{ position: "relative", paddingRight: 28 }}
+            >
+              <button
+                aria-label={tr("关闭提示")}
+                onClick={() => setAgentMatchResult(null)}
+                style={{
+                  position: "absolute",
+                  top: 4,
+                  right: 6,
+                  border: "none",
+                  background: "transparent",
+                  color: "inherit",
+                  cursor: "pointer",
+                  fontSize: 13,
+                  lineHeight: 1,
+                  opacity: 0.7,
+                }}
+                type="button"
+              >
+                ×
+              </button>
+              <strong>
+                {agentMatchResult.ok
+                  ? agentMatchResult.skippedCount > 0
+                    ? "🟡 "
+                    : "✅ "
+                  : "⚠ "}
+                {agentMatchResult.message}
+              </strong>
+              {agentMatchResult.summary && (
+                <span>{agentMatchResult.summary}</span>
+              )}
+              {agentMatchResult.changes.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                  {agentMatchResult.changes.map((chg) => (
+                    <span className="qa-pal-badge is-arg" key={`agent-chg-${chg.uid}`}>
+                      {chg.label}: {chg.fromKeys} → {chg.toKeys}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {agentMatchResult.skipped.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                  {agentMatchResult.skipped.map((item) => (
+                    <span className="qa-pal-badge is-warn" key={`agent-skip-${item.uid}`}>
+                      {tr("跳过：{label}（{reason}）", {
+                        label: item.label,
+                        reason: item.reason,
+                      })}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

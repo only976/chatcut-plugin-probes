@@ -629,6 +629,49 @@ const MESSAGES: Record<string, Entry> = {
   "移除当前时间线上的普通时间点标记（保留审片批注）": { en: "Remove plain markers while keeping review & license notes", "zh-hant": "移除一般標記（保留審片與版權註記）", ja: "レビュー・著作権以外を削除", es: "Borra marcadores simples y conserva revisiones" },
   "带选中上下文派单给 AI": { en: "Send Context to AI", "zh-hant": "帶選取內容交給 AI", ja: "AI に選択内容で依頼", es: "Enviar contexto a IA" },
   "自动附带当前选中片段名、时间码与播放头位置，直接发给 ChatCut AI 执行": { en: "Send selected clip names, timecode, and playhead to ChatCut AI", "zh-hant": "自動附帶片段名、時間碼與播放頭交給 AI", ja: "選択情報とタイムコードを AI へ送信", es: "Envía clips, código de tiempo y cabezal a la IA" },
+  // === Agent smart shortcut matching ===
+  "✦ Agent 智能匹配": {
+    en: "✦ Agent Auto-Match",
+    "zh-hant": "✦ Agent 智慧配對",
+    ja: "✦ Agent 自動割当",
+    es: "✦ Ajuste con Agent",
+  },
+  "✦ Agent 匹配中…": {
+    en: "✦ Matching…",
+    "zh-hant": "✦ 配對中…",
+    ja: "✦ 割当中…",
+    es: "✦ Ajustando…",
+  },
+  "当前宿主未提供 AI 对话服务": {
+    en: "AI chat service is unavailable in this host",
+    "zh-hant": "目前宿主未提供 AI 對話服務",
+    ja: "このホストでは AI チャットを利用できません",
+    es: "El servicio de chat IA no está disponible",
+  },
+  "让 Agent 分析冲突与语义，自动匹配一套无冲突热键": {
+    en: "Let the Agent analyze conflicts and assign ergonomic, conflict-free keys",
+    "zh-hant": "讓 Agent 分析衝突與語意，自動配對一套無衝突熱鍵",
+    ja: "Agent が競合と意味を分析し、衝突のないキーを自動割当",
+    es: "Deja que el Agent analice conflictos y asigne atajos sin choques",
+  },
+  "Agent 正在分析当前热键冲突并匹配最优无冲突方案…": {
+    en: "Agent is analyzing hotkey conflicts and finding an ergonomic layout…",
+    "zh-hant": "Agent 正在分析目前熱鍵衝突並配對最佳無衝突方案…",
+    ja: "Agent が競合を分析し最適な割り当てを探しています…",
+    es: "El Agent está analizando conflictos y buscando atajos óptimos…",
+  },
+  "跳过：{label}（{reason}）": {
+    en: "Skipped: {label} ({reason})",
+    "zh-hant": "已略過：{label}（{reason}）",
+    ja: "スキップ：{label}（{reason}）",
+    es: "Omitido: {label} ({reason})",
+  },
+  关闭提示: {
+    en: "Dismiss",
+    "zh-hant": "關閉提示",
+    ja: "閉じる",
+    es: "Cerrar",
+  },
 };
 
 export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {

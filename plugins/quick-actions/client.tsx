@@ -15,10 +15,16 @@ import { createRoot } from "react-dom/client";
 import { useSyncExternalStore } from "react";
 import {
   CANDIDATE_SAFE_SHORTCUTS,
+  buildAgentShortcutMatchPrompt,
   buildLauncherCandidates,
   detectOsHotkeyRisk,
+  extractAssistantTextFromMessages,
   normalizeSpecSignature,
+  parseAgentShortcutPlan,
   parseRegistrationConflictError,
+  type AgentShortcutAuditItem,
+  type AgentShortcutMatchChange,
+  type AgentShortcutMatchResult,
   type ShortcutConflictReport,
 } from "./conflict-detector";
 import {
@@ -115,8 +121,10 @@ export function apply(ctx: PluginClientContext) {
   let fileActionsService: FileActions | undefined = ctx.fileActions;
   ctx.inject(["sessions"], (c) => {
     sessionsService = c.sessions;
+    notifyClient();
     c.effect(() => () => {
       sessionsService = undefined;
+      notifyClient();
     });
   });
   ctx.inject(["fileActions"], (c) => {
@@ -1079,10 +1087,406 @@ export function apply(ctx: PluginClientContext) {
     };
   }
 
+  function collectVerifiedFreeCandidates(
+    usedSigs: ReadonlySet<string>,
+    limit = 36,
+  ): { code: string; modifiers: ShortcutSpec["modifiers"]; display: string }[] {
+    const isMac = isMacPlatform();
+    const out: { code: string; modifiers: ShortcutSpec["modifiers"]; display: string }[] = [];
+    const seen = new Set<string>(usedSigs);
+    for (const candidate of CANDIDATE_SAFE_SHORTCUTS) {
+      if (out.length >= limit) break;
+      const sig = specSignature(candidate);
+      if (seen.has(sig)) continue;
+      if (detectOsHotkeyRisk(candidate, isMac)) continue;
+      probeCounter += 1;
+      const probe = probeSingleShortcut(
+        `chatcut.quick-actions.probe.${probeCounter}`,
+        candidate,
+      );
+      if (!probe.ok) continue;
+      seen.add(sig);
+      out.push({
+        code: candidate.code,
+        modifiers: [...candidate.modifiers],
+        display: formatShortcutSpec(candidate, isMac),
+      });
+    }
+    return out;
+  }
+
+  let agentMatchAbort: AbortController | null = null;
+  function cancelAgentMatch() {
+    if (agentMatchAbort) {
+      agentMatchAbort.abort();
+      agentMatchAbort = null;
+    }
+  }
+
+  async function agentMatchShortcuts(): Promise<AgentShortcutMatchResult> {
+    if (!sessionsService) {
+      return {
+        ok: false,
+        appliedCount: 0,
+        skippedCount: 0,
+        summary: "",
+        message: "当前宿主未提供 AI 对话服务",
+        changes: [],
+        skipped: [],
+      };
+    }
+
+    cancelAgentMatch();
+    const abortCtrl = new AbortController();
+    agentMatchAbort = abortCtrl;
+    const isMac = isMacPlatform();
+
+    syncLauncherShortcut(true);
+    syncDynamicShortcuts();
+
+    const items: AgentShortcutAuditItem[] = [];
+    const allowedUids = new Set<string>();
+
+    if (launcherSpec || state.config.launcherShortcut) {
+      const currentSpec = state.config.launcherShortcut ?? launcherSpec;
+      const report = shortcutReports.launcher ?? {
+        severity: "ok" as const,
+        kind: "none" as const,
+        summary: "无冲突，已生效",
+        detail: "",
+      };
+      items.push({
+        uid: "launcher",
+        label: resolveUidLabel("launcher"),
+        description: "打开/关闭浮动命令台",
+        currentSpec,
+        currentKeys: currentSpec ? formatShortcutSpec(currentSpec, isMac) : launcherKeys,
+        severity: report.severity,
+        kind: report.kind,
+        summary: report.summary,
+        detail: report.detail,
+      });
+      allowedUids.add("launcher");
+    }
+
+    for (const [uid, spec] of Object.entries(state.config.shortcuts)) {
+      if (!spec?.code) continue;
+      const cmdDesc = uid.startsWith("cmd:")
+        ? ATOMIC_COMMAND_MAP[uid.slice(4) as AtomicCommandId]?.subtitle
+        : undefined;
+      const report = shortcutReports[uid] ?? {
+        severity: shortcutStatuses[uid]?.ok === false ? ("error" as const) : ("ok" as const),
+        kind: shortcutStatuses[uid]?.ok === false ? ("host-builtin" as const) : ("none" as const),
+        summary:
+          shortcutStatuses[uid]?.ok === false
+            ? shortcutStatuses[uid]?.error ?? "注册冲突"
+            : "无冲突，已生效",
+        detail: shortcutStatuses[uid]?.error ?? "",
+      };
+      items.push({
+        uid,
+        label: resolveUidLabel(uid),
+        description: cmdDesc,
+        currentSpec: spec,
+        currentKeys: formatShortcutSpec(spec, isMac),
+        severity: report.severity,
+        kind: report.kind,
+        summary: report.summary,
+        detail: report.detail,
+      });
+      allowedUids.add(uid);
+    }
+
+    if (items.length === 0) {
+      agentMatchAbort = null;
+      return {
+        ok: true,
+        appliedCount: 0,
+        skippedCount: 0,
+        summary: "当前没有已绑定的快捷键。",
+        message: "当前没有需要匹配的快捷键",
+        changes: [],
+        skipped: [],
+      };
+    }
+
+    // Keep current shortcuts active during the Agent turn; probe genuinely free host keys.
+    const availableCandidates = collectVerifiedFreeCandidates(new Set<string>(), 36);
+    const promptText = buildAgentShortcutMatchPrompt({
+      isMac,
+      items,
+      availableCandidates,
+    });
+
+    let replyText = "";
+    let cancelled = false;
+    let agentErrorMessage: string | null = null;
+    const timeoutId = setTimeout(() => {
+      abortCtrl.abort(new Error("timeout"));
+    }, 90_000);
+
+    try {
+      const chatId = await sessionsService.create();
+      if (abortCtrl.signal.aborted) {
+        cancelled = true;
+      } else {
+        await sessionsService.using(
+          chatId,
+          { source: "chatcut.quick-actions", signal: abortCtrl.signal },
+          async (ref) => {
+            const { session } = await ref.ready;
+            const initialLen = session.getSnapshot().messages.length;
+            let sawRunning = false;
+            let promptAccepted = false;
+            let settled = false;
+            let unsub: (() => void) | null = null;
+
+            const waitForReply = new Promise<void>((resolve) => {
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                if (unsub) {
+                  try {
+                    unsub();
+                  } catch {}
+                  unsub = null;
+                }
+                abortCtrl.signal.removeEventListener("abort", onAbort);
+                resolve();
+              };
+
+              const check = () => {
+                if (settled) return;
+                const snap = session.getSnapshot();
+                if (snap.running) sawRunning = true;
+                if (!promptAccepted || snap.running) return;
+                const text = extractAssistantTextFromMessages(snap.messages, initialLen);
+                if (sawRunning || text.length > 0 || snap.lastAgentError || snap.promptError) {
+                  if (snap.lastAgentError) {
+                    agentErrorMessage = snap.lastAgentError.message;
+                  } else if (snap.promptError) {
+                    agentErrorMessage = snap.promptError.message;
+                  }
+                  replyText = text;
+                  finish();
+                }
+              };
+
+              const onAbort = () => {
+                cancelled = true;
+                void session.cancel().catch(() => {});
+                finish();
+              };
+
+              unsub = session.subscribe(check);
+              abortCtrl.signal.addEventListener("abort", onAbort, { once: true });
+
+              void session
+                .prompt([{ type: "text", text: promptText }], "queue")
+                .then((res) => {
+                  if (!res.ok) {
+                    agentErrorMessage = res.error.message;
+                    promptAccepted = true;
+                    finish();
+                    return;
+                  }
+                  promptAccepted = true;
+                  check();
+                })
+                .catch((err: unknown) => {
+                  agentErrorMessage = err instanceof Error ? err.message : String(err);
+                  promptAccepted = true;
+                  finish();
+                });
+            });
+
+            await waitForReply;
+          },
+        );
+      }
+    } catch (err) {
+      if (abortCtrl.signal.aborted) {
+        cancelled = true;
+      } else {
+        agentErrorMessage = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      if (agentMatchAbort === abortCtrl) {
+        agentMatchAbort = null;
+      }
+    }
+
+    if (cancelled) {
+      const isTimeout =
+        abortCtrl.signal.reason instanceof Error &&
+        abortCtrl.signal.reason.message === "timeout";
+      return {
+        ok: false,
+        cancelled: !isTimeout,
+        appliedCount: 0,
+        skippedCount: 0,
+        summary: "",
+        message: isTimeout
+          ? "Agent 匹配超时（90s），可在左侧对话查看进度"
+          : "已取消 Agent 热键匹配",
+        changes: [],
+        skipped: [],
+      };
+    }
+
+    if (agentErrorMessage && !replyText) {
+      return {
+        ok: false,
+        appliedCount: 0,
+        skippedCount: 0,
+        summary: "",
+        message: `Agent 匹配失败：${agentErrorMessage}`,
+        changes: [],
+        skipped: [],
+      };
+    }
+
+    const plan = parseAgentShortcutPlan(replyText, allowedUids, isMac);
+    if (!plan) {
+      return {
+        ok: false,
+        appliedCount: 0,
+        skippedCount: 0,
+        summary: "",
+        message: "Agent 已回复，但未解析出有效的热键匹配 JSON（可在左侧对话查看详情）",
+        changes: [],
+        skipped: [],
+      };
+    }
+
+    // Re-verify every proposed assignment against live host registration & OS risks
+    let nextLauncher = state.config.launcherShortcut;
+    const nextShortcuts = { ...state.config.shortcuts };
+    const changes: AgentShortcutMatchChange[] = [];
+    const skipped: Array<{ uid: string; label: string; reason: string }> = [];
+
+    const claimed = new Map<string, string>();
+    for (const item of items) {
+      if (item.severity === "ok" && item.currentSpec && !(item.uid in plan.assignments)) {
+        claimed.set(specSignature(item.currentSpec), item.uid);
+      }
+    }
+
+    clearDynamicShortcuts();
+    if (launcherDisposer) {
+      try {
+        launcherDisposer();
+      } catch {}
+      launcherDisposer = null;
+    }
+
+    try {
+      for (const [uid, proposedSpec] of Object.entries(plan.assignments)) {
+        const label = resolveUidLabel(uid);
+        const currentSpec =
+          uid === "launcher" ? state.config.launcherShortcut : state.config.shortcuts[uid];
+        const proposedSig = specSignature(proposedSpec);
+        if (currentSpec && specSignature(currentSpec) === proposedSig) {
+          claimed.set(proposedSig, uid);
+          continue;
+        }
+
+        const dupOwner = claimed.get(proposedSig);
+        if (dupOwner && dupOwner !== uid) {
+          skipped.push({
+            uid,
+            label,
+            reason: `与「${resolveUidLabel(dupOwner)}」重复`,
+          });
+          continue;
+        }
+
+        const osRisk = detectOsHotkeyRisk(proposedSpec, isMac);
+        if (osRisk) {
+          skipped.push({
+            uid,
+            label,
+            reason: `存在系统热键拦截风险（${osRisk.summary}）`,
+          });
+          continue;
+        }
+
+        try {
+          if (uid === "launcher") {
+            const dispose = registerLauncherCandidate(proposedSpec);
+            dispose();
+          } else {
+            probeCounter += 1;
+            const probe = probeSingleShortcut(
+              `chatcut.quick-actions.probe.${probeCounter}`,
+              proposedSpec,
+            );
+            if (!probe.ok) throw probe.error;
+          }
+        } catch (err) {
+          const parsed = parseRegistrationConflictError(err);
+          skipped.push({
+            uid,
+            label,
+            reason: parsed.summary,
+          });
+          continue;
+        }
+
+        const fromKeys = currentSpec ? formatShortcutSpec(currentSpec, isMac) : "未绑定";
+        const toKeys = formatShortcutSpec(proposedSpec, isMac);
+        if (uid === "launcher") {
+          nextLauncher = proposedSpec;
+        } else {
+          nextShortcuts[uid] = proposedSpec;
+        }
+        claimed.set(proposedSig, uid);
+        changes.push({ uid, label, fromKeys, toKeys });
+      }
+    } finally {
+      syncLauncherShortcut(true);
+      syncDynamicShortcuts();
+    }
+
+    if (changes.length > 0) {
+      await saveConfig({
+        ...state.config,
+        launcherShortcut: nextLauncher,
+        shortcuts: nextShortcuts,
+      });
+      syncLauncherShortcut(true);
+      syncDynamicShortcuts();
+      notifyClient();
+    } else {
+      notifyClient();
+    }
+
+    const message =
+      changes.length > 0
+        ? `Agent 已匹配并应用 ${changes.length} 项热键${skipped.length > 0 ? `（跳过 ${skipped.length} 项冲突/风险建议）` : ""}`
+        : skipped.length > 0
+          ? `Agent 建议的 ${skipped.length} 项热键均未通过宿主复核，未修改现有配置`
+          : plan.summary || "Agent 评估当前热键方案已最优，无需调整";
+    const ok = changes.length > 0 || skipped.length === 0;
+    emitNotify(message, ok);
+
+    return {
+      ok,
+      appliedCount: changes.length,
+      skippedCount: skipped.length,
+      summary: plan.summary,
+      message,
+      changes,
+      skipped,
+    };
+  }
+
   ctx.effect(() => {
     syncLauncherShortcut(true);
     notifyClient();
     return () => {
+      cancelAgentMatch();
       if (hudTimer) clearTimeout(hudTimer);
       clearDynamicShortcuts();
       if (launcherDisposer) {
@@ -1431,6 +1835,7 @@ export function apply(ctx: PluginClientContext) {
 
     return (
       <QuickActionsWorkspacePanel
+        canAgentMatch={Boolean(sessionsService)}
         fileActions={fileActionsService}
         firstSelectedItemId={itemIds[0] ?? null}
         onApplyPreset={(presetId, scope) => executePreset(presetId, scope)}
@@ -1475,9 +1880,11 @@ export function apply(ctx: PluginClientContext) {
           await remote.quickActions.resetDefaultMacros();
           await refreshState();
         }}
+        onAgentMatchShortcuts={agentMatchShortcuts}
         onAutoFixConflicts={autoFixConflicts}
         onBindLauncherShortcut={bindLauncherShortcut}
         onBindShortcut={bindShortcut}
+        onCancelAgentMatch={cancelAgentMatch}
         onRunConflictAudit={runConflictAudit}
         onSaveConfig={saveConfig}
         onTestShortcut={testShortcut}

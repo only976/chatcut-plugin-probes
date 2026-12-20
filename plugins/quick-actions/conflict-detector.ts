@@ -1,4 +1,4 @@
-import type { ShortcutSpec } from "./shared";
+import { isSupportedShortcutCode, type ShortcutMod, type ShortcutSpec } from "./shared";
 
 export type ShortcutConflictSeverity = "ok" | "warning" | "error";
 
@@ -259,4 +259,294 @@ export const CANDIDATE_SAFE_SHORTCUTS: readonly ShortcutSpec[] = [
     code,
     modifiers: ["primary", "shift"] as ("primary" | "shift")[],
   })),
+  ...(["KeyA", "KeyD", "KeyF", "KeyM", "KeyN", "KeyS"] as const).map((code) => ({
+    code,
+    modifiers: ["alt", "shift"] as ("alt" | "shift")[],
+  })),
+  ...(
+    [
+      "KeyK",
+      "KeyP",
+      "KeyF",
+      "KeyD",
+      "KeyM",
+      "KeyA",
+      "KeyS",
+      "KeyG",
+      "KeyR",
+      "KeyT",
+      "KeyV",
+      "KeyB",
+      "KeyL",
+      "KeyE",
+    ] as const
+  ).map((code) => ({ code, modifiers: ["primary", "alt"] as ("primary" | "alt")[] })),
 ];
+
+export type AgentShortcutAuditItem = {
+  uid: string;
+  label: string;
+  description?: string;
+  currentSpec?: ShortcutSpec | null;
+  currentKeys: string;
+  severity: ShortcutConflictSeverity;
+  kind: ShortcutConflictKind;
+  summary: string;
+  detail: string;
+};
+
+export type AgentShortcutMatchChange = {
+  uid: string;
+  label: string;
+  fromKeys: string;
+  toKeys: string;
+};
+
+export type AgentShortcutMatchResult = {
+  ok: boolean;
+  cancelled?: boolean;
+  appliedCount: number;
+  skippedCount: number;
+  summary: string;
+  message: string;
+  changes: AgentShortcutMatchChange[];
+  skipped: Array<{ uid: string; label: string; reason: string }>;
+};
+
+export type ParsedAgentShortcutPlan = {
+  assignments: Record<string, ShortcutSpec>;
+  summary: string;
+};
+
+export function buildAgentShortcutMatchPrompt(input: {
+  isMac: boolean;
+  items: readonly AgentShortcutAuditItem[];
+  availableCandidates: readonly {
+    code: string;
+    modifiers: ShortcutSpec["modifiers"];
+    display: string;
+  }[];
+}): string {
+  const osLabel = input.isMac ? "macOS" : "Windows / Linux";
+  const auditPayload = input.items.map((item) => ({
+    uid: item.uid,
+    label: item.label,
+    ...(item.description ? { description: item.description } : {}),
+    currentKeys: item.currentKeys,
+    currentSpec: item.currentSpec ?? null,
+    severity: item.severity,
+    kind: item.kind,
+    issue: item.summary,
+    detail: item.detail,
+  }));
+  const candidatePayload = input.availableCandidates.map((c) => ({
+    code: c.code,
+    modifiers: c.modifiers,
+    display: c.display,
+  }));
+
+  return [
+    "你是 ChatCut 快捷键规划助手。请为「快捷命令台」插件当前已绑定的快捷键匹配一套无冲突、易记忆、顺手的新方案。",
+    "",
+    "【重要说明】",
+    "- 本任务不需要调用任何时间线/项目编辑工具，直接根据下方实时检测结果分析并回复 JSON 即可。",
+    `- 当前操作系统：${osLabel}`,
+    "- 优先级：",
+    "  1. 必须优先修复所有 severity=\"error\" 的硬冲突项（与 ChatCut 原生、其他插件或插件内重复）。",
+    "  2. 其次优化所有 severity=\"warning\" 的系统键风险项（容易被系统 / 输入法 / Raycast 拦截）。",
+    "  3. 对已经是 severity=\"ok\" 的绑定尽量保持不变，除非为了消除重复冲突或明显更好记忆。",
+    "- 约束：",
+    "  - 优先从下方「宿主已验证空闲候选池」中挑选组合键，每个 uid 分配的组合键必须互不重复。",
+    "  - modifier 仅允许使用：\"primary\"（Mac 上为 ⌘，Win/Linux 上为 Ctrl）、\"control\"、\"alt\"、\"shift\"。",
+    "  - 尽可能按语义助记（例如 Fill→F、Duck→D、Align→A、Mute→M、Speed→S、Palette→P）。",
+    "",
+    "【当前快捷键审计结果】",
+    "```json",
+    JSON.stringify(auditPayload, null, 2),
+    "```",
+    "",
+    "【宿主已验证空闲候选池】",
+    "```json",
+    JSON.stringify(candidatePayload, null, 2),
+    "```",
+    "",
+    "【输出格式要求】",
+    "请在回复末尾输出一个 fenced JSON 代码块，仅包含需要调整（或确认）的 uid 映射及一句中文说明：",
+    "```json",
+    JSON.stringify(
+      {
+        assignments: {
+          "cmd:fill-frame": { code: "KeyF", modifiers: ["alt", "shift"] },
+        },
+        summary: "已为冲突与系统风险项重新分配语义化无冲突热键。",
+      },
+      null,
+      2,
+    ),
+    "```",
+    "若当前所有快捷键都已最优且无需修改，请返回 `\"assignments\": {}` 并填写 `\"summary\"`。",
+  ].join("\n");
+}
+
+export function extractAssistantTextFromMessages(
+  messages: readonly unknown[],
+  startIndex: number,
+): string {
+  const slice = messages.slice(Math.max(0, startIndex));
+  for (let i = slice.length - 1; i >= 0; i -= 1) {
+    const msg = slice[i] as { role?: unknown; blocks?: unknown } | null;
+    if (!msg || msg.role !== "assistant" || !Array.isArray(msg.blocks)) continue;
+    const parts: string[] = [];
+    for (const rawBlock of msg.blocks) {
+      const block = rawBlock as { type?: unknown; text?: unknown } | null;
+      if (block && block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+        parts.push(block.text);
+      }
+    }
+    if (parts.length > 0) {
+      return parts.join("\n").trim();
+    }
+  }
+  return "";
+}
+
+function normalizeAgentShortcutCode(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed === " " || /^space$/i.test(trimmed)) return "Space";
+  if (/^[a-z]$/i.test(trimmed)) {
+    const code = `Key${trimmed.toUpperCase()}`;
+    return isSupportedShortcutCode(code) ? code : null;
+  }
+  if (/^[0-9]$/.test(trimmed)) {
+    const code = `Digit${trimmed}`;
+    return isSupportedShortcutCode(code) ? code : null;
+  }
+  return isSupportedShortcutCode(trimmed) ? trimmed : null;
+}
+
+function normalizeAgentShortcutModifiers(
+  raw: unknown,
+  isMac: boolean,
+): ShortcutMod[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ShortcutMod[] = [];
+  const seen = new Set<ShortcutMod>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const token = item.trim().toLowerCase();
+    let mapped: ShortcutMod | null = null;
+    if (token === "primary" || token === "mod" || token === "cmd" || token === "command") {
+      mapped = "primary";
+    } else if (token === "meta") {
+      mapped = isMac ? "primary" : "meta";
+    } else if (token === "ctrl" || token === "control" || token === "ctl") {
+      mapped = "control";
+    } else if (token === "alt" || token === "opt" || token === "option") {
+      mapped = "alt";
+    } else if (token === "shift") {
+      mapped = "shift";
+    }
+    if (mapped && !seen.has(mapped)) {
+      seen.add(mapped);
+      out.push(mapped);
+    }
+  }
+  return out;
+}
+
+function extractJsonCandidates(text: string): string[] {
+  const candidates: string[] = [];
+  const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+  const fenced: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = fenceRe.exec(text)) !== null) {
+    if (match[1]?.trim()) fenced.push(match[1].trim());
+  }
+  for (let i = fenced.length - 1; i >= 0; i -= 1) {
+    candidates.push(fenced[i]!);
+  }
+
+  // Fallback: locate balanced JSON object containing "assignments"
+  const marker = text.indexOf('"assignments"');
+  if (marker !== -1) {
+    for (let start = marker; start >= 0; start -= 1) {
+      if (text[start] !== "{") continue;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let end = start; end < text.length; end += 1) {
+        const ch = text[end]!;
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === "{") {
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            const slice = text.slice(start, end + 1);
+            if (slice.includes('"assignments"')) {
+              candidates.push(slice);
+            }
+            break;
+          }
+        }
+      }
+      if (candidates.length > fenced.length) break;
+    }
+  }
+  return candidates;
+}
+
+export function parseAgentShortcutPlan(
+  text: string,
+  allowedUids: ReadonlySet<string>,
+  isMac: boolean,
+): ParsedAgentShortcutPlan | null {
+  if (!text.trim()) return null;
+  const candidates = extractJsonCandidates(text);
+  for (const rawJson of candidates) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const obj = parsed as { assignments?: unknown; summary?: unknown };
+    if (
+      !obj.assignments ||
+      typeof obj.assignments !== "object" ||
+      Array.isArray(obj.assignments)
+    ) {
+      continue;
+    }
+    const rawEntries = Object.entries(obj.assignments as Record<string, unknown>);
+    const assignments: Record<string, ShortcutSpec> = {};
+    for (const [uid, rawSpec] of rawEntries) {
+      if (!allowedUids.has(uid)) continue;
+      if (!rawSpec || typeof rawSpec !== "object" || Array.isArray(rawSpec)) continue;
+      const specObj = rawSpec as { code?: unknown; modifiers?: unknown };
+      const code = normalizeAgentShortcutCode(specObj.code);
+      const modifiers = normalizeAgentShortcutModifiers(specObj.modifiers, isMac);
+      if (!code || modifiers.length === 0) continue;
+      assignments[uid] = { code, modifiers };
+    }
+    const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
+    if (Object.keys(assignments).length > 0 || (rawEntries.length === 0 && summary.length > 0)) {
+      return { assignments, summary };
+    }
+  }
+  return null;
+}

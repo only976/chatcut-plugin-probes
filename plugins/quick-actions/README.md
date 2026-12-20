@@ -1,4 +1,7 @@
-# quick-actions（快捷命令台 v0.10.2）
+# quick-actions（快捷命令台 v0.11.0）
+
+- **0.11.0 热键冲突「✦ Agent 智能匹配」闭环**：
+  - 热键冲突检测抽屉新增 **「✦ Agent 智能匹配」** 按钮：自动收集当前全部已绑热键审计结果与经宿主实时探测无冲突的候选键池，通过 `ctx.sessions` 派发给 ChatCut Agent 规划语义化方案；解析回复 JSON 后逐项再次通过宿主 `shortcuts.register` 与系统热键风险检测复核，仅将真正安全无冲突的建议自动写入生效，跳过冲突/高风险项并展示变更明细（支持进行中随时取消）。
 
 - **0.10.2 修复旧配置下全局唤起快捷键失效**：
   - 修复 `syncLauncherShortcut` 在历史持久化配置缺少 `launcherShortcut`（`undefined`）时将 `null` 排在候选首位、导致启动后约 50ms 误把 `⌘⇧P` 注销为空绑定的缺陷；抽取纯函数 `buildLauncherCandidates` 保证仅在所有具体候选（`preferred` → `⌘⇧P` → `⌘⌥K` → `⌘⌥P` → `⌥Space`）都注册失败后才回退为 `null`。
