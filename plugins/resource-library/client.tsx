@@ -1,3 +1,4 @@
+import { CATALOGS } from "./i18n";
 import "@chatcut/plugin/remote";
 import type { Drag, PluginClientContext, PreparedDrag } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
@@ -627,13 +628,7 @@ export function apply(ctx: PluginClientContext) {
   const { drag, locale, remote, slots, project, playback, sessions } = ctx;
   if (!locale || !slots) return;
 
-  const zh: Record<string, string> = {
-    标题: "素材资源库",
-    搜索: "搜索",
-    提供商设置: "提供商设置",
-    返回搜索: "返回搜索",
-  };
-  locale.register("chatcut.resource-library", { en: zh, zh });
+  locale.register("chatcut.resource-library", CATALOGS);
   const t = locale.bind("chatcut.resource-library");
 
   const SUGGESTIONS: Record<string, Record<string, string[]>> = {
@@ -1983,7 +1978,7 @@ export function apply(ctx: PluginClientContext) {
             onClick={() => setView("search")}
             type="button"
           >
-            搜索
+            {t("搜索")}
           </button>
           <button
             className={
@@ -1994,7 +1989,7 @@ export function apply(ctx: PluginClientContext) {
             onClick={() => setView("library")}
             type="button"
           >
-            素材库
+            {t("素材库")}
             {importsList.length + Object.keys(favorites).length > 0
               ? ` ${importsList.length + Object.keys(favorites).length}`
               : ""}
@@ -2008,10 +2003,10 @@ export function apply(ctx: PluginClientContext) {
             onClick={() => setView("settings")}
             type="button"
           >
-            设置
+            {t("设置")}
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.6.2
+            v0.10.0
           </span>
         </div>
 
@@ -2022,7 +2017,7 @@ export function apply(ctx: PluginClientContext) {
                 <Icon name="shield" size={14} />
               </span>
               <div className="text-text-secondary min-w-0 flex-1">
-                仅启用需要的来源；API Key 只保存在本机插件存储中，不会随插件分发。素材使用请遵守各来源许可与署名要求。
+                {t("仅启用需要的来源；API Key 只保存在本机插件存储中，不会随插件分发。素材使用请遵守各来源许可与署名要求。")}
               </div>
               <span
                 className={
@@ -2032,11 +2027,11 @@ export function apply(ctx: PluginClientContext) {
                 }
               >
                 {saveState === "saving"
-                  ? "保存中…"
+                  ? t("保存中…")
                   : saveState === "saved"
-                    ? "已保存"
+                    ? t("已保存")
                     : saveState === "error"
-                      ? "保存失败"
+                      ? t("保存失败")
                       : ""}
               </span>
             </div>
@@ -2368,7 +2363,7 @@ export function apply(ctx: PluginClientContext) {
                 onClick={() => setLibraryTab("imports")}
                 type="button"
               >
-                已导入 {importsList.length}
+                {t("已导入")} {importsList.length}
               </button>
               <button
                 className={
@@ -2379,7 +2374,7 @@ export function apply(ctx: PluginClientContext) {
                 onClick={() => setLibraryTab("favorites")}
                 type="button"
               >
-                收藏 {Object.keys(favorites).length}
+                {t("收藏")} {Object.keys(favorites).length}
               </button>
             </div>
             {libraryTab === "imports" ? (
@@ -2389,9 +2384,9 @@ export function apply(ctx: PluginClientContext) {
                   <Icon name="download" size={18} />
                 </div>
                 <div className="space-y-1">
-                  <div className="text-sm font-medium">还没有导入记录</div>
+                  <div className="text-sm font-medium">{t("还没有导入记录")}</div>
                   <div className="text-text-tertiary text-[11px] leading-relaxed">
-                    从搜索页导入的素材会出现在这里，并同步进入当前项目的素材池。
+                    {t("从搜索页导入的素材会出现在这里，并同步进入当前项目的素材池。")}
                   </div>
                 </div>
                 <Button
@@ -2399,17 +2394,20 @@ export function apply(ctx: PluginClientContext) {
                   size="compact"
                   variant="secondary"
                 >
-                  去搜索素材
+                  {t("去搜索素材")}
                 </Button>
               </div>
             ) : (
               <div className="flex flex-col gap-3">
                 <div className="border-divider bg-surface-overlay flex flex-col gap-2 rounded-xl border p-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-medium">版权合规与 AI 协作</span>
+                    <span className="text-xs font-medium">{t("版权合规与 AI 协作")}</span>
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       <span className="bg-surface-elevated text-text-secondary rounded px-1.5 py-0.5">
-                        时间线已用 {timelineUsedCount}/{uniqueImportSummaries.length}
+                        {t("时间线已用 {used}/{total}", {
+                          used: timelineUsedCount,
+                          total: uniqueImportSummaries.length,
+                        })}
                       </span>
                       <span
                         className="rounded px-1.5 py-0.5"
@@ -2421,7 +2419,7 @@ export function apply(ctx: PluginClientContext) {
                           color: attributionNeedCount > 0 ? "#d97706" : "#059669",
                         }}
                       >
-                        需署名 {attributionNeedCount}
+                        {t("需署名 {n}", { n: attributionNeedCount })}
                       </span>
                       {nonCommercialCount > 0 ? (
                         <span
@@ -2431,7 +2429,7 @@ export function apply(ctx: PluginClientContext) {
                             color: "#dc2626",
                           }}
                         >
-                          非商用风险 {nonCommercialCount}
+                          {t("非商用风险 {n}", { n: nonCommercialCount })}
                         </span>
                       ) : (
                         <span
@@ -2956,8 +2954,8 @@ export function apply(ctx: PluginClientContext) {
             )}
             <div className="text-text-tertiary mt-5 text-center text-[10px] leading-relaxed">
               {libraryTab === "imports"
-                ? "已导入素材同时存在于当前项目素材池中；来源、许可与署名记录随项目保存。"
-                : "收藏保存在本机插件配置中，可随时导入到当前项目素材池。"}
+                ? t("已导入素材同时存在于当前项目素材池中；来源、许可与署名记录随项目保存。")
+                : t("收藏保存在本机插件配置中，可随时导入到当前项目素材池。")}
             </div>
           </div>
         ) : (
@@ -2967,13 +2965,13 @@ export function apply(ctx: PluginClientContext) {
               <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
                 {enabledProviders.length === 0 ? (
                   <div className="text-text-tertiary text-[11px]">
-                    还没有启用任何提供商，
+                    {t("还没有启用任何提供商，")}
                     <button
                       className="text-text-primary ml-1 underline underline-offset-2"
                       onClick={() => setView("settings")}
                       type="button"
                     >
-                      去设置
+                      {t("去设置")}
                     </button>
                   </div>
                 ) : (
@@ -3022,7 +3020,7 @@ export function apply(ctx: PluginClientContext) {
                         />
                         {provider.name}
                         {provider.requiresKey && !provider.apiKey.trim() ? (
-                          <span className="text-amber-500 text-[10px]">未配置 Key</span>
+                          <span className="text-amber-500 text-[10px]">{t("未配置 Key")}</span>
                         ) : null}
                       </button>
                     );
@@ -3049,7 +3047,7 @@ export function apply(ctx: PluginClientContext) {
                         void performSearch({ page: 1 });
                       }
                     }}
-                    placeholder="搜索图片、视频、音频、图标…"
+                    placeholder={t("搜索图片、视频、音频、图标…")}
                     value={query}
                   />
                   {query ? (
@@ -3068,7 +3066,7 @@ export function apply(ctx: PluginClientContext) {
                   size="compact"
                   variant="secondary"
                 >
-                  {loading ? "搜索中…" : "搜索"}
+                  {loading ? t("搜索中…") : t("搜索")}
                 </Button>
               </div>
 
@@ -3077,7 +3075,7 @@ export function apply(ctx: PluginClientContext) {
                 if (!suggestion) return null;
                 return (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="text-text-tertiary">中文词译：</span>
+                    <span className="text-text-tertiary">{t("中文词译：")}</span>
                     <button
                       className="border-divider bg-surface-overlay hover:bg-surface-elevated text-text-primary rounded-full border px-2 py-0.5 font-medium"
                       onClick={() => {
@@ -3086,7 +3084,7 @@ export function apply(ctx: PluginClientContext) {
                       }}
                       type="button"
                     >
-                      用英文搜「{suggestion.suggested}」
+                      {suggestion.suggested}
                     </button>
                     <label className="text-text-tertiary ml-auto flex cursor-pointer items-center gap-1">
                       <input
@@ -3100,7 +3098,7 @@ export function apply(ctx: PluginClientContext) {
                         }}
                         type="checkbox"
                       />
-                      自动中译英检索
+                      {t("自动中译英检索")}
                     </label>
                   </div>
                 );
@@ -3962,7 +3960,7 @@ export function apply(ctx: PluginClientContext) {
                     variant="default"
                   >
                     <Icon name={importedId ? "check" : "download"} size={12} />
-                    {importing ? "导入中…" : importedId ? "再次导入" : "导入到素材池"}
+                    {importing ? t("导入中…") : importedId ? t("再次导入") : t("导入到素材池")}
                   </Button>
                 </div>
               </div>
@@ -3975,7 +3973,7 @@ export function apply(ctx: PluginClientContext) {
             <button
               className="border-divider bg-background hover:bg-surface-elevated flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px]"
               onClick={() => toggleAudioPreview(audioMeta.item)}
-              title={audioPlaying ? "暂停试听" : "继续试听"}
+              title={audioPlaying ? t("暂停试听") : t("继续试听")}
               type="button"
             >
               {audioPlaying ? "❚❚" : "▶"}
@@ -3999,15 +3997,15 @@ export function apply(ctx: PluginClientContext) {
                 el.currentTime = ratio * el.duration;
                 setAudioProgress(ratio);
               }}
-              title="点击跳转试听进度"
+              title={t("点击跳转试听进度")}
             >
               <div
                 className="bg-primary h-full transition-[width] duration-100"
                 style={{ width: `${Math.round(audioProgress * 100)}%` }}
               />
             </div>
-            <label className="text-text-tertiary flex shrink-0 items-center gap-1 text-[10px]" title="试听音量">
-              <span>音</span>
+            <label className="text-text-tertiary flex shrink-0 items-center gap-1 text-[10px]" title={t("试听音量")}>
+              <span>{t("音")}</span>
               <input
                 max={100}
                 min={0}
@@ -4019,14 +4017,14 @@ export function apply(ctx: PluginClientContext) {
             </label>
             <label
               className="text-text-secondary flex shrink-0 cursor-pointer items-center gap-1 text-[10px]"
-              title="开启后试听音频时同步播放/暂停主时间线（Artlist 同款对画面试听）"
+              title={t("开启后试听音频时同步播放/暂停主时间线（Artlist 同款对画面试听）")}
             >
               <input
                 checked={syncTimelineAudio}
                 onChange={(e) => setSyncTimelineAudio(e.target.checked)}
                 type="checkbox"
               />
-              同步时间线
+              {t("同步时间线")}
             </label>
             <Button
               disabled={insertingKey === audioMeta.key}
@@ -4034,10 +4032,10 @@ export function apply(ctx: PluginClientContext) {
               size="compact"
               variant="default"
             >
-              {insertingKey === audioMeta.key ? "插入中…" : "⬇ 插到播放头"}
+              {insertingKey === audioMeta.key ? t("插入中…") : t("⬇ 插到播放头")}
             </Button>
             <button
-              aria-label="关闭试听条"
+              aria-label={t("关闭试听条")}
               className="text-text-tertiary hover:text-text-primary rounded px-1 py-0.5 text-xs"
               onClick={closeAudioAuditionBar}
               type="button"

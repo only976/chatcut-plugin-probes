@@ -1,3 +1,4 @@
+import { CATALOGS } from "./i18n";
 import "@chatcut/plugin/remote";
 import type {
   MemoryProjectModel,
@@ -268,82 +269,7 @@ export function apply(ctx: PluginClientContext) {
   if (!project || !slots || !playback || !selection || !sessions || !locale)
     return;
 
-  const zh = {
-    标题: "成片审阅",
-    副标题: "时间线原生批注：画面打点、逐帧定位、跟随片段；AI 可读可改。",
-    跟随片段: "跟随片段",
-    时间点: "时间点",
-    标在时间点: "标在播放头位置",
-    无片段回退: "此处无片段，将标在时间点",
-    输入批注: "写审片意见…（Enter 提交，Shift+Enter 换行）",
-    添加审阅: "添加批注",
-    已添加跟随: "已添加（跟随片段）",
-    已添加时间点: "已添加（标在时间点）",
-    回退时间点: "已添加（此处无法跟随片段，已标在时间点）",
-    全部: "全部",
-    待处理: "待处理",
-    已处理: "已处理",
-    标记已处理: "标记已处理",
-    重新打开: "重新打开",
-    跳转: "跳转",
-    移到播放头: "移到播放头",
-    删除: "删除",
-    暂无: "当前时间线还没有成片审阅意见。",
-    当前裁剪后不可见: "当前裁剪后不可见",
-    空内容: "（无文字）",
-    操作失败: "操作失败",
-    已移到播放头: "已移到播放头",
-    状态已更新: "状态已更新",
-    已删除: "已删除",
-    片段: "片段",
-    在画面上点位置: "在画面上点位置",
-    已标位置: "已标位置",
-    重选位置: "重选位置",
-    点击画面选择位置: "点击画面选择批注位置",
-    在画面上画框: "在画面上画框",
-    已画框: "已画框",
-    重画框: "重画框",
-    画框提示: "在画面上按住拖拽画框",
-    已框选区域: "已框选区域 · 写意见后提交",
-    在画面上画箭头: "画箭头",
-    已画箭头: "已画箭头",
-    重画箭头: "重画箭头",
-    箭头提示: "在画面上按住拖拽画箭头指向问题区域",
-    已画箭头区域: "已画箭头 · 写意见后提交",
-    编辑: "编辑",
-    保存: "保存",
-    导入意见: "导入意见",
-    导出审片单: "导出",
-    分类: "分类",
-    整条素材: "整条素材",
-    含位置: "含位置",
-    搜索: "搜索意见…",
-    无匹配: "没有匹配的意见。",
-    意见: "意见",
-    进度: "已处理",
-    第几帧: "第",
-    帧: "帧",
-    当前帧: "当前帧",
-    快捷键: "↑/↓ 上/下一条意见 · N 写意见 · 点击画面标记位置后可直接输入",
-    序号: "#",
-    添加了位置: "已标画面位置",
-    等待写内容: "位置已标，写意见后提交",
-    写意见: "写意见",
-    上一条: "上一条意见 (↑)",
-    下一条: "下一条意见 (↓)",
-    当前时间线: "当前时间线",
-    批注地图: "批注地图",
-    点击跳转: "点击跳转",
-    点击时间线跳转: "点击时间线跳转",
-    交给AI修改: "交给 AI 修改",
-    发送给AI: "发送给 AI",
-    发送中: "发送中…",
-    取消: "取消",
-    新建对话: "＋ 新建对话",
-    目标对话: "目标对话",
-    没有待处理标注: "当前时间线没有待处理的批注",
-  };
-  locale.register("chatcut.cut-review", { en: zh, zh });
+  locale.register("chatcut.cut-review", CATALOGS);
   const t = locale.bind("chatcut.cut-review");
 
   // Module-level store shared by the workspace panel and the Viewer overlay.
@@ -1135,7 +1061,7 @@ export function apply(ctx: PluginClientContext) {
               title="按时间顺序跳转到下一条待处理批注"
               type="button"
             >
-              下一条待处理
+              {t("下一条待处理")}
             </button>
           )}
           <button
@@ -1419,7 +1345,7 @@ export function apply(ctx: PluginClientContext) {
               }}
               type="button"
             >
-              清除区间
+              {t("清除区间")}
             </button>
           ) : null}
           <select
@@ -1460,7 +1386,7 @@ export function apply(ctx: PluginClientContext) {
               onChange={(e) => setAutoResumePlay(e.target.checked)}
               type="checkbox"
             />
-            提交后继续播放
+            {t("提交后继续播放")}
           </label>
           <button
             className="cr-btn is-primary"
@@ -1537,7 +1463,7 @@ export function apply(ctx: PluginClientContext) {
               }}
               type="checkbox"
             />
-            处理后跳下一条
+            {t("处理后跳下一条")}
           </label>
           {counts.resolved > 0 && (
             <button
@@ -1547,7 +1473,7 @@ export function apply(ctx: PluginClientContext) {
               style={{ fontSize: 10.5, padding: "2px 7px" }}
               type="button"
             >
-              清理已处理 ({counts.resolved})
+              {t("清理已处理")} ({counts.resolved})
             </button>
           )}
         </div>
@@ -1742,7 +1668,7 @@ export function apply(ctx: PluginClientContext) {
                 onClick={() => void handleBatchImport()}
                 type="button"
               >
-                批量导入到时间线
+                {t("批量导入到时间线")}
               </button>
             </div>
           </div>
@@ -1750,12 +1676,12 @@ export function apply(ctx: PluginClientContext) {
         {exportOpen ? (
           <div className="cr-aibar">
             <span className="cr-aibar-text">导出当前时间线 {items.length} 条审片单：</span>
-            <button className="cr-btn" onClick={() => void copyExport("md")} type="button">复制 Markdown</button>
-            <button className="cr-btn" onClick={() => void copyExport("csv")} type="button">复制 CSV</button>
+            <button className="cr-btn" onClick={() => void copyExport("md")} type="button">{t("复制Markdown")}</button>
+            <button className="cr-btn" onClick={() => void copyExport("csv")} type="button">{t("复制CSV")}</button>
             {fileActions ? (
               <>
-                <button className="cr-btn is-primary" onClick={() => void saveExportFile("md")} type="button">保存 .md</button>
-                <button className="cr-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">保存 .csv</button>
+                <button className="cr-btn is-primary" onClick={() => void saveExportFile("md")} type="button">{t("保存 .md")}</button>
+                <button className="cr-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">{t("保存 .csv")}</button>
               </>
             ) : null}
             <button className="cr-btn is-ghost" onClick={() => setExportOpen(false)} type="button">取消</button>
@@ -1791,6 +1717,7 @@ export function apply(ctx: PluginClientContext) {
   }
 
   function CutReviewOverlay(props: ViewerOverlayProps) {
+    useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
     const snap = useSyncExternalStore(
       project!.subscribe,
       project!.getSnapshot,

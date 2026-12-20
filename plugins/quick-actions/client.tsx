@@ -1,3 +1,4 @@
+import { CATALOGS, translateFor } from "./i18n";
 import "@chatcut/plugin/remote";
 import type {
   ContextMenuIcon,
@@ -124,13 +125,9 @@ export function apply(ctx: PluginClientContext) {
     });
   });
 
-  const zh = {
-    标题: "快捷命令台",
-    打开命令台: "命令台",
-    失败提示: "快捷动作执行失败",
-  };
-  locale.register("chatcut.quick-actions", { en: zh, zh });
+  locale.register("chatcut.quick-actions", CATALOGS);
   const t = locale.bind("chatcut.quick-actions");
+  ctx.effect(() => locale.subscribe(() => notifyClient()));
 
   let state: QuickActionsState = {
     config: DEFAULT_CONFIG,
@@ -1132,6 +1129,7 @@ export function apply(ctx: PluginClientContext) {
     const root = createRoot(container);
 
     function PaletteOverlayHost() {
+      useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
       useSyncExternalStore(subscribeClient, getClientVersion);
       useSyncExternalStore(project!.subscribe, project!.getSnapshot);
       useSyncExternalStore(selection!.subscribe, selection!.getSnapshot);
@@ -1142,6 +1140,7 @@ export function apply(ctx: PluginClientContext) {
       return (
         <>
           <CommandPaletteModal
+            t={t}
             onCapturePreset={async () => {
               const firstId = itemIds[0];
               if (!firstId) return null;
@@ -1290,13 +1289,13 @@ export function apply(ctx: PluginClientContext) {
           },
           {
             id: "qa-menu-mute",
-            label: "智能静音 / 启用切换",
+            label: t("智能静音 / 启用切换"),
             failureLabel: t("失败提示"),
             run: () => void executeAtomicCommand("mute-toggle", undefined, ctxTarget),
           },
           {
             id: "qa-menu-align",
-            label: "起点对齐到播放头",
+            label: t("起点对齐到播放头"),
             failureLabel: t("失败提示"),
             run: () =>
               void executeAtomicCommand(
@@ -1347,6 +1346,7 @@ export function apply(ctx: PluginClientContext) {
     slots.register(
       { id: "quick-actions-header-btn", name: "editor.header.actions" },
       () => {
+        useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
         useSyncExternalStore(subscribeClient, getClientVersion);
         return (
           <Button
@@ -1355,10 +1355,10 @@ export function apply(ctx: PluginClientContext) {
               notifyClient();
             }}
             size="compact"
-            title="打开 Excalibur 风格快捷命令台，搜索所有剪辑命令、宏与预设"
+            title={t("打开浮动命令台")}
             variant="outline"
           >
-            {launcherKeys ? `⚡ 命令台 ${launcherKeys}` : "⚡ 命令台"}
+            {launcherKeys ? `⚡ ${t("打开命令台")} ${launcherKeys}` : `⚡ ${t("打开命令台")}`}
           </Button>
         );
       },
@@ -1375,7 +1375,7 @@ export function apply(ctx: PluginClientContext) {
       if (!def) return null;
       const req = checkRequirement(def.requirement, summary);
       return {
-        label: def.title.replace(/\s*\([^)]*\)$/, ""),
+        label: translateFor(locale!.getSnapshot().active, def.title).replace(/\s*\([^)]*\)$/, ""),
         disabled: !req.ok,
         onClick: () => void executeAtomicCommand(def.id, def.defaultParams),
       };
@@ -1402,6 +1402,7 @@ export function apply(ctx: PluginClientContext) {
     slots.register(
       { id: "quick-actions-timeline-btn", name: "timeline.toolbar.actions" },
       () => {
+        useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
         useSyncExternalStore(subscribeClient, getClientVersion);
         useSyncExternalStore(selection.subscribe, selection.getSnapshot);
         useSyncExternalStore(project.subscribe, project.getSnapshot);
@@ -1507,6 +1508,7 @@ export function apply(ctx: PluginClientContext) {
         shortcutReports={shortcutReports}
         shortcutStatuses={shortcutStatuses}
         state={state}
+        t={t}
       />
     );
   }

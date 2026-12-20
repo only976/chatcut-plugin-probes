@@ -1,0 +1,665 @@
+export const SUPPORTED_LOCALES = ["en", "zh", "es", "ja", "zh-hant"] as const;
+export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
+
+type Entry = {
+  en: string;
+  "zh-hant": string;
+  ja: string;
+  es: string;
+  zh?: string;
+};
+
+const MESSAGES: Record<string, Entry> = {
+  // === Core chrome & slot labels ===
+  标题: {
+    zh: "快捷命令台",
+    en: "Quick Actions",
+    "zh-hant": "快捷命令台",
+    ja: "クイックコマンド",
+    es: "Acciones rápidas",
+  },
+  快捷命令台: {
+    en: "Quick Actions",
+    "zh-hant": "快捷命令台",
+    ja: "クイックコマンド",
+    es: "Acciones rápidas",
+  },
+  打开命令台: {
+    zh: "命令台",
+    en: "Palette",
+    "zh-hant": "命令台",
+    ja: "パレット",
+    es: "Paleta",
+  },
+  失败提示: {
+    zh: "快捷动作执行失败",
+    en: "Quick action failed",
+    "zh-hant": "快捷動作執行失敗",
+    ja: "クイック操作に失敗しました",
+    es: "Error al ejecutar la acción",
+  },
+  打开浮动命令台: {
+    en: "Open floating palette",
+    "zh-hant": "開啟懸浮命令台",
+    ja: "コマンドパレットを開く",
+    es: "Abrir paleta flotante",
+  },
+  "打开命令台 ({keys})": {
+    en: "Palette ({keys})",
+    "zh-hant": "命令台 ({keys})",
+    ja: "パレット ({keys})",
+    es: "Paleta ({keys})",
+  },
+  未绑定: {
+    en: "Unbound",
+    "zh-hant": "未綁定",
+    ja: "未割り当て",
+    es: "Sin atajo",
+  },
+  主命令台唤起键: {
+    en: "Launcher shortcut",
+    "zh-hant": "主命令台喚起鍵",
+    ja: "起動ショートカット",
+    es: "Atajo de apertura",
+  },
+  改唤起键: {
+    en: "Change launcher key",
+    "zh-hant": "改喚起鍵",
+    ja: "起動キー変更",
+    es: "Cambiar atajo",
+  },
+  取消: {
+    en: "Cancel",
+    "zh-hant": "取消",
+    ja: "キャンセル",
+    es: "Cancelar",
+  },
+  "按下新唤起键（Esc取消 · 退格恢复默认）": {
+    en: "Press new shortcut (Esc cancel · Backspace reset)",
+    "zh-hant": "按下新喚起鍵（Esc 取消 · 退格恢復預設）",
+    ja: "新しいキーを押下（Esc 取消・BS 既定）",
+    es: "Pulsa nuevo atajo (Esc cancela · Retroceso restablece)",
+  },
+  "已选 {total}（{visual}画 / {audio}音）": {
+    en: "{total} selected ({visual} video / {audio} audio)",
+    "zh-hant": "已選 {total}（{visual}畫 / {audio}音）",
+    ja: "{total} 件選択（映像 {visual} / 音声 {audio}）",
+    es: "{total} sel. ({visual} video / {audio} audio)",
+  },
+  未选中片段: {
+    en: "No clip selected",
+    "zh-hant": "未選取片段",
+    ja: "クリップ未選択",
+    es: "Sin clip seleccionado",
+  },
+  "按 {keys} 可在任意页面呼出浮动命令台": {
+    en: "Press {keys} anywhere to open the command palette",
+    "zh-hant": "按 {keys} 可在任意頁面呼出懸浮命令台",
+    ja: "どこでも {keys} でコマンドパレットを表示",
+    es: "Pulsa {keys} en cualquier lugar para abrir la paleta",
+  },
+
+  // === Navigation & conflict drawer ===
+  常用快捷与绑键: {
+    en: "Quick Deck & Keys",
+    "zh-hant": "常用快捷與綁鍵",
+    ja: "クイック操作・キー",
+    es: "Acciones y atajos",
+  },
+  "宏与样式预设 ({n})": {
+    en: "Macros & Presets ({n})",
+    "zh-hant": "巨集與樣式預設 ({n})",
+    ja: "マクロ・プリセット ({n})",
+    es: "Macros y preajustes ({n})",
+  },
+  "✦ 吸取当前片段样式": {
+    en: "✦ Capture clip style",
+    "zh-hant": "✦ 吸取目前片段樣式",
+    ja: "✦ スタイル取得",
+    es: "✦ Capturar estilo",
+  },
+  "冲突检测 ({n})": {
+    en: "Key check ({n})",
+    "zh-hant": "衝突檢測 ({n})",
+    ja: "キー競合 ({n})",
+    es: "Conflictos ({n})",
+  },
+  "{n} 个热键冲突": {
+    en: "{n} conflict(s)",
+    "zh-hant": "{n} 個熱鍵衝突",
+    ja: "{n} 件の競合",
+    es: "{n} conflicto(s)",
+  },
+  "{n} 个系统键风险": {
+    en: "{n} OS key risk(s)",
+    "zh-hant": "{n} 個系統鍵風險",
+    ja: "{n} 件のOS競合注意",
+    es: "{n} riesgo(s) del SO",
+  },
+  "热键冲突检测 · 已绑 {total} 个（冲突 {errors} · 风险 {warnings}）": {
+    en: "Hotkey audit · {total} bound ({errors} conflicts · {warnings} OS risks)",
+    "zh-hant": "熱鍵衝突檢測 · 已綁 {total} 個（衝突 {errors} · 風險 {warnings}）",
+    ja: "競合チェック · {total} 件（競合 {errors}・注意 {warnings}）",
+    es: "Auditoría de atajos · {total} ({errors} conflictos · {warnings} riesgos)",
+  },
+  取消试按: {
+    en: "Stop test",
+    "zh-hant": "取消試按",
+    ja: "テスト中止",
+    es: "Detener prueba",
+  },
+  试按测冲突: {
+    en: "Test a key",
+    "zh-hant": "試按測衝突",
+    ja: "キーテスト",
+    es: "Probar tecla",
+  },
+  重新检测: {
+    en: "Re-scan",
+    "zh-hant": "重新檢測",
+    ja: "再スキャン",
+    es: "Reescanear",
+  },
+  一键修复全部冲突: {
+    en: "Auto-fix all",
+    "zh-hant": "一鍵修復全部衝突",
+    ja: "一括自動修正",
+    es: "Corregir todo",
+  },
+  收起: {
+    en: "Hide",
+    "zh-hant": "收合",
+    ja: "閉じる",
+    es: "Ocultar",
+  },
+  "请现在按下你要测试的组合键…（Esc 取消）": {
+    en: "Press the shortcut you want to test… (Esc to cancel)",
+    "zh-hant": "請現在按下你要測試的組合鍵…（Esc 取消）",
+    ja: "テストするキーを押してください…（Esc でキャンセル）",
+    es: "Pulsa el atajo a probar… (Esc para cancelar)",
+  },
+  "如果按下后毫无反应，说明按键在到达 ChatCut 前就被 macOS 系统 / 输入法 / Raycast 拦截了，建议改用 ⌘⇧P 或 ⌥⇧+数字。": {
+    en: "If nothing happens, macOS, an IME, or a launcher (e.g. Raycast) intercepted it before ChatCut. Try ⌘⇧P or ⌥⇧+digit.",
+    "zh-hant": "若按下毫無反應，代表按鍵已被系統 / 輸入法 / Raycast 攔截，建議改用 ⌘⇧P 或 ⌥⇧+數字。",
+    ja: "反応がない場合は OS・IME・Raycast 等に奪われています。⌘⇧P や ⌥⇧+数字を推奨します。",
+    es: "Si no responde, el SO, IME o Raycast lo interceptó. Usa ⌘⇧P o ⌥⇧+número.",
+  },
+  冲突: {
+    en: "Conflict",
+    "zh-hant": "衝突",
+    ja: "競合",
+    es: "Conflicto",
+  },
+  风险: {
+    en: "Risk",
+    "zh-hant": "風險",
+    ja: "注意",
+    es: "Riesgo",
+  },
+  正常: {
+    en: "OK",
+    "zh-hant": "正常",
+    ja: "正常",
+    es: "OK",
+  },
+  "改用 {keys}": {
+    en: "Use {keys}",
+    "zh-hant": "改用 {keys}",
+    ja: "{keys} に変更",
+    es: "Usar {keys}",
+  },
+  改键: {
+    en: "Rebind",
+    "zh-hant": "改鍵",
+    ja: "変更",
+    es: "Cambiar",
+  },
+  清除: {
+    en: "Clear",
+    "zh-hant": "清除",
+    ja: "解除",
+    es: "Borrar",
+  },
+
+  // === Quick workbench ===
+  "上手步骤：": {
+    en: "Quick start:",
+    "zh-hant": "上手步驟：",
+    ja: "使い方：",
+    es: "Inicio rápido:",
+  },
+  "① 先在下方时间线点选一个片段 → ② 点下方动作卡片或按右侧快捷键立即生效（按 {keys} 可随时搜索全部动作）": {
+    en: "① Select a clip on the timeline → ② Click any card or press its shortcut ({keys} opens full search)",
+    "zh-hant": "① 先在下方時間軸點選片段 → ② 點擊卡片或按快速鍵立即生效（按 {keys} 隨時搜尋全部動作）",
+    ja: "① 下のタイムラインでクリップを選択 → ② カードをクリックまたはキー押下（{keys} で全検索）",
+    es: "① Selecciona un clip en la línea de tiempo → ② Pulsa una tarjeta o atajo ({keys} abre la búsqueda)",
+  },
+  "已选中 {total} 个片段（{visual} 画面 · {audio} 音频）· 点击卡片立即生效，点「绑键」直接录制快捷键": {
+    en: "{total} clip(s) selected ({visual} video · {audio} audio) · Click a card to run or \"Bind\" to record a key",
+    "zh-hant": "已選取 {total} 個片段（{visual} 畫面 · {audio} 音訊）· 點擊立即生效，點「綁鍵」錄製快速鍵",
+    ja: "{total} 件選択（映像 {visual}・音声 {audio}）· クリックで実行、「割り当て」でキー登録",
+    es: "{total} clip(s) ({visual} video · {audio} audio) · Pulsa para ejecutar o «Asignar» para grabar atajo",
+  },
+  "搜索动作（如：撑满、压低、画中画、倍速）…": {
+    en: "Filter actions (e.g. fill, duck, pip, speed)…",
+    "zh-hant": "搜尋動作（如：填滿、壓低、子母畫面、倍速）…",
+    ja: "操作を検索（例：フィット、ダッキング、PiP、速度）…",
+    es: "Filtrar acciones (ej. ajustar, duck, pip, velocidad)…",
+  },
+  推荐常用: {
+    en: "Recommended",
+    "zh-hant": "推薦常用",
+    ja: "おすすめ",
+    es: "Recomendados",
+  },
+  "全部 ({n})": {
+    en: "All ({n})",
+    "zh-hant": "全部 ({n})",
+    ja: "すべて ({n})",
+    es: "Todos ({n})",
+  },
+  画面: {
+    en: "Visual",
+    "zh-hant": "畫面",
+    ja: "映像",
+    es: "Video",
+  },
+  音频: {
+    en: "Audio",
+    "zh-hant": "音訊",
+    ja: "音声",
+    es: "Audio",
+  },
+  时间线: {
+    en: "Timeline",
+    "zh-hant": "時間軸",
+    ja: "タイムライン",
+    es: "Línea",
+  },
+  "组合宏/预设": {
+    en: "Macros & Presets",
+    "zh-hant": "巨集/預設",
+    ja: "マクロ・プリセット",
+    es: "Macros/Preajustes",
+  },
+  紧凑模式: {
+    en: "Compact",
+    "zh-hant": "緊湊模式",
+    ja: "コンパクト",
+    es: "Compacto",
+  },
+  编键模式: {
+    en: "Keybind mode",
+    "zh-hant": "編鍵模式",
+    ja: "キー設定モード",
+    es: "Modo atajos",
+  },
+  "没有匹配「{query}」的动作，清空搜索试试。": {
+    en: "No actions match \"{query}\". Try clearing the filter.",
+    "zh-hant": "沒有符合「{query}」的動作，清空搜尋試試。",
+    ja: "「{query}」に一致する操作がありません。",
+    es: "No hay acciones para «{query}».",
+  },
+  "+ 绑键": {
+    en: "+ Bind",
+    "zh-hant": "+ 綁鍵",
+    ja: "+ 登録",
+    es: "+ Asignar",
+  },
+  "按键…": {
+    en: "Press key…",
+    "zh-hant": "按鍵…",
+    ja: "キー入力…",
+    es: "Pulsa…",
+  },
+  运行: {
+    en: "Run",
+    "zh-hant": "執行",
+    ja: "実行",
+    es: "Ejecutar",
+  },
+  快速打色标: {
+    en: "Quick clip color",
+    "zh-hant": "快速色標",
+    ja: "クリップ色ラベル",
+    es: "Color rápido de clip",
+  },
+  清除色标: {
+    en: "Clear color",
+    "zh-hant": "清除色標",
+    ja: "色解除",
+    es: "Quitar color",
+  },
+
+  // === Studio: Presets & Macros ===
+  "样式预设（吸取片段外观与音量，跨工程复用）": {
+    en: "Style presets (capture look & audio, reuse across projects)",
+    "zh-hant": "樣式預設（吸取片段外觀與音量，跨專案複用）",
+    ja: "スタイルプリセット（見た目・音量を他プロジェクトで再利用）",
+    es: "Preajustes de estilo (reutilizables entre proyectos)",
+  },
+  "预设名称（可选）…": {
+    en: "Preset name (optional)…",
+    "zh-hant": "預設名稱（可選）…",
+    ja: "プリセット名（任意）…",
+    es: "Nombre del preajuste (opcional)…",
+  },
+  "还没有样式预设：在时间线选中一个片段后点「✦ 吸取当前片段样式」，以后可一键把位置/缩放/裁剪/音量套用到其他片段。": {
+    en: "No presets yet. Select a clip and click \"✦ Capture clip style\" to reuse transform, crop, and audio settings.",
+    "zh-hant": "尚無樣式預設：選取片段後點擊「✦ 吸取目前片段樣式」即可重複套用變換、裁切與音量。",
+    ja: "プリセットがありません。クリップを選択して「✦ スタイル取得」を押すと再利用できます。",
+    es: "Aún no hay preajustes. Selecciona un clip y pulsa «✦ Capturar estilo».",
+  },
+  套用全部: {
+    en: "Apply all",
+    "zh-hant": "套用全部",
+    ja: "すべて適用",
+    es: "Aplicar todo",
+  },
+  仅画面: {
+    en: "Visual only",
+    "zh-hant": "僅畫面",
+    ja: "映像のみ",
+    es: "Solo video",
+  },
+  仅音频: {
+    en: "Audio only",
+    "zh-hant": "僅音訊",
+    ja: "音声のみ",
+    es: "Solo audio",
+  },
+  删: {
+    en: "Del",
+    "zh-hant": "刪",
+    ja: "削除",
+    es: "Borrar",
+  },
+  "多步组合宏 ({n})": {
+    en: "Macros ({n})",
+    "zh-hant": "多步組合巨集 ({n})",
+    ja: "マクロ ({n})",
+    es: "Macros ({n})",
+  },
+  "+ 新建": {
+    en: "+ New",
+    "zh-hant": "+ 新增",
+    ja: "+ 新規",
+    es: "+ Nueva",
+  },
+  恢复预设: {
+    en: "Restore defaults",
+    "zh-hant": "恢復預設",
+    ja: "初期値に戻す",
+    es: "Restaurar",
+  },
+  "在左侧选择一个宏，或点击「+ 新建」。": {
+    en: "Pick a macro on the left, or click \"+ New\".",
+    "zh-hant": "在左側選擇一個巨集，或點擊「+ 新增」。",
+    ja: "左からマクロを選ぶか「+ 新規」を押してください。",
+    es: "Elige una macro o pulsa «+ Nueva».",
+  },
+  "宏编排器（单次 ⌘Z 完整撤销）": {
+    en: "Macro builder (single ⌘Z undo)",
+    "zh-hant": "巨集編排器（單次 ⌘Z 完整撤銷）",
+    ja: "マクロ編集（⌘Z 1回で戻せる）",
+    es: "Editor de macros (deshacer con ⌘Z)",
+  },
+  "▶ 测试运行": {
+    en: "▶ Test run",
+    "zh-hant": "▶ 測試執行",
+    ja: "▶ テスト実行",
+    es: "▶ Probar",
+  },
+  保存宏: {
+    en: "Save macro",
+    "zh-hant": "儲存巨集",
+    ja: "保存",
+    es: "Guardar",
+  },
+  删除: {
+    en: "Delete",
+    "zh-hant": "刪除",
+    ja: "削除",
+    es: "Eliminar",
+  },
+  宏名称: {
+    en: "Name",
+    "zh-hant": "巨集名稱",
+    ja: "マクロ名",
+    es: "Nombre",
+  },
+  快速别名: {
+    en: "Alias",
+    "zh-hant": "快速別名",
+    ja: "エイリアス",
+    es: "Alias",
+  },
+  说明: {
+    en: "Description",
+    "zh-hant": "說明",
+    ja: "説明",
+    es: "Descripción",
+  },
+  推荐到常用: {
+    en: "Pin to deck",
+    "zh-hant": "推薦到常用",
+    ja: "おすすめに表示",
+    es: "Fijar en panel",
+  },
+  显示在右键菜单: {
+    en: "Show in context menu",
+    "zh-hant": "顯示在右鍵選單",
+    ja: "右クリックに表示",
+    es: "Mostrar en menú contextual",
+  },
+  "执行步骤 ({n})": {
+    en: "Steps ({n})",
+    "zh-hant": "執行步驟 ({n})",
+    ja: "ステップ ({n})",
+    es: "Pasos ({n})",
+  },
+  "+ 添加步骤": {
+    en: "+ Add step",
+    "zh-hant": "+ 新增步驟",
+    ja: "+ ステップ追加",
+    es: "+ Añadir paso",
+  },
+  左上角: { en: "Top left", "zh-hant": "左上角", ja: "左上", es: "Sup. izq." },
+  右上角: { en: "Top right", "zh-hant": "右上角", ja: "右上", es: "Sup. der." },
+  左下角: { en: "Bottom left", "zh-hant": "左下角", ja: "左下", es: "Inf. izq." },
+  右下角: { en: "Bottom right", "zh-hant": "右下角", ja: "右下", es: "Inf. der." },
+  关闭: { en: "Close", "zh-hant": "關閉", ja: "閉じる", es: "Cerrar" },
+  "导出全部宏、样式预设与快捷键配置": {
+    en: "Export macros, presets & shortcuts",
+    "zh-hant": "匯出全部巨集、樣式預設與快速鍵",
+    ja: "マクロ・プリセット・キー設定を書き出し",
+    es: "Exportar macros, preajustes y atajos",
+  },
+  "导入宏、样式预设与快捷键配置": {
+    en: "Import macros, presets & shortcuts",
+    "zh-hant": "匯入巨集、樣式預設與快速鍵",
+    ja: "マクロ・プリセット・キー設定を読み込み",
+    es: "Importar macros, preajustes y atajos",
+  },
+  "在此粘贴之前导出的 JSON 内容…": {
+    en: "Paste exported JSON here…",
+    "zh-hant": "在此貼上先前匯出的 JSON 內容…",
+    ja: "書き出した JSON を貼り付け…",
+    es: "Pega aquí el JSON exportado…",
+  },
+  "保存为 JSON 文件": {
+    en: "Save JSON file",
+    "zh-hant": "儲存 JSON 檔案",
+    ja: "JSON で保存",
+    es: "Guardar JSON",
+  },
+  "复制 JSON": {
+    en: "Copy JSON",
+    "zh-hant": "複製 JSON",
+    ja: "JSON をコピー",
+    es: "Copiar JSON",
+  },
+  解析并导入: {
+    en: "Parse & import",
+    "zh-hant": "解析並匯入",
+    ja: "読み込んで適用",
+    es: "Importar",
+  },
+  需选中片段: { en: "Select clip", "zh-hant": "需選取片段", ja: "クリップ必須", es: "Elige un clip" },
+  需视觉片段: { en: "Video/image only", "zh-hant": "需視覺片段", ja: "映像必須", es: "Solo visual" },
+  需音频片段: { en: "Audio only", "zh-hant": "需音訊片段", ja: "音声必須", es: "Solo audio" },
+  "需音视频/MG": { en: "Media/MG only", "zh-hant": "需影音/MG", ja: "メディア/MG必須", es: "Solo media/MG" },
+  "需≥2个片段": { en: "Select ≥2 clips", "zh-hant": "需≥2個片段", ja: "2件以上選択", es: "≥2 clips" },
+
+  // === Palette ===
+  搜索快捷命令: {
+    en: "Search quick actions",
+    "zh-hant": "搜尋快捷命令",
+    ja: "クイックコマンドを検索",
+    es: "Buscar acciones rápidas",
+  },
+  "搜索剪辑动作（如：撑满、压低 -18、画中画、倍速 1.5、对齐播放头）…": {
+    en: "Search actions (e.g. fill, duck -18, pip, speed 1.5, align)…",
+    "zh-hant": "搜尋剪輯動作（如：填滿、壓低 -18、子母畫面、倍速 1.5）…",
+    ja: "操作を検索（例：fill, duck -18, pip, speed 1.5）…",
+    es: "Buscar acciones (ej. fill, duck -18, pip, speed 1.5)…",
+  },
+  吸取预设: { en: "Capture", "zh-hant": "吸取預設", ja: "取得", es: "Capturar" },
+  "试试输入：": { en: "Try:", "zh-hant": "試試輸入：", ja: "例：", es: "Prueba:" },
+  "作用范围：": { en: "Scope:", "zh-hant": "作用範圍：", ja: "対象：", es: "Alcance:" },
+  "选中片段 ({n})": { en: "Selected ({n})", "zh-hant": "選取片段 ({n})", ja: "選択中 ({n})", es: "Seleccionados ({n})" },
+  "同色标全部 ({n})": { en: "Same color ({n})", "zh-hant": "同色標全部 ({n})", ja: "同色すべて ({n})", es: "Mismo color ({n})" },
+  "全线同类 ({n})": { en: "Same type ({n})", "zh-hant": "全線同類 ({n})", ja: "同種すべて ({n})", es: "Mismo tipo ({n})" },
+  返回: { en: "Back", "zh-hant": "返回", ja: "戻る", es: "Volver" },
+  选择预设参数: { en: "Choose preset", "zh-hant": "選擇預設參數", ja: "プリセット選択", es: "Elegir preajuste" },
+  "执行 · ←/Esc 返回": { en: "Run · ←/Esc back", "zh-hant": "執行 · ←/Esc 返回", ja: "実行・←/Esc 戻る", es: "Ejecutar · ←/Esc volver" },
+  "展开全部 {n} 项动作": { en: "Show all {n} actions", "zh-hant": "展開全部 {n} 項動作", ja: "全 {n} 件を表示", es: "Mostrar las {n} acciones" },
+  "按 → 打开预设参数菜单": { en: "Press → for preset submenu", "zh-hant": "按 → 開啟參數選單", ja: "→ でプリセットメニュー", es: "Pulsa → para submenú" },
+  取消收藏: { en: "Unpin", "zh-hant": "取消收藏", ja: "ピン解除", es: "Desfijar" },
+  收藏: { en: "Pin", "zh-hant": "收藏", ja: "ピン留め", es: "Fijar" },
+  "参数：": { en: "Param:", "zh-hant": "參數：", ja: "引数：", es: "Parámetro:" },
+  "点选参数并立即执行": { en: "Click to run immediately", "zh-hant": "點選參數並立即執行", ja: "クリックで即時実行", es: "Clic para ejecutar" },
+
+  // === Group Filter Tabs ===
+  全部: { en: "All", "zh-hant": "全部", ja: "すべて", es: "Todos" },
+  用户宏: { en: "Macros", "zh-hant": "使用者巨集", ja: "マクロ", es: "Macros" },
+  属性预设: { en: "Presets", "zh-hant": "屬性預設", ja: "プリセット", es: "Preajustes" },
+  画面构图: { en: "Visual", "zh-hant": "畫面構圖", ja: "映像・構図", es: "Video" },
+  音频混音: { en: "Audio", "zh-hant": "音訊混音", ja: "音声・ミックス", es: "Audio" },
+  时间线与速度: { en: "Timeline & Speed", "zh-hant": "時間軸與速度", ja: "タイムライン・速度", es: "Línea y velocidad" },
+  色标与标记: { en: "Color & Markers", "zh-hant": "色標與標記", ja: "ラベル・マーカー", es: "Color y marcadores" },
+  "AI 快捷": { en: "AI Quick", "zh-hant": "AI 快捷", ja: "AI アクション", es: "IA rápida" },
+
+  // === Atomic command titles & subtitles ===
+  "撑满画布 (Fill)": { en: "Fill Canvas", "zh-hant": "填滿畫布 (Fill)", ja: "画面を埋める (Fill)", es: "Rellenar lienzo (Fill)" },
+  "按比例放大并居中铺满当前画幅，消除上下/左右黑边": { en: "Scale proportionally to fill frame without black bars", "zh-hant": "等比放大並置中鋪滿目前畫幅，消除黑邊", ja: "比率を保って黒帯なしで全画面表示", es: "Escala para llenar el lienzo sin bandas negras" },
+  "完整适应画布 (Fit)": { en: "Fit Canvas", "zh-hant": "完整適應畫布 (Fit)", ja: "画面に収める (Fit)", es: "Ajustar al lienzo (Fit)" },
+  "等比缩放使整张画面完整落入画布内并居中": { en: "Scale proportionally to fit entirely inside canvas", "zh-hant": "等比縮放使整張畫面完整落入畫布並置中", ja: "映像全体が収まるよう中央配置", es: "Escala para que todo el cuadro quepa centrado" },
+  画面居中: { en: "Center Frame", "zh-hant": "畫面置中", ja: "中央揃え", es: "Centrar cuadro" },
+  "保持当前缩放尺寸不变，将画面位置对齐画布正中心": { en: "Align position to canvas center keeping current scale", "zh-hant": "保持目前縮放大小，對齊畫布正中心", ja: "サイズを維持して中央へ配置", es: "Centra la posición manteniendo la escala" },
+  重置变换与裁剪: { en: "Reset Transform & Crop", "zh-hant": "重置變換與裁切", ja: "変形・クロップをリセット", es: "Restablecer transformación" },
+  "归零旋转/镜像/圆角/裁剪，恢复 100% 不透明度并适应画布": { en: "Clear rotation, flip, radius, crop, opacity to 100%, and fit", "zh-hant": "歸零旋轉/鏡像/圓角/裁切並恢復 100% 不透明度", ja: "回転・反転・角丸・クロップを初期化し100%表示", es: "Limpia rotación, volteo, radio y recorte al 100%" },
+  "按比例缩放 (跳切放大)": { en: "Scale (Jump Cut Zoom)", "zh-hant": "按比例縮放 (跳切放大)", ja: "拡大縮小 (ジャンプカット)", es: "Escalar (Zoom corte)" },
+  "围绕画面中心按百分比缩放（如 110% 跳切机位感）": { en: "Scale from center by percent (e.g. 110% punch-in)", "zh-hant": "圍繞中心按百分比縮放（如 110% 跳切感）", ja: "中央基準で倍率変更（例：110%）", es: "Escala desde el centro en % (ej. 110%)" },
+  "画中画角标 (PiP)": { en: "Picture-in-Picture (PiP)", "zh-hant": "子母畫面 (PiP)", ja: "ワイプ / PiP", es: "Imagen en imagen (PiP)" },
+  "缩放到角落小窗，自动加边距与圆角，适合口播/演示": { en: "Shrink to a rounded corner card with safe margin", "zh-hant": "縮放到角落小窗，自動加邊距與圓角", ja: "角丸の小窓として隅に配置", es: "Miniatura en esquina con margen y borde redondeado" },
+  水平镜像翻转: { en: "Flip Horizontal", "zh-hant": "水平翻轉", ja: "左右反転", es: "Voltear horizontal" },
+  "切换画面左右镜像（Flip Horizontal）": { en: "Toggle left-right mirror flip", "zh-hant": "切換畫面左右鏡像", ja: "左右ミラーを切り替え", es: "Alterna el espejo izquierdo-derecho" },
+  垂直镜像翻转: { en: "Flip Vertical", "zh-hant": "垂直翻轉", ja: "上下反転", es: "Voltear vertical" },
+  "切换画面上下翻转（Flip Vertical）": { en: "Toggle up-down flip", "zh-hant": "切換畫面上下翻轉", ja: "上下反転を切り替え", es: "Alterna el volteo vertical" },
+  "顺时针旋转 90°": { en: "Rotate 90° CW", "zh-hant": "順時針旋轉 90°", ja: "右に 90° 回転", es: "Rotar 90° horario" },
+  "将选中画面向右旋转 90 度": { en: "Rotate selected clips 90° clockwise", "zh-hant": "將選取畫面右轉 90 度", ja: "選択クリップを右に 90° 回転", es: "Rota 90° en sentido horario" },
+  "逆时针旋转 90°": { en: "Rotate 90° CCW", "zh-hant": "逆時針旋轉 90°", ja: "左に 90° 回転", es: "Rotar 90° antihorario" },
+  "将选中画面向左旋转 90 度": { en: "Rotate selected clips 90° counter-clockwise", "zh-hant": "將選取畫面左轉 90 度", ja: "選択クリップを左に 90° 回転", es: "Rota 90° en sentido antihorario" },
+  设置旋转角度: { en: "Set Rotation", "zh-hant": "設定旋轉角度", ja: "回転角度を設定", es: "Ajustar rotación" },
+  "直接指定旋转角度（支持输入如 rotate 15 或 rotate -3）": { en: "Set exact angle (e.g. rotate 15 or -3)", "zh-hant": "直接指定角度（如 rotate 15）", ja: "角度を指定（例：rotate 15）", es: "Ángulo exacto (ej. rotate 15)" },
+  设置不透明度: { en: "Set Opacity", "zh-hant": "設定不透明度", ja: "不透明度を設定", es: "Ajustar opacidad" },
+  "批量设置画面不透明度百分比（0–100%）": { en: "Batch set clip opacity (0–100%)", "zh-hant": "批次設定不透明度（0–100%）", ja: "不透明度を一括設定（0–100%）", es: "Opacidad en lote (0–100%)" },
+  设置画面圆角: { en: "Set Corner Radius", "zh-hant": "設定畫面圓角", ja: "角丸を設定", es: "Radio de esquina" },
+  "为画中画或图片卡设置圆角像素": { en: "Apply rounded corners (px) to PiP or cards", "zh-hant": "為子母畫面或圖卡設定圓角像素", ja: "角丸半径（px）を設定", es: "Aplica esquinas redondeadas (px)" },
+  清除画面裁剪: { en: "Clear Crop", "zh-hant": "清除畫面裁切", ja: "クロップ解除", es: "Quitar recorte" },
+  "关闭并重置选中视觉片段的上下左右裁剪框": { en: "Disable and reset all crop edges", "zh-hant": "關閉並重置所有裁切邊距", ja: "クロップ設定を初期化", es: "Desactiva y restablece el recorte" },
+  添加画面淡入淡出: { en: "Add Video Fades", "zh-hant": "新增畫面淡入淡出", ja: "映像フェードを追加", es: "Fundido de video" },
+  "为视觉片段首尾添加指定帧数的平滑淡入淡出": { en: "Add smooth fade in/out frames to visual clips", "zh-hant": "為視覺片段首尾新增平滑淡入淡出", ja: "映像の前後にフェードを追加", es: "Añade fundido suave al inicio y fin" },
+  "压低背景音量 (Duck)": { en: "Duck Audio (dB)", "zh-hant": "壓低背景音量 (Duck)", ja: "音量を下げる (Duck)", es: "Atenuar audio (Duck)" },
+  "把选中音频设为指定 dB 并启用音量（覆盖音量包络）": { en: "Set selected audio level to target dB", "zh-hant": "將選取音訊設為指定 dB", ja: "指定 dB に音量を固定", es: "Fija el volumen al nivel dB indicado" },
+  "音量相对增减 (±dB)": { en: "Adjust Gain (±dB)", "zh-hant": "音量相對增減 (±dB)", ja: "音量増減 (±dB)", es: "Ajustar ganancia (±dB)" },
+  "在当前音量基础上整体提升或压低 dB（默认 +3 dB）": { en: "Raise or lower audio relatively (default +3 dB)", "zh-hant": "在目前音量上增減 dB（預設 +3 dB）", ja: "現在の音量から ±dB 調整", es: "Sube o baja dB relativamente (+3 dB)" },
+  "恢复原音量 (0 dB)": { en: "Reset Volume (0 dB)", "zh-hant": "恢復原音量 (0 dB)", ja: "音量をリセット (0 dB)", es: "Restablecer volumen (0 dB)" },
+  "将选中音频归零至 0 dB、解除静音并清除分贝关键帧": { en: "Reset audio to 0 dB, unmute, clear keyframes", "zh-hant": "歸零至 0 dB、解除靜音並清除關鍵影格", ja: "0 dB・ミュート解除・キー削除", es: "0 dB, quita silencio y limpia fotogramas" },
+  "智能静音 / 启用切换": { en: "Toggle Mute / Enable", "zh-hant": "智慧靜音 / 啟用切換", ja: "ミュート / 有効切替", es: "Silenciar / Activar" },
+  "只要有选中片段处于启用就全部禁用，全禁用则全部恢复启用": { en: "Disable if any selected clip is enabled; else re-enable all", "zh-hant": "有啟用片段則全部停用，全停用則恢復啟用", ja: "有効があれば全無効、全無効なら有効化", es: "Desactiva si alguno está activo; si no, activa todos" },
+  添加音频淡入淡出: { en: "Add Audio Fades", "zh-hant": "新增音訊淡入淡出", ja: "音声フェードを追加", es: "Fundido de audio" },
+  "为选中音频片段首尾加上指定帧数淡入淡出，消除切口爆音": { en: "Smooth fade in/out frames to prevent clicks", "zh-hant": "為音訊首尾加上淡入淡出消除爆音", ja: "クリックノイズ防止フェードを追加", es: "Fundido suave para evitar cortes bruscos" },
+  "设置声道平衡 (Pan)": { en: "Set Audio Pan", "zh-hant": "設定聲道平衡 (Pan)", ja: "パンを設定 (Pan)", es: "Ajustar paneo (Pan)" },
+  "-1 全左 / 0 居中 / +1 全右": { en: "-1 Left / 0 Center / +1 Right", "zh-hant": "-1 全左 / 0 置中 / +1 全右", ja: "-1 左 / 0 中央 / +1 右", es: "-1 Izq. / 0 Centro / +1 Der." },
+  "切换所在轨道静音 (Track Mute)": { en: "Toggle Track Mute", "zh-hant": "切換軌道靜音 (Mute)", ja: "トラックミュート切替", es: "Silenciar pista" },
+  "切换选中片段所在轨道的整体静音状态": { en: "Mute or unmute parent track(s)", "zh-hant": "切換所在軌道整體靜音狀態", ja: "所属トラックのミュート切替", es: "Alterna el silencio de la pista" },
+  "切换所在轨道独奏 (Track Solo)": { en: "Toggle Track Solo", "zh-hant": "切換軌道獨奏 (Solo)", ja: "トラックソロ切替", es: "Pista en solo" },
+  "切换选中片段所在音轨的 Solo 独奏状态": { en: "Solo or unsolo parent audio track(s)", "zh-hant": "切換所在音軌 Solo 獨奏狀態", ja: "所属音声トラックのソロ切替", es: "Alterna modo solo en la pista" },
+  "锁定 / 解锁所在轨道": { en: "Toggle Track Lock", "zh-hant": "鎖定 / 解鎖軌道", ja: "トラックロック切替", es: "Bloquear pista" },
+  "切换选中片段所在轨道的锁定状态，防误触": { en: "Lock or unlock parent track(s)", "zh-hant": "切換所在軌道鎖定狀態防誤觸", ja: "誤操作防止ロックを切替", es: "Bloquea o desbloquea la pista" },
+  起点对齐到播放头: { en: "Snap Start to Playhead", "zh-hant": "起點對齊播放頭", ja: "先頭を再生ヘッドへ", es: "Alinear inicio al cabezal" },
+  "保持选中片段间相对间隔，将最早入点移至播放头位置": { en: "Move earliest start to playhead keeping spacing", "zh-hant": "保持相對間隔，將最早起點對齊播放頭", ja: "間隔を保ち先頭を再生ヘッドへ移動", es: "Mueve el inicio al cabezal manteniendo espacios" },
+  尾端对齐到播放头: { en: "Snap End to Playhead", "zh-hant": "尾端對齊播放頭", ja: "末尾を再生ヘッドへ", es: "Alinear final al cabezal" },
+  "保持选中片段间相对间隔，将最晚出点对齐到播放头（做卡点/收尾神技）": { en: "Align latest end to playhead keeping spacing", "zh-hant": "保持相對間隔，將最晚結尾對齊播放頭", ja: "間隔を保ち末尾を再生ヘッドへ移動", es: "Alinea el final al cabezal manteniendo espacios" },
+  消除选中片段间空隙: { en: "Close Gaps", "zh-hant": "消除片段間空隙", ja: "隙間を詰める", es: "Cerrar huecos" },
+  "按轨道把选中的多个片段首尾紧贴排列，清除中间空隙": { en: "Pack selected clips back-to-back per track", "zh-hant": "依軌道將選取片段首尾緊貼排列", ja: "トラック別にクリップの隙間を除去", es: "Une los clips seleccionados por pista" },
+  "批量设置片段时长 (秒)": { en: "Set Duration (sec)", "zh-hant": "批次設定時長 (秒)", ja: "長さを一括設定 (秒)", es: "Duración en lote (seg)" },
+  "把选中片段的时长统一设为指定秒数（图片/字卡卡点常用）": { en: "Set selected clip durations uniformly", "zh-hant": "統一設定選取片段秒數", ja: "クリップ長さを指定秒数に統一", es: "Fija la misma duración en segundos" },
+  "设置恒定变速 (Speed)": { en: "Set Speed", "zh-hant": "設定變速 (Speed)", ja: "再生速度を設定", es: "Ajustar velocidad" },
+  "调整视频/音频/GIF/MG 播放倍速并按比例重算时间线时长": { en: "Change playback speed and rescale duration", "zh-hant": "調整倍速並依比例重算時長", ja: "倍率変更と長さの自動再計算", es: "Cambia velocidad y recalcula duración" },
+  "切换片段倒放 (Reverse)": { en: "Toggle Reverse", "zh-hant": "切換倒放 (Reverse)", ja: "逆再生を切替", es: "Invertir reproducción" },
+  "在正放与倒放之间切换选中音视频片段方向": { en: "Toggle forward / reverse playback direction", "zh-hant": "切換正放與倒放方向", ja: "正再生と逆再生を切替", es: "Alterna reproducción normal e inversa" },
+  "按帧微移片段 (±Frames)": { en: "Nudge Clips (±Frames)", "zh-hant": "按影格微移 (±Frames)", ja: "フレーム微移動", es: "Desplazar (±fotogramas)" },
+  "将选中片段整体向左或向右移动指定帧数": { en: "Shift selected clips left/right by frames", "zh-hant": "將選取片段左右移動指定影格數", ja: "指定フレーム分だけ左右へ移動", es: "Mueve clips por fotogramas" },
+  跳到选中片段起点: { en: "Jump to Selection Start", "zh-hant": "跳至選取起點", ja: "選択の先頭へ", es: "Ir al inicio de selección" },
+  "将播放头跳转到选中片段的最早入点": { en: "Move playhead to earliest selected clip start", "zh-hant": "播放頭跳至最早入點", ja: "選択クリップの先頭へ移動", es: "Lleva el cabezal al inicio seleccionado" },
+  跳到选中片段结尾: { en: "Jump to Selection End", "zh-hant": "跳至選取結尾", ja: "選択の末尾へ", es: "Ir al final de selección" },
+  "将播放头跳转到选中片段的最晚出点": { en: "Move playhead to latest selected clip end", "zh-hant": "播放頭跳至最晚出點", ja: "選択クリップの末尾へ移動", es: "Lleva el cabezal al final seleccionado" },
+  "跳回时间线片头 (00:00)": { en: "Go to Timeline Start", "zh-hant": "跳回片頭 (00:00)", ja: "先頭へ戻る (00:00)", es: "Ir al inicio (00:00)" },
+  "播放头立即回到第 0 帧": { en: "Move playhead immediately to frame 0", "zh-hant": "播放頭回到第 0 影格", ja: "フレーム 0 へ移動", es: "Mueve el cabezal al fotograma 0" },
+  跳到时间线片尾: { en: "Go to Timeline End", "zh-hant": "跳至片尾", ja: "末尾へ移動", es: "Ir al final" },
+  "播放头跳转到当前时间线最后一个片段末尾": { en: "Jump playhead to end of last clip", "zh-hant": "播放頭跳至最後片段結尾", ja: "最後のクリップ末尾へ移動", es: "Mueve el cabezal al último clip" },
+  "设置片段色标 (Clip Color)": { en: "Set Clip Color", "zh-hant": "設定片段色標", ja: "色ラベルを設定", es: "Color de clip" },
+  "批量给选中片段打上颜色标签（支持 9 种规范色标或清除）": { en: "Batch label clips with 9 colors or clear", "zh-hant": "批次打上顏色標籤或清除", ja: "9色のラベルを一括付与・解除", es: "Etiqueta clips con 9 colores o limpia" },
+  在播放头添加带文标记: { en: "Add Marker at Playhead", "zh-hant": "新增播放頭標記", ja: "マーカーを追加", es: "Añadir marcador" },
+  "在当前帧添加一个原生时间线 Marker（支持参数输入文字，如 marker 高光）": { en: "Add a native marker at playhead with optional note", "zh-hant": "在目前影格新增原生標記", ja: "現在フレームにマーカーを追加", es: "Añade un marcador nativo en el cabezal" },
+  清空当前时间线标记: { en: "Clear Timeline Markers", "zh-hant": "清空時間軸標記", ja: "マーカーを全消去", es: "Limpiar marcadores" },
+  "移除当前时间线上的普通时间点标记（保留审片批注）": { en: "Remove plain markers while keeping review & license notes", "zh-hant": "移除一般標記（保留審片與版權註記）", ja: "レビュー・著作権以外を削除", es: "Borra marcadores simples y conserva revisiones" },
+  "带选中上下文派单给 AI": { en: "Send Context to AI", "zh-hant": "帶選取內容交給 AI", ja: "AI に選択内容で依頼", es: "Enviar contexto a IA" },
+  "自动附带当前选中片段名、时间码与播放头位置，直接发给 ChatCut AI 执行": { en: "Send selected clip names, timecode, and playhead to ChatCut AI", "zh-hant": "自動附帶片段名、時間碼與播放頭交給 AI", ja: "選択情報とタイムコードを AI へ送信", es: "Envía clips, código de tiempo y cabezal a la IA" },
+};
+
+export const CATALOGS: Record<SupportedLocale, Record<string, string>> = (() => {
+  const catalogs: Record<SupportedLocale, Record<string, string>> = {
+    en: {},
+    zh: {},
+    es: {},
+    ja: {},
+    "zh-hant": {},
+  };
+  for (const [key, entry] of Object.entries(MESSAGES)) {
+    catalogs.zh[key] = entry.zh ?? key;
+    catalogs.en[key] = entry.en;
+    catalogs["zh-hant"][key] = entry["zh-hant"];
+    catalogs.ja[key] = entry.ja;
+    catalogs.es[key] = entry.es;
+  }
+  return catalogs;
+})();
+
+export function translateFor(
+  locale: string | undefined,
+  key: string,
+  params?: Record<string, string | number>,
+): string {
+  const loc = (SUPPORTED_LOCALES as readonly string[]).includes(locale ?? "")
+    ? (locale as SupportedLocale)
+    : "en";
+  const template = CATALOGS[loc]?.[key] ?? CATALOGS.en[key] ?? key;
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
+  );
+}

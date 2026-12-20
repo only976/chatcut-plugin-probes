@@ -7,6 +7,7 @@ import type {
 } from "@chatcut/plugin";
 import { Button } from "@chatcut/ui/button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CATALOGS } from "./i18n";
 import {
   DEFAULT_PLATFORM_ID,
   FEED_MOCKUPS,
@@ -297,15 +298,32 @@ function playbackSummary(
   compW: number,
   compH: number,
   profile: PlatformProfile,
+  t: (key: string, params?: Record<string, string | number>) => string,
 ): string {
   const source = formatRatio(compW, compH);
+  const platformName =
+    profile.id === NO_OCCLUSION_ID ? t("无遮挡") : t(`platform.${profile.id}.name`);
+  const ratioLabel =
+    profile.id === NO_OCCLUSION_ID ? t("原始画幅") : profile.ratioLabel;
   if (layout.kind === "none") {
-    return `源画面 ${source} → ${profile.name} ${profile.ratioLabel}：画幅一致，铺满屏幕，无黑边。`;
+    return t("summary.none", { source, platform: platformName, ratio: ratioLabel });
   }
   if (layout.kind === "letterbox") {
-    return `源画面 ${source} → ${profile.name} ${profile.ratioLabel}：平台自动上下补黑边，视频居中占屏幕高 ${(layout.video.h * 100).toFixed(1)}%（上下黑边各 ${(layout.letterbox.top * 100).toFixed(1)}%）。顶部/底部平台 UI 在视频外黑边上，不计入遮挡；只标注与视频重叠的 UI 区域。`;
+    return t("summary.letterbox", {
+      source,
+      platform: platformName,
+      ratio: ratioLabel,
+      pct: (layout.video.h * 100).toFixed(1),
+      bar: (layout.letterbox.top * 100).toFixed(1),
+    });
   }
-  return `源画面 ${source} → ${profile.name} ${profile.ratioLabel}：平台自动左右补黑边，视频居中占屏幕宽 ${((layout.video.w / layout.viewportW) * 100).toFixed(1)}%（左右黑边各 ${(layout.letterbox.left * 100).toFixed(1)}%）。只标注与视频重叠的平台 UI 区域。`;
+  return t("summary.pillarbox", {
+    source,
+    platform: platformName,
+    ratio: ratioLabel,
+    pct: ((layout.video.w / layout.viewportW) * 100).toFixed(1),
+    bar: (layout.letterbox.left * 100).toFixed(1),
+  });
 }
 
 function intersectArea(
@@ -535,64 +553,25 @@ export function apply(ctx: PluginClientContext) {
   const { locale, playback, project, remote, sessions, slots } = ctx;
   if (!project || !slots || !playback || !sessions || !locale) return;
 
-  const zh = {
-    标题: "平台安全区参考台",
-    副标题: "",
-    空标题: "选择发布平台，查看平台播放效果",
-    空说明:
-      "不同平台的屏幕比例、黑边策略和简介/评论/点赞/导航栏位置都不同。选一个平台后，可以在平台屏幕播放预览里看到真实播放效果，并在 Viewer 悬浮小窗随时切换平台。",
-    隐藏参考线: "隐藏参考线",
-    显示参考线: "显示参考线",
-    已隐藏提示: "Viewer 参考线已隐藏（插件仍在运行，可勾选上方「在 Viewer 显示参考线」恢复）。",
-    平台: "发布平台",
-    遮挡区: "平台遮挡区 & UI 图标",
-    安全区: "安全区",
-    三分线: "三分线",
-    中心线: "中心线",
-    不透明度: "不透明度",
-    UI示意图例: "虚线图标是平台 UI 示意（点赞、评论、收藏、分享、导航栏、进度条等），帮助你直观看到观众刷到时画面会被哪些控件盖住。",
-    平台遮挡说明: "平台 UI 遮挡位置（归一化坐标）",
-    安全区说明: "保留主要人物/字幕/标题的绿色安全区。",
-    碰撞检查: "当前画面碰撞检查",
-    无碰撞: "",
-    无法定位: "无法读取元素位置",
-    让AI检查: "让 AI 检查遮挡",
-    发送中: "发送中…",
-    已发送AI: "已把当前平台的遮挡区与碰撞结果发给 AI 检查",
-    发送失败: "发送失败",
-    保存失败: "保存设置失败",
-    仅预览: "面板左侧是跟随时间线的完整平台屏幕播放预览（含自动黑边）；主 Viewer 只显示与视频画面重叠的部分，不会进入导出。平台 UI 以归一化坐标表示，实际版本可能略有调整。",
-    安全: "安全区",
-    遮挡: "被遮挡",
-    裁切: "被裁切",
-    悬浮标题: "平台遮挡预览",
-    处遮挡: "处碰撞",
-    无碰撞短: "无碰撞",
-    播放预览: "平台播放预览",
-    跟随时间线: "跟随时间线",
-    开始预览: "开始预览",
-    在Viewer显示: "在 Viewer 显示参考线",
-    平台说明: "平台遮挡位置说明",
-    预览加载失败: "预览加载失败",
-    播放: "播放",
-    暂停: "暂停",
-  };
-  locale.register("chatcut.composition-guides", { en: zh, zh });
+  locale.register("chatcut.composition-guides", CATALOGS);
   const t = locale.bind("chatcut.composition-guides");
   const Player = playback.Player;
-  const PLATFORM_OPTIONS = [
-    { id: NO_OCCLUSION_ID, name: "无遮挡", ratioLabel: "原始画幅" },
+  const getPlatformOptions = () => [
+    { id: NO_OCCLUSION_ID, name: t("无遮挡"), ratioLabel: t("原始画幅") },
     ...PLATFORM_PROFILES.map((item) => ({
       id: item.id,
-      name: item.name,
+      name: t(`platform.${item.id}.name`),
       ratioLabel: item.ratioLabel,
     })),
   ];
-  const CONFIDENCE_LABEL: Record<string, string> = {
-    "official-template": "官方模板实测",
-    "official-guideline": "官方指南",
-    "third-party": "第三方实测",
-    derived: "公开资料推导",
+  const getConfidenceLabel = (key: string) => {
+    const map: Record<string, string> = {
+      "official-template": t("官方模板实测"),
+      "official-guideline": t("官方指南"),
+      "third-party": t("第三方实测"),
+      derived: t("公开资料推导"),
+    };
+    return map[key] ?? key;
   };
 
   const listeners = new Set<() => void>();
@@ -1995,7 +1974,7 @@ export function apply(ctx: PluginClientContext) {
                 type="button"
               >
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {profile.name} · {profile.ratioLabel}
+                  {profile.id === NO_OCCLUSION_ID ? t("无遮挡") : t(`platform.${profile.id}.name`)} · {profile.id === NO_OCCLUSION_ID ? t("原始画幅") : profile.ratioLabel}
                 </span>
                 <span style={{ opacity: 0.7, fontSize: fs(20), flexShrink: 0 }}>▾</span>
               </button>
@@ -2018,7 +1997,7 @@ export function apply(ctx: PluginClientContext) {
                     zIndex: 30,
                   }}
                 >
-                  {PLATFORM_OPTIONS.map((item) => {
+                  {getPlatformOptions().map((item) => {
                     const active = item.id === state.platform;
                     return (
                       <button
@@ -2083,7 +2062,7 @@ export function apply(ctx: PluginClientContext) {
           </span>
           <button
             aria-label={t("隐藏参考线")}
-            title={`${t("隐藏参考线")}（插件仍在运行）`}
+            title={t("隐藏参考线")}
             onClick={() => persistPrefs({ ...state, visible: false })}
             style={{
               border: `${Math.max(1, fs(1.2))}px solid rgba(148,163,184,0.45)`,
@@ -2099,7 +2078,7 @@ export function apply(ctx: PluginClientContext) {
             }}
             type="button"
           >
-            − {t("隐藏参考线").replace("参考线", "")}
+            − {t("隐藏")}
           </button>
         </div>
       </div>
@@ -2131,7 +2110,7 @@ export function apply(ctx: PluginClientContext) {
     const mockEnabled = hasMockPreviewContent(mockContent);
     const effectiveCoverTitle =
       coverTitleOverride ??
-      (state.mockCaption.trim() || "一条让人忍不住点进来的高完播率视频标题示例");
+      (state.mockCaption.trim() || t("一条让人忍不住点进来的高完播率视频标题示例"));
 
     useEffect(() => {
       return () => {
@@ -2154,7 +2133,7 @@ export function apply(ctx: PluginClientContext) {
       adMode: state.adMode,
     });
     const layout = computePlaybackLayout(compW, compH, profile);
-    const playbackText = playbackSummary(layout, compW, compH, profile);
+    const playbackText = playbackSummary(layout, compW, compH, profile, t);
     const warnings = useMemo(
       () => computeWarnings(snap, profile),
       [snap, profile],
@@ -2189,12 +2168,12 @@ export function apply(ctx: PluginClientContext) {
           },
         });
         if (!res.ok) {
-          setError(`移入安全区失败：${res.error.message}`);
+          setError(t("移入安全区失败：{msg}", { msg: res.error.message }));
         } else {
           setNudgeNote(
             res.value.updated > 0
-              ? `已将 ${res.value.updated} 个越界图层移入安全区（支持 ⌘Z 撤销）`
-              : "当前越界图层为全屏层或已在安全边界内",
+              ? t("已将 {n} 个越界图层移入安全区（支持 ⌘Z 撤销）", { n: res.value.updated })
+              : t("当前越界图层为全屏层或已在安全边界内"),
           );
         }
       } catch (err) {
@@ -2296,7 +2275,7 @@ export function apply(ctx: PluginClientContext) {
           },
         );
         if (!result.ok) throw result.error;
-        setNote("已将信息流封面与标题发给 AI 生成优化建议");
+        setNote(t("已将信息流封面与标题发给AI生成优化建议"));
       } catch (err) {
         setError(`${t("发送失败")}: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -2437,16 +2416,16 @@ export function apply(ctx: PluginClientContext) {
                 }
                 value={state.platform}
               >
-                {PLATFORM_OPTIONS.map((item) => (
+                {getPlatformOptions().map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name} · {item.ratioLabel}
                   </option>
                 ))}
               </select>
             </label>
-            {profile.summary && (
+            {profile.id !== NO_OCCLUSION_ID && (
               <div className="text-text-tertiary text-[11px] leading-relaxed">
-                {profile.summary}
+                {t(`platform.${profile.id}.summary`)}
               </div>
             )}
             <Button
@@ -2495,7 +2474,7 @@ export function apply(ctx: PluginClientContext) {
             style={{ width: 152 }}
             value={state.platform}
           >
-            {PLATFORM_OPTIONS.map((item) => (
+            {getPlatformOptions().map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name} · {item.ratioLabel}
               </option>
@@ -2533,9 +2512,9 @@ export function apply(ctx: PluginClientContext) {
         <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-1 rounded-lg border p-1 text-xs">
           {(
             [
-              ["stage", "播放页安全区"],
-              ["compare", "多平台同屏对比"],
-              ["feed", "信息流封面预览"],
+              ["stage", t("播放页安全区")],
+              ["compare", t("多平台同屏对比")],
+              ["feed", t("信息流封面预览")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -2560,7 +2539,7 @@ export function apply(ctx: PluginClientContext) {
               title="一键切换到抖音/小红书/视频号/Reels 四平台最大安全区交集"
               type="button"
             >
-              一键通用竖屏交集
+              {t("一键通用竖屏交集")}
             </button>
           ) : null}
           {(panelTab === "compare" || panelTab === "feed") ? (
@@ -2571,7 +2550,11 @@ export function apply(ctx: PluginClientContext) {
               size="compact"
               variant="secondary"
             >
-              {capturing ? "抓帧中…" : capturedImg ? `刷新抓帧 (${capturedImg.frame}f)` : "捕获当前帧"}
+              {capturing
+                ? t("抓帧中…")
+                : capturedImg
+                  ? t("刷新抓帧 ({frame}f)", { frame: capturedImg.frame })
+                  : t("捕获当前帧")}
             </Button>
           ) : null}
         </div>
@@ -2581,7 +2564,7 @@ export function apply(ctx: PluginClientContext) {
         {panelTab === "compare" ? (
           <div className="space-y-3">
             <div className="text-text-tertiary text-[11px]">
-              同屏对比 4 大竖屏平台遮挡区与安全框（点击任意卡片可切换主 Viewer 参考线；勾选「文案展开 / 电商挂车」时同步叠加模拟）。
+              {t("同屏对比 4 大竖屏平台遮挡区与安全框（点击任意卡片可切换主 Viewer 参考线；勾选「文案展开 / 电商挂车」时同步叠加模拟）。")}
             </div>
             <div
               style={{
@@ -2609,7 +2592,7 @@ export function apply(ctx: PluginClientContext) {
                     type="button"
                   >
                     <div className="flex items-center justify-between gap-1 text-xs">
-                      <span className="font-medium">{p.name} ({p.ratioLabel})</span>
+                      <span className="font-medium">{t(`platform.${p.id}.name`)} ({p.ratioLabel})</span>
                       <span
                         className={
                           pWarnings.length > 0
@@ -2617,7 +2600,7 @@ export function apply(ctx: PluginClientContext) {
                             : "text-success text-[10px] font-medium"
                         }
                       >
-                        {pWarnings.length > 0 ? `${pWarnings.length} 碰撞` : "安全"}
+                        {pWarnings.length > 0 ? t("{n} 碰撞", { n: pWarnings.length }) : t("安全短")}
                       </span>
                     </div>
                     <div
@@ -2632,7 +2615,7 @@ export function apply(ctx: PluginClientContext) {
                         />
                       ) : (
                         <div className="text-text-tertiary flex h-full w-full items-center justify-center text-[10px]">
-                          点击右上角捕获当前帧
+                          {t("点击右上角捕获当前帧")}
                         </div>
                       )}
                       {p.zones.map((z) => (
@@ -2778,11 +2761,11 @@ export function apply(ctx: PluginClientContext) {
         ) : panelTab === "feed" ? (
           <div className="space-y-3">
             <div className="border-divider bg-surface-overlay flex flex-wrap items-center gap-2 rounded-xl border p-2.5">
-              <span className="text-text-secondary shrink-0 text-xs">封面/信息流标题：</span>
+              <span className="text-text-secondary shrink-0 text-xs">{t("封面/信息流标题：")}</span>
               <input
                 className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2.5 py-1 text-xs outline-none"
                 onChange={(e) => setCoverTitleOverride(e.target.value)}
-                placeholder="输入拟定发布标题以预览 1–2 行截断效果…"
+                placeholder={t("输入拟定发布标题以预览 1–2 行截断效果…")}
                 value={effectiveCoverTitle}
               />
               {coverTitleOverride !== null && state.mockCaption.trim() && (
@@ -2791,7 +2774,7 @@ export function apply(ctx: PluginClientContext) {
                   onClick={() => setCoverTitleOverride(null)}
                   type="button"
                 >
-                  同步模拟文案
+                  {t("同步模拟文案")}
                 </button>
               )}
               <Button
@@ -2800,7 +2783,7 @@ export function apply(ctx: PluginClientContext) {
                 size="compact"
                 variant="secondary"
               >
-                {aiBusy ? t("发送中") : "✦ 让 AI 优化封面/标题"}
+                {aiBusy ? t("发送中") : t("✦ 让 AI 优化封面/标题")}
               </Button>
             </div>
             <div
@@ -2827,7 +2810,7 @@ export function apply(ctx: PluginClientContext) {
                       />
                     ) : (
                       <div className="text-text-tertiary flex h-full w-full items-center justify-center text-[10px]">
-                        点上方「捕获当前帧」预览裁切效果
+                        {t("点上方「捕获当前帧」预览裁切效果")}
                       </div>
                     )}
                     <span
@@ -2840,7 +2823,7 @@ export function apply(ctx: PluginClientContext) {
                       className="absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] text-white"
                       style={{ backgroundColor: "rgba(0,0,0,0.58)" }}
                     >
-                      {mock.name} · {mock.aspectLabel}
+                      {t(`feed.${mock.id}.name`)} · {t(`feed.${mock.id}.aspect`)}
                     </span>
                   </div>
                   <div className="space-y-1 p-2.5">
@@ -2853,7 +2836,7 @@ export function apply(ctx: PluginClientContext) {
                         overflow: "hidden",
                       }}
                     >
-                      {effectiveCoverTitle || "请输入标题…"}
+                      {effectiveCoverTitle || t("请输入标题…")}
                     </div>
                     <div className="text-text-tertiary flex items-center justify-between gap-2 text-[10px]">
                       {state.mockAuthor.trim() || state.mockAvatarUrl.trim() ? (
@@ -2885,13 +2868,15 @@ export function apply(ctx: PluginClientContext) {
                             )}
                           </span>
                           <span className="truncate">
-                            {state.mockAuthor.trim().replace(/^@+/, "") || "创作者示例"} · 刚刚
+                            {t("{author} · 刚刚", {
+                              author: state.mockAuthor.trim().replace(/^@+/, "") || t("创作者示例"),
+                            })}
                           </span>
                         </span>
                       ) : (
-                        <span>创作者示例 · 刚刚</span>
+                        <span>{t("{author} · 刚刚", { author: t("创作者示例") })}</span>
                       )}
-                      <span className="shrink-0">最多 {mock.titleLines} 行</span>
+                      <span className="shrink-0">{t("最多 {n} 行", { n: mock.titleLines })}</span>
                     </div>
                   </div>
                 </div>
@@ -2942,7 +2927,7 @@ export function apply(ctx: PluginClientContext) {
                       title="将所有非全屏越界字幕/图层一键夹紧到平台安全区内（支持 ⌘Z 撤销）"
                       type="button"
                     >
-                      {nudging ? "调整中…" : `一键移入安全区 (${nudgeableIds.length})`}
+                      {nudging ? t("调整中…") : t("一键移入安全区 ({n})", { n: nudgeableIds.length })}
                     </button>
                   )}
                   <span
@@ -2987,8 +2972,8 @@ export function apply(ctx: PluginClientContext) {
                             }
                           >
                             {warning.kind === "safe-zone"
-                              ? "超出安全区"
-                              : `与「${warning.zoneLabel}」重叠`}
+                              ? t("超出安全区")
+                              : t("与「{label}」重叠", { label: warning.zoneLabel })}
                           </span>
                         </span>
                         <span className="text-text-tertiary shrink-0 font-mono tabular-nums">
@@ -3002,7 +2987,7 @@ export function apply(ctx: PluginClientContext) {
                           onClick={() => void handleNudgeToSafeZone([warning.itemId])}
                           type="button"
                         >
-                          移入
+                          {t("移入")}
                         </button>
                       )}
                     </div>
@@ -3014,8 +2999,10 @@ export function apply(ctx: PluginClientContext) {
                       type="button"
                     >
                       {showAllWarnings
-                        ? "收起碰撞列表"
-                        : `展开其余 ${hiddenWarningsCount} 处碰撞${warnings.length > 24 ? `（共 ${warnings.length} 处）` : ""}`}
+                        ? t("收起碰撞列表")
+                        : warnings.length > 24
+                          ? t("展开其余 {n} 处碰撞（共 {total} 处）", { n: hiddenWarningsCount, total: warnings.length })
+                          : t("展开其余 {n} 处碰撞", { n: hiddenWarningsCount })}
                     </button>
                   )}
                 </div>
@@ -3024,8 +3011,8 @@ export function apply(ctx: PluginClientContext) {
                   <span className="text-success text-sm leading-none">✓</span>
                   <span>
                     {fullCanvasCount > 0
-                      ? `全屏 MG ×${fullCanvasCount} 需看预览确认`
-                      : "未发现字幕/文字/MG 遮挡"}
+                      ? t("全屏 MG ×{n} 需看预览确认", { n: fullCanvasCount })
+                      : t("未发现字幕/文字/MG 遮挡")}
                   </span>
                 </div>
               )}
@@ -3105,7 +3092,7 @@ export function apply(ctx: PluginClientContext) {
                         }
                         type="checkbox"
                       />
-                      文案展开
+                      {t("文案展开")}
                     </label>
                     <label
                       className="flex cursor-pointer items-center gap-1.5"
@@ -3121,7 +3108,7 @@ export function apply(ctx: PluginClientContext) {
                         }
                         type="checkbox"
                       />
-                      电商挂车
+                      {t("电商挂车")}
                     </label>
                     <label
                       className="flex cursor-pointer items-center gap-1.5"
@@ -3137,7 +3124,7 @@ export function apply(ctx: PluginClientContext) {
                         }
                         type="checkbox"
                       />
-                      推广/广告位
+                      {t("推广/广告位")}
                     </label>
                   </>
                 ) : null}
@@ -3168,7 +3155,7 @@ export function apply(ctx: PluginClientContext) {
             <details className="border-divider bg-surface-overlay rounded-xl border p-3 text-[11px]">
               <summary className="flex cursor-pointer items-center justify-between gap-2 select-none">
                 <span className="text-text-secondary text-xs font-medium">
-                  模拟内容预设（可选）
+                  {t("模拟内容预设（可选）")}
                 </span>
                 <span
                   className={
@@ -3177,7 +3164,7 @@ export function apply(ctx: PluginClientContext) {
                       : "bg-surface-elevated text-text-tertiary rounded px-1.5 py-0.5 text-[10px]"
                   }
                 >
-                  {mockEnabled ? "已启用真实预览" : "默认线框"}
+                  {mockEnabled ? t("已启用真实预览") : t("默认线框")}
                 </span>
               </summary>
               <div className="mt-2.5 space-y-2">
@@ -3197,7 +3184,7 @@ export function apply(ctx: PluginClientContext) {
                       }
                       type="button"
                     >
-                      {preset.label}
+                      {t(preset.label)}
                     </button>
                   ))}
                   {mockEnabled && (
@@ -3214,7 +3201,7 @@ export function apply(ctx: PluginClientContext) {
                       }
                       type="button"
                     >
-                      清空还原
+                      {t("清空还原")}
                     </button>
                   )}
                 </div>
@@ -3259,15 +3246,15 @@ export function apply(ctx: PluginClientContext) {
                     size="compact"
                     variant="secondary"
                   >
-                    {avatarBusy ? "处理中…" : "上传头像"}
+                    {avatarBusy ? t("处理中…") : t("上传头像")}
                   </Button>
                   <input
-                    aria-label="头像图片 URL"
+                    aria-label={t("上传头像")}
                     className="border-divider bg-background text-text-primary min-w-0 flex-1 rounded-md border px-2 py-1 text-[11px] outline-none"
                     onChange={(e) =>
                       debouncedUpdate({ ...state, mockAvatarUrl: e.target.value })
                     }
-                    placeholder="或粘贴头像 URL（可选）"
+                    placeholder={t("或粘贴头像 URL（可选）")}
                     value={state.mockAvatarUrl.startsWith("data:") ? "" : state.mockAvatarUrl}
                   />
                   {state.mockAvatarUrl && (
@@ -3276,53 +3263,53 @@ export function apply(ctx: PluginClientContext) {
                       onClick={() => void update({ ...state, mockAvatarUrl: "" })}
                       type="button"
                     >
-                      移除
+                      {t("移除")}
                     </button>
                   )}
                 </div>
 
                 <label className="block space-y-1">
-                  <span className="text-text-tertiary text-[10.5px]">昵称</span>
+                  <span className="text-text-tertiary text-[10.5px]">{t("昵称")}</span>
                   <input
                     className="border-divider bg-background text-text-primary w-full rounded-md border px-2 py-1 text-[11px] outline-none"
                     maxLength={80}
                     onChange={(e) =>
                       debouncedUpdate({ ...state, mockAuthor: e.target.value })
                     }
-                    placeholder="留空显示默认线框，如：@创作者名"
+                    placeholder={t("留空显示默认线框，如：@创作者名")}
                     value={state.mockAuthor}
                   />
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-text-tertiary text-[10.5px]">文案 / 标题</span>
+                  <span className="text-text-tertiary text-[10.5px]">{t("文案 / 标题")}</span>
                   <textarea
                     className="border-divider bg-background text-text-primary w-full resize-none rounded-md border px-2 py-1 text-[11px] leading-snug outline-none"
                     maxLength={400}
                     onChange={(e) =>
                       debouncedUpdate({ ...state, mockCaption: e.target.value })
                     }
-                    placeholder="留空显示默认占位文案；填写后实时预览遮挡与换行"
+                    placeholder={t("留空显示默认占位文案；填写后实时预览遮挡与换行")}
                     rows={2}
                     value={state.mockCaption}
                   />
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-text-tertiary text-[10.5px]">简介 / 话题 / 音乐</span>
+                  <span className="text-text-tertiary text-[10.5px]">{t("简介 / 话题 / 音乐")}</span>
                   <input
                     className="border-divider bg-background text-text-primary w-full rounded-md border px-2 py-1 text-[11px] outline-none"
                     maxLength={200}
                     onChange={(e) =>
                       debouncedUpdate({ ...state, mockBio: e.target.value })
                     }
-                    placeholder="留空不覆盖，如：#剪辑技巧 · 原声BGM"
+                    placeholder={t("留空不覆盖，如：#剪辑技巧 · 原声BGM")}
                     value={state.mockBio}
                   />
                 </label>
 
                 <div className="text-text-tertiary text-[10px]">
-                  全部留空即恢复默认虚线线框；设置按当前工程自动保存。
+                  {t("全部留空即恢复默认虚线线框；设置按当前工程自动保存。")}
                 </div>
               </div>
             </details>
@@ -3330,12 +3317,11 @@ export function apply(ctx: PluginClientContext) {
             <div className="border-divider bg-surface-overlay space-y-2 rounded-xl border p-3 text-[11px]">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="text-text-secondary truncate text-xs font-medium">
-                  {profile.name} · {profile.ratioLabel} · {profile.referenceFrame}
+                  {profile.id === NO_OCCLUSION_ID ? t("无遮挡") : t(`platform.${profile.id}.name`)} · {profile.id === NO_OCCLUSION_ID ? t("原始画幅") : profile.ratioLabel} · {profile.referenceFrame}
                 </span>
                 {profile.id !== NO_OCCLUSION_ID && (
                   <span className="text-text-tertiary bg-surface-elevated ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px]">
-                    {CONFIDENCE_LABEL[profile.dataConfidence] ??
-                      profile.dataConfidence}
+                    {getConfidenceLabel(profile.dataConfidence)}
                   </span>
                 )}
               </div>

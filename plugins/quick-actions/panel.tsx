@@ -1,3 +1,4 @@
+import { translateFor } from "./i18n";
 import type { FileActions } from "@chatcut/plugin";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ShortcutConflictReport } from "./conflict-detector";
@@ -78,6 +79,7 @@ export type QuickActionsPanelProps = {
   shortcutReports: Readonly<Record<string, ShortcutConflictReport>>;
   paletteLauncherKeys: string;
   fileActions?: FileActions;
+  t?: (key: string, params?: Record<string, string | number>) => string;
   onOpenPalette: () => void;
   onExecuteCommand: (
     commandId: AtomicCommandId,
@@ -127,6 +129,7 @@ export function QuickActionsWorkspacePanel({
   shortcutReports,
   paletteLauncherKeys,
   fileActions,
+  t,
   onOpenPalette,
   onExecuteCommand,
   onExecuteMacro,
@@ -145,6 +148,7 @@ export function QuickActionsWorkspacePanel({
   onExportBundle,
   onImportBundle,
 }: QuickActionsPanelProps) {
+  const tr = t ?? ((key: string, params?: Record<string, string | number>) => translateFor("zh", key, params));
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState(0);
   const [tab, setTab] = useState<PanelTab>("quick");
@@ -712,13 +716,17 @@ export function QuickActionsWorkspacePanel({
       {/* Top Bar */}
       <div className="qa-topbar">
         <div className="qa-title-group">
-          <h2 className="qa-title">快捷命令台</h2>
+          <h2 className="qa-title">{tr("快捷命令台")}</h2>
           <span
             className={`qa-ctx-pill ${selectionCtx.totalSelected > 0 ? "has-sel" : ""}`}
           >
             {selectionCtx.totalSelected > 0
-              ? `已选 ${selectionCtx.totalSelected}（${selectionCtx.visualCount}画 / ${selectionCtx.audioCount}音）`
-              : "未选中片段"}
+              ? tr("已选 {total}（{visual}画 / {audio}音）", {
+                  total: selectionCtx.totalSelected,
+                  visual: selectionCtx.visualCount,
+                  audio: selectionCtx.audioCount,
+                })
+              : tr("未选中片段")}
             {" · "}
             {formatTimecode(selectionCtx.playheadFrame, selectionCtx.fps)}
           </span>
@@ -727,32 +735,32 @@ export function QuickActionsWorkspacePanel({
           <button
             className="qa-btn is-primary"
             onClick={onOpenPalette}
-            title={`按 ${keyDisplay} 可在任意页面呼出浮动命令台`}
+            title={tr("按 {keys} 可在任意页面呼出浮动命令台", { keys: keyDisplay })}
             type="button"
           >
-            ⚡ 打开命令台 ({keyDisplay})
+            ⚡ {tr("打开命令台 ({keys})", { keys: keyDisplay })}
           </button>
           {recordingTarget === "launcher" ? (
             <>
               <span className="qa-recorder is-active">
-                按下新唤起键（Esc取消 · 退格恢复默认）
+                {tr("按下新唤起键（Esc取消 · 退格恢复默认）")}
               </span>
               <button
                 className="qa-btn is-sm"
                 onClick={() => setRecordingTarget(null)}
                 type="button"
               >
-                取消
+                {tr("取消")}
               </button>
             </>
           ) : (
             <button
               className="qa-btn"
               onClick={() => setRecordingTarget("launcher")}
-              title="直接按下新组合键替换命令台唤起快捷键"
+              title={tr("改唤起键")}
               type="button"
             >
-              改唤起键
+              {tr("改唤起键")}
             </button>
           )}
           <button
@@ -760,14 +768,14 @@ export function QuickActionsWorkspacePanel({
               errorCount > 0 ? "is-err" : warningCount > 0 ? "is-warn" : "is-ok"
             }`}
             onClick={() => setConflictDrawerOpen((v) => !v)}
-            title="打开热键冲突检测面板（支持试按测冲突与一键修复）"
+            title={tr("冲突检测 ({n})", { n: totalBound })}
             type="button"
           >
             {errorCount > 0
-              ? `🔴 ${errorCount} 个热键冲突`
+              ? `🔴 ${tr("{n} 个热键冲突", { n: errorCount })}`
               : warningCount > 0
-                ? `🟡 ${warningCount} 个系统键风险`
-                : `✓ 冲突检测 (${totalBound})`}
+                ? `🟡 ${tr("{n} 个系统键风险", { n: warningCount })}`
+                : `✓ ${tr("冲突检测 ({n})", { n: totalBound })}`}
           </button>
         </div>
       </div>
@@ -780,14 +788,14 @@ export function QuickActionsWorkspacePanel({
             onClick={() => setTab("quick")}
             type="button"
           >
-            常用快捷与绑键
+            {tr("常用快捷与绑键")}
           </button>
           <button
             className={tab === "studio" ? "is-active" : ""}
             onClick={() => setTab("studio")}
             type="button"
           >
-            宏与样式预设 ({state.macros.length + state.presets.length})
+            {tr("宏与样式预设 ({n})", { n: state.macros.length + state.presets.length })}
           </button>
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -795,10 +803,10 @@ export function QuickActionsWorkspacePanel({
             className="qa-btn is-sm"
             disabled={busy}
             onClick={() => void handleCapturePreset()}
-            title="吸取当前选中片段的画面构图、音量和倍速保存为可复用样式"
+            title={tr("✦ 吸取当前片段样式")}
             type="button"
           >
-            ✦ 吸取当前片段样式
+            {tr("✦ 吸取当前片段样式")}
           </button>
         </div>
       </div>
@@ -809,7 +817,11 @@ export function QuickActionsWorkspacePanel({
         <div className="qa-conflict-drawer">
           <div className="qa-section-head">
             <span className="qa-section-title">
-              热键冲突检测 · 已绑 {totalBound} 个（冲突 {errorCount} · 风险 {warningCount}）
+              {tr("热键冲突检测 · 已绑 {total} 个（冲突 {errors} · 风险 {warnings}）", {
+                total: totalBound,
+                errors: errorCount,
+                warnings: warningCount,
+              })}
             </span>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               {recordingTarget === "probe" ? (
@@ -818,7 +830,7 @@ export function QuickActionsWorkspacePanel({
                   onClick={() => setRecordingTarget(null)}
                   type="button"
                 >
-                  取消试按
+                  {tr("取消试按")}
                 </button>
               ) : (
                 <button
@@ -829,7 +841,7 @@ export function QuickActionsWorkspacePanel({
                   }}
                   type="button"
                 >
-                  试按测冲突
+                  {tr("试按测冲突")}
                 </button>
               )}
               <button
@@ -848,7 +860,7 @@ export function QuickActionsWorkspacePanel({
                 }}
                 type="button"
               >
-                重新检测
+                {tr("重新检测")}
               </button>
               {errorCount > 0 && (
                 <button
@@ -865,7 +877,7 @@ export function QuickActionsWorkspacePanel({
                   }}
                   type="button"
                 >
-                  一键修复全部冲突
+                  {tr("一键修复全部冲突")}
                 </button>
               )}
               <button
@@ -873,16 +885,16 @@ export function QuickActionsWorkspacePanel({
                 onClick={() => setConflictDrawerOpen(false)}
                 type="button"
               >
-                收起
+                {tr("收起")}
               </button>
             </div>
           </div>
 
           {recordingTarget === "probe" && (
             <div className="qa-probe-result is-wait">
-              <strong>请现在按下你要测试的组合键…（Esc 取消）</strong>
+              <strong>{tr("请现在按下你要测试的组合键…（Esc 取消）")}</strong>
               <span>
-                如果按下后毫无反应，说明按键在到达 ChatCut 前就被 macOS 系统 / 输入法 / Raycast 拦截了，建议改用 <strong>⌘⇧P</strong> 或 <strong>⌥⇧+数字</strong>。
+                {tr("如果按下后毫无反应，说明按键在到达 ChatCut 前就被 macOS 系统 / 输入法 / Raycast 拦截了，建议改用 ⌘⇧P 或 ⌥⇧+数字。")}
               </span>
             </div>
           )}
@@ -926,7 +938,7 @@ export function QuickActionsWorkspacePanel({
                         sev === "error" ? "is-err" : sev === "warning" ? "is-warn" : "is-arg"
                       }`}
                     >
-                      {sev === "error" ? "冲突" : sev === "warning" ? "风险" : "正常"}
+                      {sev === "error" ? tr("冲突") : sev === "warning" ? tr("风险") : tr("正常")}
                     </span>
                     <strong style={{ fontSize: 11.5 }}>{row.label}</strong>
                     <span className="qa-kbd">{row.keyText}</span>
@@ -1002,15 +1014,18 @@ export function QuickActionsWorkspacePanel({
           >
             {selectionCtx.totalSelected === 0 ? (
               <span>
-                <strong>上手步骤：</strong>
-                ① 先在下方时间线点选一个片段 → ② 点下方动作卡片或按右侧快捷键立即生效（按{" "}
-                <strong>{keyDisplay}</strong> 可随时搜索全部动作）
+                <strong>{tr("上手步骤：")}</strong>{" "}
+                {tr("① 先在下方时间线点选一个片段 → ② 点下方动作卡片或按右侧快捷键立即生效（按 {keys} 可随时搜索全部动作）", {
+                  keys: keyDisplay,
+                })}
               </span>
             ) : (
               <span>
-                已选中 <strong>{selectionCtx.totalSelected}</strong> 个片段（
-                {selectionCtx.visualCount} 画面 · {selectionCtx.audioCount} 音频）·
-                点击卡片立即生效，点「绑键」直接录制快捷键
+                {tr("已选中 {total} 个片段（{visual} 画面 · {audio} 音频）· 点击卡片立即生效，点「绑键」直接录制快捷键", {
+                  total: selectionCtx.totalSelected,
+                  visual: selectionCtx.visualCount,
+                  audio: selectionCtx.audioCount,
+                })}
               </span>
             )}
           </div>
@@ -1020,19 +1035,19 @@ export function QuickActionsWorkspacePanel({
             <input
               className="qa-input"
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索动作（如：撑满、压低、画中画、倍速）…"
+              placeholder={tr("搜索动作（如：撑满、压低、画中画、倍速）…")}
               style={{ width: 200, flex: "1 1 160px" }}
               value={searchQuery}
             />
             <div className="qa-filter-pills">
               {(
                 [
-                  ["recommended", "推荐常用"],
-                  ["all", `全部 (${allActionCards.length})`],
-                  ["visual", "画面"],
-                  ["audio", "音频"],
-                  ["timeline", "时间线"],
-                  ["macros", "组合宏/预设"],
+                  ["recommended", tr("推荐常用")],
+                  ["all", tr("全部 ({n})", { n: allActionCards.length })],
+                  ["visual", tr("画面")],
+                  ["audio", tr("音频")],
+                  ["timeline", tr("时间线")],
+                  ["macros", tr("组合宏/预设")],
                 ] as const
               ).map(([fid, flabel]) => (
                 <button
@@ -1051,17 +1066,17 @@ export function QuickActionsWorkspacePanel({
             <button
               className={`qa-btn is-sm ${compactMode ? "is-primary" : ""}`}
               onClick={toggleCompactMode}
-              title="切换 KBar 风格紧凑一键触发按钮墙 / 完整编键视图"
+              title={compactMode ? tr("编键模式") : tr("紧凑模式")}
               type="button"
             >
-              {compactMode ? "编键模式" : "紧凑模式"}
+              {compactMode ? tr("编键模式") : tr("紧凑模式")}
             </button>
           </div>
 
           {/* Action Cards Grid */}
           {visibleCards.length === 0 ? (
             <div className="qa-pal-empty">
-              没有匹配「{searchQuery}」的动作，清空搜索试试。
+              {tr("没有匹配「{query}」的动作，清空搜索试试。", { query: searchQuery })}
             </div>
           ) : compactMode ? (
             <div className="qa-compact-grid">
@@ -1083,7 +1098,7 @@ export function QuickActionsWorkspacePanel({
                       className="qa-tile-accent"
                       style={{ backgroundColor: card.accent }}
                     />
-                    <span className="qa-compact-title">{card.title}</span>
+                    <span className="qa-compact-title">{tr(card.title)}</span>
                     {bound ? (
                       <span className="qa-kbd">{formatShortcutSpec(bound)}</span>
                     ) : null}
@@ -1110,7 +1125,7 @@ export function QuickActionsWorkspacePanel({
                     />
                     <div className="qa-tile-top">
                       <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
-                        <span className="qa-tile-title">{card.title}</span>
+                        <span className="qa-tile-title">{tr(card.title)}</span>
                         {card.badge && (
                           <span className="qa-pal-badge is-macro">{card.badge}</span>
                         )}
@@ -1131,7 +1146,7 @@ export function QuickActionsWorkspacePanel({
                       )}
                     </div>
 
-                    <div className="qa-tile-sub">{card.subtitle}</div>
+                    <div className="qa-tile-sub">{tr(card.subtitle)}</div>
 
                     <div className="qa-action-foot">
                       {isRec ? (
@@ -1310,13 +1325,13 @@ export function QuickActionsWorkspacePanel({
           <div className="qa-section">
             <div className="qa-section-head">
               <span className="qa-section-title">
-                样式预设（吸取片段外观与音量，跨工程复用）
+                {tr("样式预设（吸取片段外观与音量，跨工程复用）")}
               </span>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                 <input
                   className="qa-input"
                   onChange={(e) => setPresetNameInput(e.target.value)}
-                  placeholder="预设名称（可选）…"
+                  placeholder={tr("预设名称（可选）…")}
                   style={{ width: 140 }}
                   value={presetNameInput}
                 />
@@ -1326,13 +1341,13 @@ export function QuickActionsWorkspacePanel({
                   onClick={() => void handleCapturePreset()}
                   type="button"
                 >
-                  ✦ 吸取当前片段样式
+                  {tr("✦ 吸取当前片段样式")}
                 </button>
               </div>
             </div>
             {state.presets.length === 0 ? (
               <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
-                还没有样式预设：在时间线选中一个片段后点「✦ 吸取当前片段样式」，以后可一键把位置/缩放/裁剪/音量套用到其他片段。
+                {tr("还没有样式预设：在时间线选中一个片段后点「✦ 吸取当前片段样式」，以后可一键把位置/缩放/裁剪/音量套用到其他片段。")}
               </div>
             ) : (
               <div className="qa-action-grid">
@@ -1427,21 +1442,21 @@ export function QuickActionsWorkspacePanel({
           <div className={wide ? "qa-two-col" : "qa-stack-col"}>
             <div className="qa-list-pane">
               <div className="qa-section-head">
-                <span className="qa-section-title">多步组合宏 ({state.macros.length})</span>
+                <span className="qa-section-title">{tr("多步组合宏 ({n})", { n: state.macros.length })}</span>
                 <div style={{ display: "flex", gap: 4 }}>
                   <button className="qa-btn is-sm is-primary" onClick={createNewMacro} type="button">
-                    + 新建
+                    {tr("+ 新建")}
                   </button>
                   <button
                     className="qa-btn is-sm"
                     onClick={() =>
                       void onResetDefaultMacros().then(() =>
-                        setToast({ ok: true, message: "已恢复默认 5 个工作流宏" }),
+                        setToast({ ok: true, message: tr("恢复预设") }),
                       )
                     }
                     type="button"
                   >
-                    恢复预设
+                    {tr("恢复预设")}
                   </button>
                 </div>
               </div>
@@ -1472,11 +1487,11 @@ export function QuickActionsWorkspacePanel({
 
             <div className="qa-editor-pane">
               {!draftMacro ? (
-                <div className="qa-pal-empty">在左侧选择一个宏，或点击「+ 新建」。</div>
+                <div className="qa-pal-empty">{tr("在左侧选择一个宏，或点击「+ 新建」。")}</div>
               ) : (
                 <>
                   <div className="qa-section-head">
-                    <span className="qa-section-title">宏编排器（单次 ⌘Z 完整撤销）</span>
+                    <span className="qa-section-title">{tr("宏编排器（单次 ⌘Z 完整撤销）")}</span>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <button
                         className="qa-btn is-sm"

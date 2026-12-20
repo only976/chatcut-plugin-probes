@@ -2,7 +2,7 @@
   "id": "chatcut.asset-review",
   "name": "素材审阅",
   "description": "逐帧素材审阅：三栏工作区、独立预览播放与区间时间线、画面打点/矩形框/箭头标注、聚焦自动暂停与提交续播、原位编辑、时间码批量导入与 Markdown/CSV 导出，一键交给 AI 修改并回写状态。",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

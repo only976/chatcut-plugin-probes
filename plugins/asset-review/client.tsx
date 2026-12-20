@@ -1,3 +1,4 @@
+import { CATALOGS } from "./i18n";
 import "@chatcut/plugin/remote";
 import type {
   MemoryProjectModel,
@@ -479,70 +480,7 @@ export function apply(ctx: PluginClientContext) {
   if (!project || !slots || !playback || !selection || !sessions || !locale)
     return;
 
-  const zh = {
-    标题: "素材审阅",
-    副标题: "逐帧看素材、在画面上标位置、写意见；绑定素材本身，AI 可读。",
-    素材: "素材",
-    选择素材: "选择素材…",
-    来源素材池: "素材池选中",
-    来源所选片段: "所选片段",
-    来源播放头: "播放头片段",
-    来源手动: "手动选择",
-    输入意见: "写这一帧的意见…（Enter 提交，Shift+Enter 换行）",
-    提交批注: "提交批注",
-    提交整条: "添加到整条素材",
-    记在当前帧: "标注当前帧",
-    已添加: "已添加素材审阅",
-    已添加整条: "已添加整条素材意见",
-    全部: "全部",
-    待处理: "待处理",
-    已处理: "已处理",
-    标记已处理: "标记已处理",
-    重新打开: "重新打开",
-    删除: "删除",
-    暂无: "这条素材还没有审阅意见。点下方输入框写第一条。",
-    无匹配: "没有匹配的意见。",
-    无素材: "项目里还没有视频或音频素材，先在素材池导入一条吧。",
-    无内容: "（无文字）",
-    播放: "播放",
-    暂停: "暂停",
-    上一帧: "上一帧",
-    下一帧: "下一帧",
-    跳到该帧: "跳到该帧",
-    上一条: "上一条意见 (↑)",
-    下一条: "下一条意见 (↓)",
-    操作失败: "操作失败",
-    状态已更新: "状态已更新",
-    已删除: "已删除",
-    无法预览: "该素材暂时无法预览",
-    音频素材: "音频素材",
-    整条素材: "整条素材",
-    当前帧: "当前帧",
-    第几帧: "第",
-    帧: "帧",
-    在画面上点位置: "在画面上点位置",
-    已标位置: "已标位置",
-    重选位置: "重选位置",
-    点击画面选择位置: "点击画面选择批注位置",
-    整条意见: "整条素材意见（不绑定帧）",
-    当前帧意见: "意见的帧以提交时的预览帧为准",
-    搜索: "搜索意见…",
-    快捷键: "空格 播放/暂停 · ←/→ 逐帧 · ↑/↓ 上/下一条意见 · N 写意见",
-    未审: "未审",
-    已清: "已清",
-    存于时间线: "存于时间线",
-    意见: "意见",
-    序号: "#",
-    含位置: "含位置",
-    交给AI修改: "交给 AI 修改",
-    发送给AI: "发送给 AI",
-    发送中: "发送中…",
-    取消: "取消",
-    新建对话: "＋ 新建对话",
-    目标对话: "目标对话",
-    没有待处理标注: "当前素材没有待处理的标注",
-  };
-  locale.register("chatcut.asset-review", { en: zh, zh });
+  locale.register("chatcut.asset-review", CATALOGS);
   const t = locale.bind("chatcut.asset-review");
   const Player = playback.Player;
 
@@ -2252,7 +2190,7 @@ export function apply(ctx: PluginClientContext) {
                   }}
                   type="button"
                 >
-                  清除区间
+                  {t("清除区间")}
                 </button>
               ) : null}
             </>
@@ -2356,7 +2294,7 @@ export function apply(ctx: PluginClientContext) {
                   }}
                   type="checkbox"
                 />
-                处理后跳下一条
+                {t("处理后跳下一条")}
               </label>
               {counts.resolved > 0 && (
                 <button
@@ -2366,7 +2304,7 @@ export function apply(ctx: PluginClientContext) {
                   style={{ fontSize: 10.5, padding: "2px 7px" }}
                   type="button"
                 >
-                  清理已处理 ({counts.resolved})
+                  {t("清理已处理")} ({counts.resolved})
                 </button>
               )}
             </div>
@@ -2555,7 +2493,7 @@ export function apply(ctx: PluginClientContext) {
                 title="跳转到下一条待处理的素材意见"
                 type="button"
               >
-                下一条待处理
+                {t("下一条待处理")}
               </button>
             )}
             <button
@@ -2621,7 +2559,7 @@ export function apply(ctx: PluginClientContext) {
                 onClick={() => void handleBatchImport()}
                 type="button"
               >
-                批量导入到素材
+                {t("批量导入到素材")}
               </button>
             </div>
           </div>
@@ -2629,12 +2567,12 @@ export function apply(ctx: PluginClientContext) {
         {exportOpen ? (
           <div className="ar-aibar">
             <span className="ar-aibar-text">导出「{assetLabel(activeAsset)}」的 {displayItems.length} 条审阅清单：</span>
-            <button className="ar-btn" onClick={() => void copyExport("md")} type="button">复制 Markdown</button>
-            <button className="ar-btn" onClick={() => void copyExport("csv")} type="button">复制 CSV</button>
+            <button className="ar-btn" onClick={() => void copyExport("md")} type="button">{t("复制Markdown")}</button>
+            <button className="ar-btn" onClick={() => void copyExport("csv")} type="button">{t("复制CSV")}</button>
             {fileActions ? (
               <>
-                <button className="ar-btn is-primary" onClick={() => void saveExportFile("md")} type="button">保存 .md</button>
-                <button className="ar-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">保存 .csv</button>
+                <button className="ar-btn is-primary" onClick={() => void saveExportFile("md")} type="button">{t("保存 .md")}</button>
+                <button className="ar-btn is-primary" onClick={() => void saveExportFile("csv")} type="button">{t("保存 .csv")}</button>
               </>
             ) : null}
             <button className="ar-btn is-ghost" onClick={() => setExportOpen(false)} type="button">取消</button>
@@ -2720,6 +2658,7 @@ export function apply(ctx: PluginClientContext) {
   }
 
   function AssetReviewItemOverlay(props: TimelineItemOverlayProps) {
+    useSyncExternalStore(locale!.subscribe, locale!.getSnapshot);
     const snap = useSyncExternalStore(
       project!.subscribe,
       project!.getSnapshot,
@@ -2748,7 +2687,7 @@ export function apply(ctx: PluginClientContext) {
           whiteSpace: "nowrap",
         }}
       >
-        素审 {count}
+        {t("素审 {n}", { n: count })}
       </div>
     );
   }

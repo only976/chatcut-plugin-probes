@@ -1,3 +1,4 @@
+import { translateFor } from "./i18n";
 import type {
   AttributePreset,
   AtomicCommandDef,
@@ -311,6 +312,7 @@ export type CommandPaletteModalProps = {
   ) => Promise<ExecutionResult>;
   onToggleFavorite: (uid: string) => Promise<void>;
   onCapturePreset: () => Promise<AttributePreset | null>;
+  t?: (key: string, params?: Record<string, string | number>) => string;
 };
 
 export function CommandPaletteModal({
@@ -323,7 +325,9 @@ export function CommandPaletteModal({
   onExecutePreset,
   onToggleFavorite,
   onCapturePreset,
+  t,
 }: CommandPaletteModalProps) {
+  const tr = t ?? ((key: string, params?: Record<string, string | number>) => translateFor("zh", key, params));
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<CommandGroupFilter>("all");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -596,13 +600,13 @@ export function CommandPaletteModal({
         <div className="qa-pal-search-wrap">
           <span className="qa-pal-bolt">⚡</span>
           <input
-            aria-label="搜索快捷命令、宏或参数"
+            aria-label={tr("搜索快捷命令")}
             className="qa-pal-input"
             onChange={(e) => {
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            placeholder="搜索剪辑动作（如：撑满、压低 -18、画中画、倍速 1.5、对齐播放头）…"
+            placeholder={tr("搜索剪辑动作（如：撑满、压低 -18、画中画、倍速 1.5、对齐播放头）…")}
             ref={inputRef}
             value={query}
           />
@@ -647,14 +651,14 @@ export function CommandPaletteModal({
               }}
               type="button"
             >
-              {tab.label}
+              {tab.label ? tr(tab.label) : tab.id}
             </button>
           ))}
         </div>
 
         {query.trim() === "" && group === "all" && (
           <div className="qa-scope-pills">
-            <span className="qa-pal-param-label">试试输入：</span>
+            <span className="qa-pal-param-label">{tr("试试输入：")}</span>
             {(
               [
                 ["撑满画布", "撑满"],
@@ -683,17 +687,17 @@ export function CommandPaletteModal({
 
         {selectionCtx.totalSelected > 0 ? (
           <div className="qa-scope-pills">
-            <span className="qa-pal-param-label">作用范围：</span>
+            <span className="qa-pal-param-label">{tr("作用范围：")}</span>
             {(
               [
-                ["selected", `选中片段 (${selectionCtx.totalSelected})`],
+                ["selected", tr("选中片段 ({n})", { n: selectionCtx.totalSelected })],
                 [
                   "same-color",
-                  `同色标全部 (${selectionCtx.sameColorCount ?? selectionCtx.totalSelected})`,
+                  tr("同色标全部 ({n})", { n: selectionCtx.sameColorCount ?? selectionCtx.totalSelected }),
                 ],
                 [
                   "all-same-type",
-                  `全线同类 (${selectionCtx.sameTypeCount ?? selectionCtx.totalSelected})`,
+                  tr("全线同类 ({n})", { n: selectionCtx.sameTypeCount ?? selectionCtx.totalSelected }),
                 ],
               ] as const
             ).map(([scopeId, scopeLabel]) => (
@@ -733,13 +737,13 @@ export function CommandPaletteModal({
                   }}
                   type="button"
                 >
-                  ← 返回
+                  ← {tr("返回")}
                 </button>
                 <strong>
-                  {subMenuEntry.kind === "command" ? subMenuEntry.def.title : ""} · 选择预设参数
+                  {subMenuEntry.kind === "command" ? tr(subMenuEntry.def.title) : ""} · {tr("选择预设参数")}
                 </strong>
                 <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>
-                  ↑↓ · ↵ 执行 · ←/Esc 返回
+                  ↑↓ · ↵ {tr("执行 · ←/Esc 返回")}
                 </span>
               </div>
               {subMenuChoices.map((choice, cIdx) => (
@@ -811,18 +815,18 @@ export function CommandPaletteModal({
                       : entry.preset.color;
                 const title =
                   entry.kind === "command"
-                    ? entry.def.title
+                    ? tr(entry.def.title)
                     : entry.kind === "macro"
                       ? entry.macro.name
                       : entry.preset.name;
                 const subtitle =
                   entry.kind === "command"
                     ? entry.def.inlineHint
-                      ? `${entry.def.subtitle}（${entry.def.inlineHint}）`
-                      : entry.def.subtitle
+                      ? `${tr(entry.def.subtitle)}（${entry.def.inlineHint}）`
+                      : tr(entry.def.subtitle)
                     : entry.kind === "macro"
-                      ? `${entry.macro.steps.length} 步宏：${entry.macro.description}`
-                      : `属性预设（来自 ${entry.preset.sourceItemName}）`;
+                      ? `${entry.macro.steps.length} · ${entry.macro.description}`
+                      : `${tr("属性预设")}: ${entry.preset.sourceItemName}`;
                 const argBadge = summarizeArg(entry);
 
                 return (
@@ -924,7 +928,7 @@ export function CommandPaletteModal({
                   style={{ margin: "4px auto 2px", width: "fit-content" }}
                   type="button"
                 >
-                  展开全部 {entries.length} 项动作
+                  {tr("展开全部 {n} 项动作", { n: entries.length })}
                 </button>
               )}
             </>
@@ -937,7 +941,7 @@ export function CommandPaletteModal({
             className="qa-pal-param-bar"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="qa-pal-param-label">参数：</span>
+            <span className="qa-pal-param-label">{tr("参数：")}</span>
             {(QUICK_PARAM_PRESETS[activeEntry.def.id] ?? []).length > 0 ? (
               <div className="qa-preset-chips">
                 {(QUICK_PARAM_PRESETS[activeEntry.def.id] ?? []).map((chip) => (

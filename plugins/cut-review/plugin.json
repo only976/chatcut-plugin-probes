@@ -2,7 +2,7 @@
   "id": "chatcut.cut-review",
   "name": "成片审阅",
   "description": "成片审片工作台：批注地图与区间标注、画面点/矩形框/箭头标注、输入框自动暂停与提交续播、原位编辑、时间码批量导入与 Markdown/CSV 审片单导出、交给 AI 修改并回写。",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

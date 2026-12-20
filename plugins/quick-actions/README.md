@@ -1,4 +1,7 @@
-# quick-actions（快捷命令台 v0.9.1）
+# quick-actions（快捷命令台 v0.10.0）
+
+- **0.10.0 5 语言国际化（跟随主程序）**：
+  - 通过 `ctx.locale` 注册 `en` / `zh` / `zh-hant` / `ja` / `es` 五套完整词典（[i18n.ts](./i18n.ts)），覆盖顶栏按钮、时间线工具栏、右键菜单、面板工作台、热键冲突抽屉、全部 38 条原子动作标题/说明与浮动命令台（自动跟随宿主语言切换）。
 
 - **0.9.1 消除嵌套滚动条**：
   - 将热键冲突检测抽屉与两个 Tab 内容统一纳入顶栏下方单一 `.qa-scroll` 滚动容器；移除冲突列表 `maxHeight: 200 / overflowY: auto` 以及宏编排器 `.qa-two-col` / `.qa-stack-col` / `.qa-list-pane` / `.qa-editor-pane` 的独立内嵌滚动条，并为 `.qa-root` / `.qa-scroll` 补齐 `width: 100%` / `overflow-x: hidden`。
