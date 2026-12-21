@@ -1,15 +1,16 @@
 # ChatCut Flagship Plugins
 
-聚焦 5 个重点打磨的 ChatCut Desktop 核心插件（基于 ChatCut 插件公开契约 Host / Client / UI Slots / Typert Remote 构建，对标商用 NLE 主流插件工作流）。
+聚焦 6 个重点打磨的 ChatCut Desktop 核心插件（基于 ChatCut 插件公开契约 Host / Client / UI Slots / Typert Remote 构建，对标商用 NLE 主流插件工作流）。
 
-> 全部 5 个重点插件现已通过 `ctx.locale` 支持与 ChatCut 主程序 `@chatcut/i18n` 一致的 5 种语言（`en` / `zh` / `zh-hant` / `ja` / `es`），默认自动跟随主程序语言切换。
+> 全部 6 个重点插件现已通过 `ctx.locale` 支持与 ChatCut 主程序 `@chatcut/i18n` 一致的 5 种语言（`en` / `zh` / `zh-hant` / `ja` / `es`），默认自动跟随主程序语言切换。
 >
 > 其余 13 个早期契约探针插件与历史报告 [`REPORT.md`](../../blob/legacy/REPORT.md) 已归档至 [`legacy`](../../tree/legacy) 分支。
 
-## 主分枝 5 个重点插件
+## 主分枝 6 个重点插件
 
 | 插件 | 版本 | 商用参照 | 核心亮点与能力范围 |
 | :--- | :--- | :--- | :--- |
+| [project-pipeline](plugins/project-pipeline) | `v0.1.0` | Krock.io / Frame.io Projects / Linear | **5 语言跟随主程序**；**首页项目库双作用域看板**：首页项目列表原生融合筛选下拉、阶段/客户/DDL/待改审片徽标与快速编辑按钮；全屏拖拽式 6 阶段 Kanban 看板 + 排期表双视图、KPI 汇总、交付检查清单、一键复制 Markdown/CSV；编辑器顶栏状态徽标与 `cut-review` / `asset-review` 待改审片数自动同步 (`projects.toolbar.actions`, `projects.item.badges`, `projects.item.actions`, `editor.header.actions`, `ctx.projects`, `storageDomain`, `project`, `locale`) |
 | [quick-actions](plugins/quick-actions) | `v0.12.0` | Excalibur / FX Console / KBar | **5 语言跟随主程序**；全局浮动命令台（默认 `⌘⇧P`、空框 Top 8 精简态、Excalibur `→` 键盘二级参数菜单）、**热键冲突检测抽屉**（精确识别原生冲突动作名 / 系统键拦截风险 / `试按测冲突` / **`✦ Agent 智能匹配`** 闭环自动复核应用 / `一键修复全部冲突`）、**全局浮动 HUD 按键反馈**、KBar **紧凑模式 / 编键模式**双态切换、原位捕获阶段录键、选中视频联动伴随音频、多步原子宏（单事务一次 `⌘Z` 撤销）、样式预设 (`editor.header.actions`, `timeline.toolbar.actions`, `ctx.contextMenus`, `ctx.shortcuts`, `ctx.selection`, `ctx.sessions`, `ctx.fileActions`, `storageDomain`, `project.update`, `locale`) |
 | [resource-library](plugins/resource-library) | `v0.11.1` | Envato / Motion Array / Artlist | **5 语言跟随主程序**；6 大开放素材提供商聚合检索、80+ 中文剪辑词自动英译提示、9 色主色调筛选、**底部常驻音频试听条 + 同步主时间线对画面试听**（音量/进度/一键插到播放头）、收藏画板分类、整张瓦片拖入时间线、SHA-256 缓存与去重、入库文件名版权简标 + 原生资产版权标记 + 一键派单 AI 核查版权与生成片尾署名 (`workspace.panels`, Host `assets.import`, `project.update`, `playback.editor`, `storageDomain`, `ctx.drag`, `ctx.sessions`, `locale`) |
 | [cut-review](plugins/cut-review) | `v0.9.0` | Frame.io V4 / SyncSketch | **5 语言跟随主程序**；成片时间线原生审阅工作台（写回原生 timeline/item marker）：打点 / 矩形框 / 矢量箭头标注、区间标记、**「下一条待处理」+「处理后跳下一条」+「清理已处理」**、聚焦自动暂停与提交续播、原位编辑、批量导入、Markdown/CSV 审片单导出、一键交给 AI 修改并回写状态 (`workspace.panels`, `viewer.overlay`, `playback.editor`, `selection`, `fileActions`, `ctx.sessions`, `project.update`, `locale`) |
