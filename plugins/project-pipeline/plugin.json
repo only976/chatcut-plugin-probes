@@ -2,7 +2,7 @@
   "id": "chatcut.project-pipeline",
   "name": "项目看板",
   "description": "项目库多项目制作进度看板：在首页项目列表直接展示阶段徽标、客户/平台标签、截止日期倒计时与未处理审片数，支持原生列表筛选、全屏拖拽式 Kanban 看板、排期视图、交付清单与编辑器顶栏状态同步。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "engines": {
     "chatcut-plugin": "^0.1.0"
   },

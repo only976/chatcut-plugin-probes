@@ -229,6 +229,7 @@ export function VaultDetailDrawer({
       onPointerDown={(e) => e.stopPropagation()}
       ref={rootRef}
       style={{
+        position: "fixed",
         inset: "40px 0 0 0",
         width: "100vw",
         height: "calc(100vh - 40px)",
@@ -237,14 +238,28 @@ export function VaultDetailDrawer({
         margin: 0,
         padding: 0,
         border: 0,
+        display: "flex",
+        justifyContent: "flex-end",
+        alignItems: "stretch",
         background: "rgba(0,0,0,0.34)",
         color: "var(--text-primary)",
         boxSizing: "border-box",
+        zIndex: 99950,
       }}
     >
       <div
-        className="bg-background border-divider flex h-full w-full max-w-[460px] flex-col border-l shadow-2xl"
+        className="bg-background border-divider flex h-full flex-col border-l shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%",
+          maxWidth: 460,
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          backgroundColor: "var(--background)",
+          borderLeft: "1px solid var(--divider)",
+          boxSizing: "border-box",
+        }}
       >
         {/* Header */}
         <div className="border-divider flex shrink-0 items-center gap-2 border-b px-4 py-3">
@@ -284,7 +299,10 @@ export function VaultDetailDrawer({
               </div>
             ) : (
               <div className="space-y-1.5">
-                <div className="border-divider relative flex aspect-video items-center justify-center overflow-hidden rounded-xl border bg-black/80">
+                <div
+                  className="border-divider relative flex aspect-video items-center justify-center overflow-hidden rounded-xl border"
+                  style={{ maxHeight: 220, backgroundColor: "#111827" }}
+                >
                   {activeThumb ? (
                     <img
                       alt={item.fileName}
@@ -292,12 +310,15 @@ export function VaultDetailDrawer({
                       src={activeThumb}
                     />
                   ) : (
-                    <span className="text-xs text-white/60">
+                    <span className="text-xs" style={{ color: "rgba(255,255,255,0.65)" }}>
                       {previewLoading ? t("正在加载预览…") : item.ext.toUpperCase()}
                     </span>
                   )}
                   {item.kind === "video" && item.thumbCount > 0 ? (
-                    <span className="absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white/90">
+                    <span
+                      className="absolute bottom-2 left-2 rounded px-1.5 py-0.5 text-[10px]"
+                      style={{ backgroundColor: "rgba(0,0,0,0.68)", color: "#fff" }}
+                    >
                       {t("大视频请导入素材池播放完整画面")}
                     </span>
                   ) : null}

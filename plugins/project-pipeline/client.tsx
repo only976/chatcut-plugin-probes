@@ -47,7 +47,11 @@ export function apply(ctx: PluginClientContext) {
   const { locale, remote, slots, projects } = ctx;
   if (!locale || !slots) return;
 
-  locale.register("chatcut.project-pipeline", CATALOGS);
+  try {
+    locale.register("chatcut.project-pipeline", CATALOGS);
+  } catch {
+    // Namespace may still be registered across rapid dual-scope reloads.
+  }
   const t = locale.bind("chatcut.project-pipeline");
 
   let state: StoreState = {

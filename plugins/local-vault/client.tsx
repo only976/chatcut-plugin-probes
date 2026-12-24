@@ -126,15 +126,20 @@ function FilmstripTile({
         <div
           className="flex h-full w-full items-center justify-center gap-0.5 px-4"
           style={{
-            background: "linear-gradient(135deg, rgba(59,130,246,0.18), rgba(139,92,246,0.18))",
+            background: "linear-gradient(135deg, rgba(79,70,229,0.16), rgba(14,165,233,0.14))",
           }}
         >
-          {[0.3, 0.7, 0.45, 0.9, 0.6, 0.85, 0.4, 0.75, 0.5, 0.65, 0.35, 0.8, 0.5].map(
+          {[0.32, 0.72, 0.45, 0.9, 0.58, 0.85, 0.38, 0.76, 0.5, 0.68, 0.36, 0.82, 0.52].map(
             (lvl, idx) => (
               <span
-                className="w-1 rounded-full bg-indigo-400/80"
                 key={idx}
-                style={{ height: `${Math.round(lvl * 62)}%` }}
+                style={{
+                  width: 4,
+                  height: `${Math.round(lvl * 62)}%`,
+                  borderRadius: 999,
+                  background: "linear-gradient(180deg, #6366f1, #38bdf8)",
+                  display: "inline-block",
+                }}
               />
             ),
           )}
@@ -172,12 +177,18 @@ function FilmstripTile({
 
       <div className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1">
         {item.fps >= 50 ? (
-          <span className="rounded bg-emerald-600/85 px-1 py-0.5 text-[9px] font-medium text-white tabular-nums">
+          <span
+            className="rounded px-1 py-0.5 text-[9px] font-medium tabular-nums"
+            style={{ backgroundColor: "rgba(5,150,105,0.92)", color: "#fff" }}
+          >
             {Math.round(item.fps)}fps
           </span>
         ) : null}
         {item.durationSec > 0 ? (
-          <span className="rounded bg-black/70 px-1 py-0.5 text-[9px] text-white tabular-nums">
+          <span
+            className="rounded px-1 py-0.5 text-[9px] tabular-nums"
+            style={{ backgroundColor: "rgba(15,23,42,0.78)", color: "#fff" }}
+          >
             {formatTimecodeShort(item.durationSec)}
           </span>
         ) : null}
@@ -618,7 +629,7 @@ export function apply(ctx: PluginClientContext) {
         <div className="border-divider bg-background flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2.5 py-1.5">
           <span className="text-xs font-semibold">{t("标题")}</span>
           <span className="text-text-tertiary text-[10px] tabular-nums">
-            {items.length} · v0.1.0
+            {items.length} · v0.1.1
           </span>
           <div className="ml-auto flex items-center gap-1">
             <Button
@@ -914,27 +925,31 @@ export function apply(ctx: PluginClientContext) {
                   </div>
 
                   <button
-                    className={`rounded-full border px-2 py-0.5 ${
-                      filter.highFpsOnly
-                        ? "border-emerald-600 bg-emerald-500/15 text-emerald-700 font-medium"
-                        : "border-divider bg-background text-text-secondary"
-                    }`}
+                    className="rounded-full border px-2 py-0.5"
                     onClick={() =>
                       setFilter((prev) => ({ ...prev, highFpsOnly: !prev.highFpsOnly }))
                     }
+                    style={{
+                      borderColor: filter.highFpsOnly ? "#059669" : "var(--divider)",
+                      backgroundColor: filter.highFpsOnly ? "rgba(16,185,129,0.14)" : "var(--background)",
+                      color: filter.highFpsOnly ? "#059669" : "var(--text-secondary)",
+                      fontWeight: filter.highFpsOnly ? 600 : 400,
+                    }}
                     type="button"
                   >
                     {t("60fps+")}
                   </button>
                   <button
-                    className={`rounded-full border px-2 py-0.5 ${
-                      filter.starredOnly
-                        ? "border-amber-500 bg-amber-500/15 text-amber-700 font-medium"
-                        : "border-divider bg-background text-text-secondary"
-                    }`}
+                    className="rounded-full border px-2 py-0.5"
                     onClick={() =>
                       setFilter((prev) => ({ ...prev, starredOnly: !prev.starredOnly }))
                     }
+                    style={{
+                      borderColor: filter.starredOnly ? "#d97706" : "var(--divider)",
+                      backgroundColor: filter.starredOnly ? "rgba(245,158,11,0.14)" : "var(--background)",
+                      color: filter.starredOnly ? "#d97706" : "var(--text-secondary)",
+                      fontWeight: filter.starredOnly ? 600 : 400,
+                    }}
                     type="button"
                   >
                     {t("仅星标")}

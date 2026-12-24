@@ -242,6 +242,7 @@ export function ProjectDetailDrawer({
       onPointerDown={(e) => e.stopPropagation()}
       ref={rootRef}
       style={{
+        position: "fixed",
         inset: "40px 0 0 0",
         width: "100vw",
         height: "calc(100vh - 40px)",
@@ -250,14 +251,28 @@ export function ProjectDetailDrawer({
         margin: 0,
         padding: 0,
         border: 0,
+        display: "flex",
+        justifyContent: "flex-end",
+        alignItems: "stretch",
         background: "rgba(0,0,0,0.34)",
         color: "var(--text-primary)",
         boxSizing: "border-box",
+        zIndex: 99950,
       }}
     >
       <div
-        className="bg-background border-divider flex h-full w-full max-w-[440px] flex-col border-l shadow-2xl"
+        className="bg-background border-divider flex h-full flex-col border-l shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%",
+          maxWidth: 440,
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          backgroundColor: "var(--background)",
+          borderLeft: "1px solid var(--divider)",
+          boxSizing: "border-box",
+        }}
       >
         {/* Header */}
         <div className="border-divider flex shrink-0 items-center gap-2 border-b px-4 py-3">
@@ -874,6 +889,8 @@ export function PipelineBoardModal({
         margin: 0,
         padding: 0,
         border: 0,
+        display: "flex",
+        flexDirection: "column",
         borderTop: "1px solid var(--divider)",
         zIndex: 99900,
         boxSizing: "border-box",
@@ -883,7 +900,7 @@ export function PipelineBoardModal({
       <div className="border-divider bg-background flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2.5">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold">{t("项目看板")}</span>
-          <span className="text-text-tertiary text-[10px]">v0.1.0</span>
+          <span className="text-text-tertiary text-[10px]">v0.1.1</span>
         </div>
 
         {/* KPI pills */}
@@ -984,9 +1001,10 @@ export function PipelineBoardModal({
       {/* Filter bar */}
       <div className="border-divider bg-surface-overlay flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
         <input
-          className="border-divider bg-background text-text-primary focus:border-primary w-56 rounded-md border px-2.5 py-1 text-xs outline-none"
+          className="border-divider bg-background text-text-primary focus:border-primary rounded-md border px-2.5 py-1 text-xs outline-none"
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t("搜索项目名、客户、标签或备注…")}
+          style={{ width: 280, maxWidth: "100%" }}
           type="text"
           value={query}
         />
