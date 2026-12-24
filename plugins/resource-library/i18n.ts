@@ -200,9 +200,6 @@ const MESSAGES: Record<string, Entry> = {
     ja: "音声試聴とメインタイムラインを同期再生/停止",
     es: "Reproduce/pausa la línea de tiempo junto al audio",
   },
-  "插入中…": { en: "Inserting…", "zh-hant": "插入中…", ja: "挿入中…", es: "Insertando…" },
-  "⬇ 插到播放头": { en: "⬇ Insert at playhead", "zh-hant": "⬇ 插入播放頭", ja: "⬇ 再生ヘッドへ挿入", es: "⬇ Insertar en cabezal" },
-  "⬇ 插头": { en: "⬇ Insert", "zh-hant": "⬇ 插入", ja: "⬇ 挿入", es: "⬇ Insertar" },
   关闭试听条: { en: "Close audio preview", "zh-hant": "關閉試聽條", ja: "試聴バーを閉じる", es: "Cerrar reproductor" },
   该音频暂无可试听地址: { en: "No preview URL for this audio", "zh-hant": "此音訊無可試聽位址", ja: "試聴可能な URL がありません", es: "Este audio no tiene vista previa" },
   音频预览加载失败: { en: "Failed to load audio preview", "zh-hant": "音訊預覽載入失敗", ja: "音声プレビューの読み込み失敗", es: "Error al cargar el audio" },
@@ -530,18 +527,6 @@ const MESSAGES: Record<string, Entry> = {
     ja: "先に素材プールへ取り込むと、そのままタイムラインにドラッグできます",
     es: "Importa primero a la biblioteca para poder arrastrar esta tarjeta",
   },
-  导入并直接插入当前播放头: {
-    en: "Import & insert at playhead",
-    "zh-hant": "匯入並直接插入目前播放頭",
-    ja: "取り込んで再生ヘッドへ挿入",
-    es: "Importar e insertar en el cabezal",
-  },
-  导入并直接插入当前播放头位置: {
-    en: "Import & insert at current playhead",
-    "zh-hant": "匯入並直接插入目前播放頭位置",
-    ja: "取り込んで現在の再生ヘッド位置に挿入",
-    es: "Importar e insertar en la posición actual",
-  },
   "选择 {title}": { en: "Select {title}", "zh-hant": "選取 {title}", ja: "{title} を選択", es: "Seleccionar {title}" },
   使用默认规格直接导入素材池: {
     en: "Import to media pool with default quality",
@@ -561,18 +546,6 @@ const MESSAGES: Record<string, Entry> = {
     "zh-hant": "匯入失敗：{msg}",
     ja: "取込失敗：{msg}",
     es: "Error al importar: {msg}",
-  },
-  "已插入到播放头（第 {frame} 帧）": {
-    en: "Inserted at playhead (frame {frame})",
-    "zh-hant": "已插入至播放頭（第 {frame} 影格）",
-    ja: "再生ヘッドに挿入しました（フレーム {frame}）",
-    es: "Insertado en el cabezal (fotograma {frame})",
-  },
-  "插入失败：{msg}": {
-    en: "Insert failed: {msg}",
-    "zh-hant": "插入失敗：{msg}",
-    ja: "挿入失敗：{msg}",
-    es: "Error al insertar: {msg}",
   },
   "「{title}」已在素材池中，直接复用（未重复下载）": {
     en: "\"{title}\" is already in the pool — reused without re-downloading",
@@ -672,12 +645,6 @@ const MESSAGES: Record<string, Entry> = {
     "zh-hant": "此素材無可匯入的檔案位址",
     ja: "取込可能なファイル URL がありません",
     es: "Este recurso no tiene URL descargable",
-  },
-  该素材没有可插入的文件地址: {
-    en: "This asset has no insertable file URL",
-    "zh-hant": "此素材無可插入的檔案位址",
-    ja: "挿入可能なファイル URL がありません",
-    es: "Este recurso no tiene URL insertable",
   },
 
   // === Host messages & variant / import notes ===

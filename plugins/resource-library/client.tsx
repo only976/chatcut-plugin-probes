@@ -850,7 +850,6 @@ export function apply(ctx: PluginClientContext) {
         );
       } catch {}
     }, [syncTimelineAudio]);
-    const [insertingKey, setInsertingKey] = useState<string | null>(null);
     const [recentSearches, setRecentSearches] = useState<string[]>(() => {
       try {
         const raw = localStorage.getItem(RECENT_STORAGE_KEY);
@@ -1491,70 +1490,6 @@ export function apply(ctx: PluginClientContext) {
       }
     }
 
-    async function insertItemToPlayhead(item: AssetView, indexOverride?: number) {
-      const key = `${item.provider}:${item.id}`;
-      if (insertingKey === key) return;
-      const index = indexOverride ?? preferredVariantIndex(item);
-      const variant = item.variants[index] ?? item.variants[0];
-      if (!variant) {
-        setToast(t("该素材没有可插入的文件地址"));
-        return;
-      }
-      setInsertingKey(key);
-      markImportState(key, { status: "importing" });
-      try {
-        const snapshot = project?.getSnapshot();
-        const frame = Math.max(
-          0,
-          Math.round(playback?.editor.getSnapshot().frame ?? 0),
-        );
-        const timelineId = snapshot?.state.timelineId;
-        const res = await remote.resourceLibrary.insertAtPlayhead({
-          assetId: importedAssetIdFor(item),
-          timelineId,
-          frame,
-          durationSec: item.kind === "icon" ? 3 : 5,
-          provider: item.provider,
-          sourceId: item.id,
-          kind: item.kind,
-          title: item.title,
-          creator: item.creator,
-          creatorUrl: item.creatorUrl,
-          sourcePageUrl: item.sourcePageUrl,
-          thumbnailUrl: item.thumbnailUrl,
-          previewUrl: item.previewUrl,
-          url: variant.url,
-          variantLabel: variant.label,
-          mime: variant.mime,
-          format: item.format,
-          licenseId: item.license.id,
-          licenseName: item.license.name,
-          licenseUrl: item.license.url,
-          attributionRequired: item.license.attributionRequired,
-          commercialUse: item.license.commercialUse,
-          derivatives: item.license.derivatives,
-          shareAlike: item.license.shareAlike,
-          attributionText: item.license.attributionText,
-        });
-        if (!res.ok) throw res.error;
-        const inserted = res.value;
-        markImportState(key, {
-          status: "done",
-          reused: inserted.reused,
-          assetId: inserted.assetId,
-        });
-        setToast(t("已插入到播放头（第 {frame} 帧）", { frame: inserted.startFrame }));
-        void refreshImports();
-        void refreshCacheInfo();
-      } catch (err) {
-        const message = localizeHostMessage(err instanceof Error ? err.message : String(err), t);
-        markImportState(key, { status: "error", error: message });
-        setToast(t("插入失败：{msg}", { msg: message }));
-      } finally {
-        setInsertingKey(null);
-      }
-    }
-
     function toggleFavorite(item: AssetView) {
       const key = `${item.provider}:${item.id}`;
       const exists = Boolean(favorites[key]);
@@ -2165,7 +2100,7 @@ export function apply(ctx: PluginClientContext) {
             {t("设置")}
           </button>
           <span className="text-text-tertiary ml-auto px-1 text-[10px] tabular-nums">
-            v0.10.2
+            v0.11.2
           </span>
           <button
             aria-pressed={fullscreen}
@@ -2887,7 +2822,6 @@ export function apply(ctx: PluginClientContext) {
                   const quickBusy = importState?.status === "importing";
                   const quickDone = importState?.status === "done";
                   const quickFailed = importState?.status === "error";
-                  const isInserting = insertingKey === favKey;
                   const isAudioPlaying = audioPreviewKey === favKey && audioPlaying;
                   const itemBoards = resolveItemBoardIds(favBoardMap[favKey]);
                   return (
@@ -3041,18 +2975,6 @@ export function apply(ctx: PluginClientContext) {
                         <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                           <LicenseBadge compact license={item.license} t={t} />
                           <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
-                              disabled={isInserting}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void insertItemToPlayhead(item);
-                              }}
-                              title={t("导入并直接插入当前播放头")}
-                              type="button"
-                            >
-                              {isInserting ? "…" : t("⬇ 插头")}
-                            </button>
                             {quickDone && importState?.assetId ? (
                               <DragToTimelineHandle
                                 assetId={importState.assetId}
@@ -3694,18 +3616,6 @@ export function apply(ctx: PluginClientContext) {
                           <div className="mt-auto flex items-center justify-between gap-1 pt-0.5">
                             <LicenseBadge compact license={item.license} t={t} />
                             <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                className="border-divider bg-background hover:bg-surface-elevated text-text-secondary hover:text-text-primary inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-70"
-                                disabled={insertingKey === key}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void insertItemToPlayhead(item);
-                                }}
-                                title={t("导入并直接插入当前播放头位置")}
-                                type="button"
-                              >
-                                {insertingKey === key ? "…" : t("⬇ 插头")}
-                              </button>
                               {quickDone && importState?.assetId ? (
                                 <DragToTimelineHandle
                                   assetId={importState.assetId}
@@ -4083,14 +3993,6 @@ export function apply(ctx: PluginClientContext) {
                     <DragToTimelineHandle assetId={importedId} label={t("拖入时间线")} />
                   ) : null}
                   <Button
-                    disabled={insertingKey === `${selected.provider}:${selected.id}` || !selectedVariant}
-                    onClick={() => void insertItemToPlayhead(selected, variantIndex)}
-                    size="compact"
-                    variant="secondary"
-                  >
-                    {insertingKey === `${selected.provider}:${selected.id}` ? t("插入中…") : t("⬇ 插到播放头")}
-                  </Button>
-                  <Button
                     onClick={() => setSelected(null)}
                     size="compact"
                     variant="ghost"
@@ -4170,14 +4072,23 @@ export function apply(ctx: PluginClientContext) {
               />
               {t("同步时间线")}
             </label>
-            <Button
-              disabled={insertingKey === audioMeta.key}
-              onClick={() => void insertItemToPlayhead(audioMeta.item)}
-              size="compact"
-              variant="default"
-            >
-              {insertingKey === audioMeta.key ? t("插入中…") : t("⬇ 插到播放头")}
-            </Button>
+            {(() => {
+              const auditionAssetId = importedAssetIdFor(audioMeta.item);
+              const auditionImporting = importStates[audioMeta.key]?.status === "importing";
+              if (auditionAssetId) {
+                return <DragToTimelineHandle assetId={auditionAssetId} label={t("拖入时间线")} />;
+              }
+              return (
+                <Button
+                  disabled={auditionImporting}
+                  onClick={() => quickImport(audioMeta.item)}
+                  size="compact"
+                  variant="default"
+                >
+                  {auditionImporting ? t("导入中…") : t("导入")}
+                </Button>
+              );
+            })()}
             <button
               aria-label={t("关闭试听条")}
               className="text-text-tertiary hover:text-text-primary rounded px-1 py-0.5 text-xs"
